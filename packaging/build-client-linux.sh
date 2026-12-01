@@ -10,8 +10,22 @@
 set -e
 ARCH=${1:-$(uname -m)}
 
-apt-get update -qq
-apt-get install -y -qq --no-install-recommends binutils gcc libc6-dev >/dev/null
+install_build_deps() {
+    apt-get update -qq && \
+        apt-get install -y -qq --no-install-recommends binutils gcc libc6-dev >/dev/null
+}
+if ! install_build_deps; then
+    # Debian 11 is end of life, its packages move to archive.debian.org
+    echo "using archive.debian.org"
+    rm -f /etc/apt/sources.list.d/*
+    printf '%s\n' \
+        "deb http://archive.debian.org/debian bullseye main" \
+        "deb http://archive.debian.org/debian bullseye-updates main" \
+        "deb http://archive.debian.org/debian-security bullseye-security main" \
+        > /etc/apt/sources.list
+    echo 'Acquire::Check-Valid-Until "false";' > /etc/apt/apt.conf.d/99archive
+    install_build_deps
+fi
 
 python -m pip install -q --upgrade pip
 python -m pip install -q "pyinstaller>=6,<7" psutil .
