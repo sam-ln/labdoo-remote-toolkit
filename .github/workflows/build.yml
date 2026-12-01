@@ -117,9 +117,45 @@ jobs:
           name: server-linux
           path: out/*
 
+  labtix-iso:
+    # Downloads 1.2 GB and rebuilds the squashfs, takes ~15 minutes
+    if: github.event_name != 'pull_request'
+    needs: client-linux
+    runs-on: ubuntu-latest
+    env:
+      LABTIX_URL: https://ftp.labdoo.org/download/install-disk/Labtix/Labtix_3.01.iso
+      LABTIX_MD5: b01579e89e621dce5fef8c90d15a24b8
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: client-linux-x86_64
+          path: client
+      - name: Tools
+        run: sudo apt-get update -q && sudo apt-get install -y -q xorriso squashfs-tools
+      - name: Download Labtix
+        run: |
+          # /mnt is the large scratch disk on GitHub runners
+          sudo mkdir -p /mnt/rtk && sudo chown "$USER" /mnt/rtk
+          curl -fsSL --retry 4 -o /mnt/rtk/labtix.iso "$LABTIX_URL"
+          echo "$LABTIX_MD5  /mnt/rtk/labtix.iso" | md5sum -c
+      - name: Build ISO
+        run: |
+          VERSION=$(python3 -c "import sys; sys.path.insert(0, 'src'); import labdoo_rtk; print(labdoo_rtk.__version__)")
+          NAME=$(basename "$LABTIX_URL" .iso)
+          mkdir -p /mnt/rtk/out
+          sudo WORK_DIR=/mnt/rtk/work sh packaging/labtix/build-iso.sh /mnt/rtk/labtix.iso \
+            client/labdoo-rtk-client-*-linux-x86_64.tar.gz /mnt/rtk/out/${NAME}_labdoo-rtk-$VERSION.iso
+          sudo rm -rf /mnt/rtk/work /mnt/rtk/labtix.iso
+      - uses: actions/upload-artifact@v4
+        with:
+          name: labtix-iso
+          path: /mnt/rtk/out/*
+          compression-level: 0
+
   release:
     if: startsWith(github.ref, 'refs/tags/v')
-    needs: [client-linux, client-windows, server-windows, server-linux]
+    needs: [client-linux, client-windows, server-windows, server-linux, labtix-iso]
     runs-on: ubuntu-latest
     permissions:
       contents: write

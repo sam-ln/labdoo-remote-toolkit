@@ -1,0 +1,190 @@
+#!/bin/sh
+# Build a Labtix (antiX) ISO with the Labdoo Remote Toolkit Client installed.
+#
+#   sudo packaging/labtix/build-iso.sh SOURCE.iso CLIENT.tar.gz OUTPUT.iso [labdoo-client.ini]
+#
+# SOURCE.iso     Labtix ISO, e.g. from https://ftp.labdoo.org/download/install-disk/Labtix/
+# CLIENT.tar.gz  labdoo-rtk-client-*-linux-x86_64.tar.gz (match the ISO architecture)
+# OUTPUT.iso     result
+# labdoo-client.ini  optional; baked into /etc/labdoo-rtk/. Without it the
+#                client reads labdoo-client.ini from the USB stick at runtime
+#                (Ventoy partition or the FAT partition of the stick).
+#
+# The boot menu gets a new default entry that boots to RAM.
+#
+# Environment:
+#   WORK_DIR     scratch directory (default: ./build/labtix), needs ~8 GB
+#   APT_PROXY    https proxy for apt inside the image, e.g. http://127.0.0.1:3128
+#   APT_CAINFO   CA bundle for apt (when the proxy intercepts TLS)
+#
+# Needs root (chroot, mount), xorriso, squashfs-tools.
+
+set -eu
+
+SRC=$1
+CLIENT_TGZ=$2
+OUT=$3
+CLIENT_INI=${4:-}
+WORK_DIR=${WORK_DIR:-$(pwd)/build/labtix}
+EXTRA_PKGS="bluez nvme-cli smartmontools dmidecode pciutils iw rfkill wpasupplicant isc-dhcp-client"
+NAME=labdoo-rtk-client
+
+for t in xorriso unsquashfs mksquashfs; do
+    command -v $t >/dev/null || { echo "missing $t" >&2; exit 1; }
+done
+[ "$(id -u)" = 0 ] || { echo "run as root" >&2; exit 1; }
+
+ISO=$WORK_DIR/iso
+ROOT=$WORK_DIR/root
+TOOLS=$ROOT/rtk-build
+
+cleanup() {
+    for m in tmp proc sys dev; do
+        if mountpoint -q "$ROOT/$m" 2>/dev/null; then umount -R "$ROOT/$m" || umount -lR "$ROOT/$m"; fi
+    done
+}
+trap cleanup EXIT
+
+echo "== extract ISO"
+cleanup  # never delete a tree that still has /dev or /sys bound into it
+rm -rf "$ISO" "$ROOT"
+mkdir -p "$ISO"
+xorriso -osirrox on -indev "$SRC" -extract / "$ISO" >/dev/null 2>&1
+chmod -R u+w "$ISO"
+[ -f "$ISO/antiX/linuxfs" ] || { echo "not an antiX ISO (no /antiX/linuxfs)" >&2; exit 1; }
+COMP=$(unsquashfs -s "$ISO/antiX/linuxfs" | awk '/^Compression/ {print $2}')
+BLOCK=$(unsquashfs -s "$ISO/antiX/linuxfs" | awk '/^Block size/ {print $3}')
+
+echo "== extract root filesystem ($COMP, block $BLOCK)"
+unsquashfs -q -d "$ROOT" "$ISO/antiX/linuxfs" >/dev/null
+HAD_TMP=no; [ -d "$ROOT/tmp" ] && HAD_TMP=yes
+
+echo "== chroot setup"
+mkdir -p "$ROOT/tmp" "$TOOLS/lists/partial" "$TOOLS/archives/partial"
+mount -t tmpfs tmpfs "$ROOT/tmp"
+mount -t proc proc "$ROOT/proc"
+mount --rbind /sys "$ROOT/sys"
+mount --rbind /dev "$ROOT/dev"
+printf '#!/bin/sh\nexit 101\n' > "$ROOT/usr/sbin/policy-rc.d"
+chmod 0755 "$ROOT/usr/sbin/policy-rc.d"
+
+# Separate apt state so the image's own sources and lists stay untouched
+SUITE=$(sed -n 's/^\([a-z]*\)\/.*/\1/p' "$ROOT/etc/debian_version")
+[ -n "$SUITE" ] || case $(cut -d. -f1 "$ROOT/etc/debian_version") in
+    11) SUITE=bullseye ;; 12) SUITE=bookworm ;; 13) SUITE=trixie ;; *) echo "unknown Debian version" >&2; exit 1 ;;
+esac
+cat > "$TOOLS/sources.list" <<EOF
+deb https://deb.debian.org/debian $SUITE main
+deb https://deb.debian.org/debian $SUITE-updates main
+deb https://deb.debian.org/debian-security $SUITE-security main
+EOF
+cat > "$TOOLS/apt.conf" <<EOF
+Dir::Etc::SourceList "/rtk-build/sources.list";
+Dir::Etc::SourceParts "-";
+Dir::State::Lists "/rtk-build/lists";
+Dir::Cache::Archives "/rtk-build/archives";
+Dir::Cache::pkgcache "";
+Dir::Cache::srcpkgcache "";
+APT::Install-Recommends "false";
+EOF
+if [ -n "${APT_PROXY:-}" ]; then
+    echo "Acquire::https::Proxy \"$APT_PROXY\";" >> "$TOOLS/apt.conf"
+fi
+if [ -n "${APT_CAINFO:-}" ]; then
+    cp "$APT_CAINFO" "$TOOLS/ca.crt"
+    echo 'Acquire::https::CAInfo "/rtk-build/ca.crt";' >> "$TOOLS/apt.conf"
+fi
+
+echo "== install packages"
+in_root() { APT_CONFIG=/rtk-build/apt.conf chroot "$ROOT" /usr/bin/env DEBIAN_FRONTEND=noninteractive "$@"; }
+in_root apt-get update -q
+MISSING=""
+for p in $EXTRA_PKGS; do
+    chroot "$ROOT" dpkg-query -W -f='${Status}' "$p" 2>/dev/null | grep -q "install ok installed" || MISSING="$MISSING $p"
+done
+if [ -n "$MISSING" ]; then
+    echo "   missing:$MISSING"
+    in_root apt-get install -y -q $MISSING
+fi
+
+echo "== install client"
+mkdir -p "$TOOLS/client"
+tar -xzf "$CLIENT_TGZ" -C "$TOOLS/client" --strip-components=1
+mkdir -p "$ROOT/opt/$NAME" "$ROOT/etc/labdoo-rtk"
+install -m 0755 "$TOOLS/client/$NAME" "$ROOT/opt/$NAME/$NAME"
+cat > "$ROOT/opt/$NAME/run.sh" <<EOF
+#!/bin/sh
+while true; do
+    /opt/$NAME/$NAME
+    sleep 5
+done
+EOF
+chmod 0755 "$ROOT/opt/$NAME/run.sh"
+install -m 0755 "$TOOLS/client/$NAME.init" "$ROOT/etc/init.d/$NAME"
+if [ -n "$CLIENT_INI" ]; then
+    install -m 0600 "$CLIENT_INI" "$ROOT/etc/labdoo-rtk/labdoo-client.ini"
+    echo "   config baked in from $CLIENT_INI"
+fi
+in_root update-rc.d $NAME defaults
+VERSION=$(chroot "$ROOT" /opt/$NAME/$NAME --version)
+echo "   client $VERSION"
+
+echo "== clean up image"
+cleanup
+rm -f "$ROOT/usr/sbin/policy-rc.d"
+rm -rf "$TOOLS"
+[ "$HAD_TMP" = yes ] || rmdir "$ROOT/tmp"
+
+echo "== boot menu: default entry boots to RAM"
+GRUB=$ISO/boot/grub/grub.cfg
+if [ -f "$GRUB" ] && ! grep -q -- '--id=labdoo-rtk' "$GRUB"; then
+    awk '
+        /^set default=/ && !done_default { print "set default=labdoo-rtk"; done_default=1; next }
+        /^menuentry / && !done_entry {
+            print "menuentry \" Labdoo Remote Toolkit (load to RAM)\" --id=labdoo-rtk {"
+            print "linux /antiX/vmlinuz quiet toram"
+            print "initrd /antiX/initrd.gz"
+            print "}"
+            print ""
+            done_entry=1
+        }
+        /^set timeout=/ { print "set timeout=5"; next }
+        { print }
+    ' "$GRUB" > "$GRUB.new" && mv "$GRUB.new" "$GRUB"
+fi
+ISOLINUX=$ISO/boot/isolinux/isolinux.cfg
+for cfg in "$ISOLINUX" "$ISO/boot/syslinux/syslinux.cfg"; do
+    [ -f "$cfg" ] || continue
+    grep -q '^LABEL labdoo-rtk' "$cfg" && continue
+    awk '
+        /^LABEL / && !done {
+            print "LABEL labdoo-rtk"
+            print "    MENU LABEL Labdoo Remote Toolkit (load to RAM)"
+            print "    KERNEL /antiX/vmlinuz"
+            print "    APPEND quiet toram"
+            print "    INITRD /antiX/initrd.gz"
+            print ""
+            done=1
+        }
+        /^timeout / { print "timeout 50"; next }
+        /^default *$/ { print "default labdoo-rtk"; next }
+        { print }
+    ' "$cfg" > "$cfg.new" && mv "$cfg.new" "$cfg"
+done
+
+echo "== pack root filesystem"
+rm -f "$ISO/antiX/linuxfs"
+mksquashfs "$ROOT" "$ISO/antiX/linuxfs" -comp "$COMP" -b "$BLOCK" -noappend -no-progress -quiet
+(cd "$ISO/antiX" && md5sum linuxfs > linuxfs.md5)
+if [ -f "$ISO/antiX/linuxfs.info" ]; then
+    KB=$(du -sk "$ROOT" | cut -f1)
+    sed -i "s/^UncompressedSizeKB=.*/UncompressedSizeKB=$KB/" "$ISO/antiX/linuxfs.info"
+fi
+
+echo "== write ISO"
+rm -f "$OUT"
+xorriso -indev "$SRC" -outdev "$OUT" -boot_image any replay \
+    -update_r "$ISO" / -commit >/dev/null 2>&1
+xorriso -indev "$OUT" -report_el_torito plain 2>/dev/null | grep -E "Boot record|El Torito img path"
+(cd "$(dirname "$OUT")" && md5sum "$(basename "$OUT")" > "$(basename "$OUT").md5")
+echo "built $OUT"
