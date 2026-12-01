@@ -80,7 +80,7 @@ The client uses connman for Wi-Fi and never starts its own wpa_supplicant.
 `packaging/labtix/build-iso.sh` takes the Labtix ISO from the Labdoo FTP (https://ftp.labdoo.org/download/install-disk/Labtix/), adds the client, bluez and nvme-cli, the empty configuration file, and a default boot entry that boots with `toram` after 5 seconds.
 
 ```
-sudo packaging/labtix/build-iso.sh Labtix_3.01.iso labdoo-rtk-client-0.2.0-linux-x86_64.tar.gz Labtix_3.01_labdoo-rtk.iso [labdoo-client.ini]
+sudo packaging/labtix/build-iso.sh Labtix_3.01.iso labdoo-rtk-client-0.3.0-linux-x86_64.tar.gz Labtix_3.01_labdoo-rtk.iso [labdoo-client.ini]
 ```
 
 CI downloads the newest Labtix from the FTP on every push, builds the ISO and attaches it to the release on `v*` tags.
