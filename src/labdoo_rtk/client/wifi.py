@@ -97,13 +97,44 @@ def rfkill_unblock():
                 pass
 
 
-def _log_missing_hardware():
+def _wifi_pci_devices():
     rc, out, _ = run(["lspci", "-nn"])
-    nets = [ln.split(": ", 1)[-1] for ln in out.splitlines() if re.search(r"network controller|wireless|802\.11", ln, re.I)]
+    return [ln.split(": ", 1)[-1] for ln in out.splitlines()
+            if re.search(r"network controller|wireless|802\.11", ln, re.I)]
+
+
+def try_load_driver():
+    """Wi-Fi hardware without an interface: try the driver that is known to
+    be needed (Broadcom wl). Returns the interfaces afterwards."""
+    devices = _wifi_pci_devices()
+    if not any("[14e4:" in d for d in devices):
+        return []
+    log.info("Broadcom Wi-Fi chip without interface, loading the wl driver")
+    rc, out, err = run(["modprobe", "wl"], timeout=60)
+    msg = (out + err).strip()
+    if rc != 0:
+        log.warning("modprobe wl failed: %s", msg or f"exit code {rc}")
+        if re.search(r"key was rejected|required key not available|operation not permitted", msg, re.I):
+            log.warning("Secure Boot blocks the wl driver. Disable Secure Boot in the BIOS/UEFI setup.")
+        elif "not found" in msg.lower():
+            log.warning("this image has no wl driver for kernel %s", os.uname().release)
+        return []
+    for _ in range(15):
+        ifaces = wireless_interfaces()
+        if ifaces:
+            log.info("wl driver loaded, interface %s", ", ".join(ifaces))
+            return ifaces
+        time.sleep(1)
+    log.warning("wl driver loaded but no interface appeared")
+    return []
+
+
+def _log_missing_hardware():
+    nets = _wifi_pci_devices()
     if nets:
         log.warning("Wi-Fi hardware present but no interface: %s", "; ".join(nets))
         rc, out, _ = run(["dmesg"])
-        fw = [ln for ln in out.splitlines() if re.search(r"firmware|iwlwifi|ath\d|brcm|rtl8|b43|wl\b", ln, re.I)]
+        fw = [ln for ln in out.splitlines() if re.search(r"firmware|iwlwifi|ath\d|brcm|rtl8|b43|\bwl\b|secure ?boot", ln, re.I)]
         for ln in fw[-8:]:
             log.warning("  dmesg: %s", ln.strip())
         log.warning("Likely a missing driver or firmware for this Wi-Fi chip.")
@@ -344,6 +375,8 @@ def ensure_connected(cfg):
     try:
         # 1. hardware
         ifaces = wait_for_interfaces(60 if first else 10)
+        if not ifaces:
+            ifaces = try_load_driver()
         if not ifaces:
             _log_missing_hardware()
             raise WifiError("no Wi-Fi interface")

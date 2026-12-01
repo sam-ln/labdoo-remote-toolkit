@@ -117,6 +117,65 @@ if [ -n "$MISSING" ]; then
     in_root apt-get install -y -q $MISSING
 fi
 
+echo "== Broadcom wl driver for the boot kernel"
+# Labtix ships broadcom-sta-dkms and blacklists the open Broadcom drivers
+# (b43, brcmsmac, bcma), but wl is not built for the kernel it boots, so
+# Broadcom Wi-Fi (e.g. BCM43142) has no driver at all. Build it here with
+# the exact kernel headers, then remove the headers again.
+KVER=$(file -bL "$ISO/antiX/vmlinuz" | sed -n 's/.*version \([^ ]*\).*/\1/p')
+echo "   boot kernel: ${KVER:-unknown}"
+WL_DKMS=$(chroot "$ROOT" dpkg-query -W -f='${Version}' broadcom-sta-dkms 2>/dev/null || true)
+if [ -z "$KVER" ] || [ ! -d "$ROOT/lib/modules/$KVER" ]; then
+    echo "   cannot determine the boot kernel, skipping"
+elif [ -z "$WL_DKMS" ]; then
+    echo "   broadcom-sta-dkms not in the image, skipping"
+elif [ -f "$ROOT/lib/modules/$KVER/updates/dkms/wl.ko" ]; then
+    echo "   wl.ko already built"
+else
+    KPKG=$(chroot "$ROOT" dpkg-query -W -f='${Version}' "linux-image-$KVER" 2>/dev/null || true)
+    [ -n "$KPKG" ] || { echo "linux-image-$KVER not installed in the image" >&2; exit 1; }
+    KBASE=${KVER%-amd64}
+    HDR_PKGS="linux-headers-$KVER linux-headers-$KBASE-common linux-kbuild-$KBASE"
+    mkdir -p "$TOOLS/hdr"
+    for pkg in $HDR_PKGS; do
+        # Older backports kernels are gone from the archive, use the
+        # Debian snapshot archive with checksum verification
+        info=$(curl -fsSL ${APT_CAINFO:+--cacert "$APT_CAINFO"} \
+            "https://snapshot.debian.org/mr/binary/$pkg/$KPKG/binfiles?fileinfo=1" \
+            | python3 -c 'import json,sys
+d=json.load(sys.stdin)
+r=[x for x in d["result"] if x["architecture"] in ("amd64","all")][0]
+print(r["hash"], d["fileinfo"][r["hash"]][0]["name"])')
+        HASH=${info%% *}
+        FILE=${info#* }
+        curl -fsSL ${APT_CAINFO:+--cacert "$APT_CAINFO"} -o "$TOOLS/hdr/$FILE" "https://snapshot.debian.org/file/$HASH"
+        echo "$HASH  $TOOLS/hdr/$FILE" | sha1sum -c --quiet
+        echo "   fetched $FILE"
+    done
+    HAD_MOK=no; [ -e "$ROOT/var/lib/dkms/mok.key" ] && HAD_MOK=yes
+    STATUS_BEFORE=$(chroot "$ROOT" dpkg-query -W -f='${Package}\n' | sort)
+    # the headers' dkms hook also tries other dkms modules (an old exfat
+    # one fails on this kernel), so a non-zero exit here is expected
+    DEBS=""
+    for f in "$TOOLS"/hdr/*.deb; do DEBS="$DEBS /rtk-build/hdr/$(basename "$f")"; done
+    in_root apt-get install -y -q $DEBS || true
+    if [ ! -f "$ROOT/lib/modules/$KVER/updates/dkms/wl.ko" ]; then
+        chroot "$ROOT" dkms install "broadcom-sta/${WL_DKMS%%-*}" -k "$KVER" || true
+    fi
+    [ -f "$ROOT/lib/modules/$KVER/updates/dkms/wl.ko" ] || { echo "building wl.ko failed" >&2; exit 1; }
+    chroot "$ROOT" depmod -a "$KVER"
+    # remove everything that was only needed to build
+    chroot "$ROOT" dpkg-query -W -f='${Package}\n' | sort > "$TOOLS/after.txt"
+    NEW_PKGS=$(echo "$STATUS_BEFORE" | comm -13 - "$TOOLS/after.txt")
+    echo "   removing build-only packages:" $NEW_PKGS
+    chroot "$ROOT" dpkg --purge $NEW_PKGS
+    [ "$HAD_MOK" = yes ] || rm -f "$ROOT/var/lib/dkms/mok.key" "$ROOT/var/lib/dkms/mok.pub"
+    [ -f "$ROOT/lib/modules/$KVER/updates/dkms/wl.ko" ] || { echo "wl.ko vanished with the headers" >&2; exit 1; }
+    AUDIT=$(chroot "$ROOT" dpkg --audit || true)
+    [ -z "$AUDIT" ] || { echo "dpkg state not clean: $AUDIT" >&2; exit 1; }
+    echo "   wl.ko built for $KVER ($(du -k "$ROOT/lib/modules/$KVER/updates/dkms/wl.ko" | cut -f1) KB)"
+fi
+
 echo "== install client"
 mkdir -p "$TOOLS/client"
 tar -xzf "$CLIENT_TGZ" -C "$TOOLS/client" --strip-components=1
