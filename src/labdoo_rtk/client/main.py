@@ -1,0 +1,343 @@
+"""Labdoo Remote Toolkit Client.
+
+Runs unattended on the laptop: joins the Wi-Fi, finds the server, runs the
+hardware checks and keeps a connection open for commands. Nothing about the
+laptop is written to disk, the same stick is used on many machines.
+"""
+
+import argparse
+import asyncio
+import json
+import logging
+import multiprocessing
+import os
+import subprocess
+import sys
+import threading
+import time
+
+from .. import __version__
+from ..common import discovery, protocol
+from . import checks, config, shred, wifi
+from .collectors import battery, system
+from .util import IS_LINUX, clean_env
+
+log = logging.getLogger("labdoo_rtk.client")
+
+
+class Client:
+    def __init__(self, cfg):
+        self.cfg = cfg
+        self.loop = None
+        self.ws = None
+        self.queue = None
+        self.serial_info = system.serial_number()
+        self.serial = self.serial_info[0]
+        self.stage = ("connected", "")
+        self.report = {}
+        self.wifi_iface = None
+        self.lock = threading.Lock()
+        self.checks_thread = None
+        self.busy = threading.Lock()  # one shred at a time
+        self.server = None
+
+    # ------------------------------------------------------------ outgoing
+
+    def send(self, msg_type, **fields):
+        """Thread-safe send. Dropped if not connected; the full state is
+        resent on reconnect."""
+        if self.loop is None or self.queue is None:
+            return
+        data = protocol.encode(msg_type, **fields)
+        self.loop.call_soon_threadsafe(self._enqueue, data)
+
+    def _enqueue(self, data):
+        if self.ws is not None:
+            self.queue.put_nowait(data)
+
+    def set_stage(self, stage, detail=""):
+        self.stage = (stage, detail)
+        log.info("stage: %s %s", stage, detail)
+        self.send("stage", stage=stage, detail=detail)
+
+    def send_report(self, part):
+        with self.lock:
+            self.report.update(part)
+        self.send("report", data=part)
+
+    # ------------------------------------------------------------ checks
+
+    def start_checks(self):
+        if self.checks_thread and self.checks_thread.is_alive():
+            return False
+        self.checks_thread = threading.Thread(target=self._run_checks, daemon=True)
+        self.checks_thread.start()
+        return True
+
+    def _run_checks(self):
+        try:
+            checks.run_all(self.cfg, self.serial_info, self.wifi_iface, self.set_stage, self.send_report)
+        except Exception as exc:
+            log.exception("checks failed")
+            self.set_stage("done", f"checks aborted: {exc}")
+
+    def battery_watch(self):
+        """Re-read the battery periodically so unplugging AC gives a
+        measured runtime estimate on the server."""
+        last = None
+        while True:
+            time.sleep(max(15, self.cfg.battery_update_interval))
+            if "battery" not in self.report:
+                continue
+            try:
+                b = battery.collect(self.cfg.assumed_load_watts)
+            except Exception:
+                continue
+            key = json.dumps(
+                [(x.get("status"), x.get("runtime_estimate_h"), x.get("charge_percent")) for x in b["batteries"]]
+                + [b.get("ac_online")]
+            )
+            if key != last:
+                last = key
+                self.send_report({"battery": b})
+
+    # ------------------------------------------------------------ commands
+
+    def handle_command(self, msg):
+        action = msg.get("action")
+        cid = msg.get("id")
+        log.info("command %s: %s", cid, action)
+        target = {
+            "exec": self._cmd_exec,
+            "shred": self._cmd_shred,
+            "shutdown": lambda m: self._cmd_power(m, reboot=False),
+            "reboot": lambda m: self._cmd_power(m, reboot=True),
+            "recheck": self._cmd_recheck,
+        }.get(action)
+        if target is None:
+            self.send("cmd_done", id=cid, rc=None, error=f"unknown action {action}")
+            return
+        threading.Thread(target=self._guard, args=(target, msg), daemon=True).start()
+
+    def _guard(self, fn, msg):
+        try:
+            fn(msg)
+        except Exception as exc:
+            log.exception("command failed")
+            self.send("cmd_done", id=msg.get("id"), rc=None, error=str(exc))
+
+    def _out(self, cid):
+        return lambda text: self.send("cmd_output", id=cid, text=text)
+
+    def _cmd_exec(self, msg):
+        cid = msg["id"]
+        cmd = msg.get("cmd", "")
+        timeout = float(msg.get("timeout") or 600)
+        out = self._out(cid)
+        p = subprocess.Popen(
+            cmd,
+            shell=True,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT,
+            stdin=subprocess.DEVNULL,
+            env=clean_env(),
+            text=True,
+            errors="replace",
+            bufsize=1,
+        )
+        timer = threading.Timer(timeout, p.kill)
+        timer.start()
+        buf = []
+        last = time.monotonic()
+        try:
+            for line in p.stdout:
+                buf.append(line)
+                if time.monotonic() - last > 0.5 or len(buf) > 200:
+                    out("".join(buf))
+                    buf, last = [], time.monotonic()
+            p.wait()
+        finally:
+            timer.cancel()
+        if buf:
+            out("".join(buf))
+        err = "timeout" if p.returncode in (-9, 137) else None
+        self.send("cmd_done", id=cid, rc=p.returncode, error=err)
+
+    def _cmd_shred(self, msg):
+        cid = msg["id"]
+        out = self._out(cid)
+        if not self.busy.acquire(blocking=False):
+            self.send("cmd_done", id=cid, rc=None, error="a shred is already running")
+            return
+        try:
+            try:
+                targets = shred.plan(self.cfg.shred_exclude_usb)
+            except shred.ShredRefused as exc:
+                self.send("cmd_done", id=cid, rc=None, error=f"refused: {exc}")
+                return
+            self.set_stage("shredding", ", ".join(t["name"] for t in targets))
+            results = shred.shred_all(self.cfg.shred_exclude_usb, out)
+            ok = all(r["ok"] for r in results)
+            self.send_report({"shred": {"finished_at": time.strftime("%Y-%m-%d %H:%M:%S"), "ok": ok, "disks": results}})
+            self.set_stage("shred_done", "all drives wiped" if ok else "errors, see log")
+            self.send("cmd_done", id=cid, rc=0 if ok else 1, error=None if ok else "one or more drives failed")
+            if msg.get("shutdown"):
+                if ok:
+                    self.set_stage("shutting_down", "after shred")
+                    time.sleep(3)
+                    shred.power_off()
+                else:
+                    out("not shutting down because the shred had errors")
+        finally:
+            self.busy.release()
+
+    def _cmd_power(self, msg, reboot):
+        self.set_stage("shutting_down", "reboot" if reboot else "power off")
+        self.send("cmd_done", id=msg["id"], rc=0, error=None)
+        time.sleep(2)
+        if not shred.power_off(reboot=reboot):
+            self.send("cmd_output", id=msg["id"], text="power off command failed")
+
+    def _cmd_recheck(self, msg):
+        if self.start_checks():
+            self.send("cmd_done", id=msg["id"], rc=0, error=None)
+        else:
+            self.send("cmd_done", id=msg["id"], rc=None, error="checks are already running")
+
+    # ------------------------------------------------------------ connection
+
+    def resolve_server(self):
+        if self.cfg.discovery:
+            found = discovery.discover(self.cfg.discovery_timeout)
+            if found:
+                return found
+        return self.cfg.host, self.cfg.port
+
+    async def run(self):
+        from websockets.asyncio.client import connect
+
+        self.loop = asyncio.get_running_loop()
+        self.queue = asyncio.Queue()
+        started = False
+        attempt = 0
+        while True:
+            attempt += 1
+            if IS_LINUX and self.cfg.wifi_ssid:
+                iface = await self.loop.run_in_executor(None, wifi.ensure_connected, self.cfg)
+                if iface:
+                    self.wifi_iface = iface
+            host, port = await self.loop.run_in_executor(None, self.resolve_server)
+            url = f"ws://{host}:{port}/ws"
+            try:
+                log.info("connecting to %s (attempt %d)", url, attempt)
+                async with connect(url, proxy=None, open_timeout=10, ping_interval=10, ping_timeout=20, max_size=2**24) as ws:
+                    await ws.send(
+                        protocol.encode(
+                            "hello",
+                            serial=self.serial,
+                            hostname=system.network_identity()["hostname"],
+                            version=__version__,
+                            protocol=protocol.PROTOCOL_VERSION,
+                            token=self.cfg.token,
+                        )
+                    )
+                    reply = protocol.decode(await asyncio.wait_for(ws.recv(), 15))
+                    if reply["type"] == "reject":
+                        log.error("server rejected us: %s", reply.get("reason"))
+                        await asyncio.sleep(max(30, self.cfg.retry_interval))
+                        continue
+                    log.info("registered with server as %s", self.serial)
+                    attempt = 0
+                    self.ws = ws
+                    self.queue = asyncio.Queue()
+                    # Resend everything we have; the server may have restarted
+                    with self.lock:
+                        snapshot = dict(self.report)
+                    if snapshot:
+                        await ws.send(protocol.encode("report", data=snapshot, full=True))
+                    await ws.send(protocol.encode("stage", stage=self.stage[0], detail=self.stage[1]))
+                    if not started:
+                        started = True
+                        self.start_checks()
+                    await self._pump(ws)
+            except Exception as exc:
+                log.warning("connection to %s failed: %s", url, exc)
+            finally:
+                self.ws = None
+            await asyncio.sleep(self.cfg.retry_interval)
+
+    async def _pump(self, ws):
+        async def sender():
+            while True:
+                data = await self.queue.get()
+                await ws.send(data)
+
+        send_task = asyncio.create_task(sender())
+        try:
+            async for raw in ws:
+                try:
+                    msg = protocol.decode(raw)
+                except ValueError:
+                    continue
+                if msg["type"] == "command":
+                    self.handle_command(msg)
+        finally:
+            send_task.cancel()
+
+
+def setup_logging(verbose):
+    handlers = [logging.StreamHandler(sys.stderr)]
+    if IS_LINUX:
+        try:
+            handlers.append(logging.FileHandler("/tmp/labdoo-rtk-client.log"))
+        except OSError:
+            pass
+    logging.basicConfig(
+        level=logging.DEBUG if verbose else logging.INFO,
+        format="%(asctime)s %(levelname)s %(name)s: %(message)s",
+        handlers=handlers,
+    )
+    logging.getLogger("websockets").setLevel(logging.WARNING)
+
+
+def main(argv=None):
+    multiprocessing.freeze_support()
+    ap = argparse.ArgumentParser(prog="labdoo-rtk-client", description="Labdoo Remote Toolkit Client")
+    ap.add_argument("-c", "--config", help="path to labdoo-client.ini")
+    ap.add_argument("-v", "--verbose", action="store_true")
+    ap.add_argument("--report", action="store_true", help="run the checks locally, print JSON and exit")
+    ap.add_argument("--no-stress", action="store_true", help="skip the stress test")
+    ap.add_argument("--version", action="version", version=__version__)
+    args = ap.parse_args(argv)
+
+    setup_logging(args.verbose)
+    cfg = config.load(args.config)
+    if args.no_stress:
+        cfg.stress_seconds = 0
+    log.info("Labdoo Remote Toolkit Client %s, config: %s", __version__, cfg.source)
+    if IS_LINUX and os.geteuid() != 0:
+        log.warning("not running as root: serial number, SMART and shred will not work")
+
+    if args.report:
+        report = {}
+        checks.run_all(
+            cfg,
+            system.serial_number(),
+            None,
+            lambda s, d="": log.info("stage: %s %s", s, d),
+            report.update,
+        )
+        print(json.dumps(report, indent=2, default=str))
+        return 0
+
+    client = Client(cfg)
+    threading.Thread(target=client.battery_watch, daemon=True).start()
+    try:
+        asyncio.run(client.run())
+    except KeyboardInterrupt:
+        return 130
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

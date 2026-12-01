@@ -1,0 +1,134 @@
+name: build
+
+on:
+  push:
+    branches: ["**"]
+    tags: ["v*"]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - run: pip install ".[dev,client]"
+      - run: pytest -q
+
+  client-linux:
+    needs: test
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: x86_64
+            platform: linux/amd64
+          - arch: i686
+            platform: linux/386
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build in Debian 11 container
+        run: |
+          # seccomp=unconfined: 32-bit glibc of Debian 11 cannot resolve
+          # DNS under the default Docker seccomp profile on current runners
+          docker run --rm --platform ${{ matrix.platform }} \
+            --network host --security-opt seccomp=unconfined \
+            -v "$PWD:/src" -w /src python:3.11-slim-bullseye \
+            sh packaging/build-client-linux.sh ${{ matrix.arch }}
+      - uses: actions/upload-artifact@v4
+        with:
+          name: client-linux-${{ matrix.arch }}
+          path: dist/*.tar.gz
+
+  client-windows:
+    needs: test
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - run: pip install "pyinstaller>=6,<7" psutil .
+      - name: Build
+        shell: bash
+        run: |
+          VERSION=$(python -c "import labdoo_rtk; print(labdoo_rtk.__version__)")
+          pyinstaller --noconfirm --clean --onefile --name labdoo-rtk-client \
+            --collect-submodules zeroconf --collect-submodules websockets \
+            packaging/pyinstaller/client_entry.py
+          mkdir -p out
+          cp dist/labdoo-rtk-client.exe "out/labdoo-rtk-client-$VERSION-windows-x64.exe"
+          ./dist/labdoo-rtk-client.exe --version
+      - uses: actions/upload-artifact@v4
+        with:
+          name: client-windows
+          path: out/*
+
+  server-windows:
+    needs: test
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - run: pip install "pyinstaller>=6,<7" ".[server]"
+      - name: Build
+        shell: bash
+        run: |
+          VERSION=$(python -c "import labdoo_rtk; print(labdoo_rtk.__version__)")
+          pyinstaller --noconfirm --clean --onefile --windowed --name labdoo-rtk-server \
+            --collect-submodules zeroconf --collect-submodules websockets \
+            packaging/pyinstaller/server_entry.py
+          mkdir -p out
+          cp dist/labdoo-rtk-server.exe "out/labdoo-rtk-server-$VERSION-windows-x64.exe"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: server-windows
+          path: out/*
+
+  server-linux:
+    needs: test
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - run: pip install "pyinstaller>=6,<7" ".[server]"
+      - name: Build
+        run: |
+          VERSION=$(python -c "import labdoo_rtk; print(labdoo_rtk.__version__)")
+          pyinstaller --noconfirm --clean --onefile --name labdoo-rtk-server \
+            --collect-submodules zeroconf --collect-submodules websockets \
+            packaging/pyinstaller/server_entry.py
+          mkdir -p out
+          cp dist/labdoo-rtk-server "out/labdoo-rtk-server-$VERSION-linux-x86_64"
+          ./dist/labdoo-rtk-server --version
+      - uses: actions/upload-artifact@v4
+        with:
+          name: server-linux
+          path: out/*
+
+  release:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: [client-linux, client-windows, server-windows, server-linux]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: artifacts
+          merge-multiple: true
+      - uses: softprops/action-gh-release@v2
+        with:
+          draft: true
+          files: artifacts/*

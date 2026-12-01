@@ -1,0 +1,36 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "labdoo-remote-toolkit"
+dynamic = ["version"]
+description = "Inventory, hardware check and remote wipe for laptops donated to Labdoo"
+readme = "README.md"
+license = { file = "LICENSE" }
+requires-python = ">=3.9"
+dependencies = [
+    "websockets>=15,<18",
+    "zeroconf>=0.130",
+]
+
+[project.optional-dependencies]
+client = ["psutil>=5.9"]
+server = ["PySide6>=6.5"]
+dev = ["pytest>=7", "psutil>=5.9", "pyinstaller>=6"]
+
+[project.scripts]
+labdoo-rtk-client = "labdoo_rtk.client.main:main"
+
+[project.gui-scripts]
+labdoo-rtk-server = "labdoo_rtk.server.main:main"
+
+[tool.setuptools.dynamic]
+version = { attr = "labdoo_rtk.__version__" }
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.pytest.ini_options]
+pythonpath = ["src", "tests"]
+testpaths = ["tests"]

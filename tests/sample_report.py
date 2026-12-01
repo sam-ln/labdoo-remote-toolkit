@@ -1,0 +1,32 @@
+SAMPLE = {
+    "serial": "PF0ABCDE",
+    "serial_source": "product_serial",
+    "system": {
+        "vendor": "LENOVO",
+        "product_name": "20HRS0XX00",
+        "product_version": "ThinkPad X1 Carbon 5th",
+        "sku": "LENOVO_MT_20HR_BU_Think_FM_ThinkPad X1 Carbon 5th",
+        "model": "ThinkPad X1 Carbon 5th (20HRS0XX00)",
+        "bios_version": "N1MET70W (1.55 )",
+        "bios_date": "08/03/2022",
+    },
+    "cpu": {"model": "Intel(R) Core(TM) i5-7200U CPU @ 2.50GHz", "vendor": "GenuineIntel", "cores": 2, "threads": 4, "max_ghz": 3.1, "flags_64bit": True},
+    "memory": {"installed_mb": 8192, "visible_mb": 7826, "modules": [{"size_mb": 8192, "type": "LPDDR3", "speed": "1867 MT/s", "slot": "ChannelA-DIMM0"}]},
+    "gpu": {"adapters": [{"pci": "0000:00:02.0", "vendor": "Intel", "name": "Intel Corporation HD Graphics 620", "class": "0x030000", "dedicated": False}], "dedicated": False},
+    "battery": {"installed": True, "ac_online": True, "batteries": [{
+        "name": "BAT0", "present": True, "status": "Charging", "full_mah": 3510, "design_mah": 3690, "health_percent": 95.1,
+        "full_wh": 53.9, "voltage_now_v": 16.21, "voltage_design_v": 15.28, "runtime_estimate_h": 5.4,
+        "runtime_basis": "assumed 10 W average draw (unplug AC for a measured value)", "reported_defect": False, "defect_reasons": [],
+        "charge_percent": 87, "cycle_count": 212, "manufacturer": "SMP", "model": "01AV430", "technology": "Li-poly"}]},
+    "keyboard": {"layout": "QWERTZ", "country": "Germany", "basis": "Lenovo MTM suffix GE"},
+    "manufacture_year": {"estimate": 2017, "basis": "panel_edid", "sources": {"panel_edid": 2017, "bios_date": 2022}},
+    "storage": {"boot_device": "sdb", "internal_total": "256.1 GB", "internal_total_bytes": 256060514304, "disks": [
+        {"name": "nvme0n1", "path": "/dev/nvme0n1", "model": "SAMSUNG MZVLW256HEHP", "serial": "S340NX0K123456", "size_bytes": 256060514304, "size": "256.1 GB",
+         "type": "NVMe SSD", "transport": "nvme", "is_boot_device": False, "shred_target": True,
+         "smart": {"available": True, "passed": True, "power_on_hours": 9120, "percentage_used": 7, "warnings": [], "verdict": "OK"}},
+        {"name": "sdb", "path": "/dev/sdb", "model": "SanDisk Ultra", "size_bytes": 32000000000, "size": "32.0 GB", "type": "SSD",
+         "transport": "usb", "is_boot_device": True, "shred_target": False, "smart": {"verdict": "skipped (boot device)"}}]},
+    "wifi": {"working": True, "adapter_present": True, "detail": "connected via wlan0", "interfaces": [{"interface": "wlan0", "driver": "iwlwifi"}]},
+    "bluetooth": {"working": True, "adapter_present": True, "detail": "powered, 3 devices seen"},
+    "stress": {"passed": True, "duration_s": 180, "idle_temp_c": 41.0, "max_temp_c": 83.0, "avg_freq_mhz": 2690, "throttle_events": 0, "warnings": [], "verdict": "OK"},
+}
