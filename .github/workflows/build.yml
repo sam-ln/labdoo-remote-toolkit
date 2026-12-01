@@ -172,7 +172,7 @@ jobs:
           key: labtix-iso-${{ steps.labtix.outputs.md5 }}
       - name: Download Labtix
         if: steps.iso-cache.outputs.cache-hit != 'true'
-        run: curl -fsSL --retry 5 --retry-delay 10 --retry-all-errors -o /mnt/rtk/labtix.iso "$LABTIX_DIR${{ steps.labtix.outputs.iso }}"
+        run: curl -fsSL --retry 5 --retry-delay 10 --retry-all-errors -o /mnt/rtk/labtix.iso "${LABTIX_DIR}${{ steps.labtix.outputs.iso }}"
       - name: Check Labtix checksum
         run: echo "${{ steps.labtix.outputs.md5 }}  /mnt/rtk/labtix.iso" | md5sum -c
       - name: Base root filesystem cache
