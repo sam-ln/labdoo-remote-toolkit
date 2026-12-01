@@ -27,8 +27,12 @@ if ! install_build_deps; then
     install_build_deps
 fi
 
+# CI mounts a cache at /root/.cache/pip; the python image may disable it
+unset PIP_NO_CACHE_DIR
+export PIP_CACHE_DIR=/root/.cache/pip
 python -m pip install -q --upgrade pip
 python -m pip install -q "pyinstaller>=6,<7" psutil .
+echo "pip cache: $(du -sh "$PIP_CACHE_DIR" 2>/dev/null | cut -f1)"
 
 VERSION=$(python -c "import labdoo_rtk; print(labdoo_rtk.__version__)")
 OUT=labdoo-rtk-client-$VERSION-linux-$ARCH
