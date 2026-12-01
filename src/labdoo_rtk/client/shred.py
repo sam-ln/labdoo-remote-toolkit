@@ -28,11 +28,17 @@ def plan(exclude_usb=True):
     if os.geteuid() != 0:
         raise ShredRefused("client is not running as root")
     disks = storage.list_disks(exclude_usb)
-    if not any(d["is_boot_device"] for d in disks):
-        # Without knowing which disk we booted from we could wipe the stick
-        # or, worse, guess wrong. Refuse.
-        raise ShredRefused("boot device could not be determined, refusing to shred")
     targets = [d for d in disks if d["shred_target"]]
+    if not any(d["is_boot_device"] for d in disks):
+        # After booting to RAM nothing from the stick may be mounted. That is
+        # only safe if USB drives are excluded, so the stick cannot be among
+        # the targets. Otherwise refuse rather than guess.
+        unsafe = [d for d in targets if d["transport"] == "usb"]
+        if not exclude_usb or unsafe:
+            raise ShredRefused(
+                "boot device could not be determined and USB drives are not "
+                "excluded, refusing to shred"
+            )
     if not targets:
         raise ShredRefused("no drives to shred")
     return targets

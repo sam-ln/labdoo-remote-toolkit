@@ -93,3 +93,17 @@ def test_battery_absent(tmp_path):
     _write(d, type="Battery", present=0)
     b = battery.read_battery(d)
     assert b["present"] is False
+
+
+def test_ventoy_stick_is_boot_disk(monkeypatch):
+    from labdoo_rtk.client.collectors import storage
+
+    devices = [
+        {"name": "sda", "kname": "sda", "type": "disk", "tran": "sata", "children": [
+            {"name": "sda1", "kname": "sda1", "type": "part", "label": "Windows"}]},
+        {"name": "sdb", "kname": "sdb", "type": "disk", "tran": "usb", "children": [
+            {"name": "sdb1", "kname": "sdb1", "type": "part", "fstype": "exfat", "label": "Ventoy"},
+            {"name": "sdb2", "kname": "sdb2", "type": "part", "fstype": "vfat", "label": "VTOYEFI"}]},
+    ]
+    monkeypatch.setattr(storage, "_mount_sources", lambda: {})
+    assert storage.boot_disks(devices) == {"sdb"}

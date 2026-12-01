@@ -1,5 +1,6 @@
 """Drives: size, type, SMART status, and detection of the boot device."""
 
+import glob
 import json
 import logging
 import os
@@ -75,6 +76,34 @@ def _boolish(v):
     return v in (True, 1, "1", "true")
 
 
+VENTOY_LABELS = ("ventoy", "vtoyefi")
+
+
+def ventoy_disks(devices):
+    """Disks prepared with Ventoy.
+
+    Ventoy creates a data partition labelled "Ventoy" and a small FAT
+    partition labelled "VTOYEFI"; while an ISO is in use it is also mapped
+    as the device-mapper target "ventoy".
+    """
+    found = set()
+    for disk in devices:
+        name = disk.get("kname", disk["name"])
+        for node, _ in _walk(disk, disk):
+            if node is disk:
+                continue
+            if (node.get("label") or "").lower() in VENTOY_LABELS:
+                found.add(name)
+    for dm in glob.glob("/sys/block/dm-*"):
+        if (read_file(os.path.join(dm, "dm/name")) or "") != "ventoy":
+            continue
+        for slave in glob.glob(os.path.join(dm, "slaves", "*")):
+            part = os.path.basename(slave)
+            parent = os.path.basename(os.path.dirname(os.path.realpath(os.path.join("/sys/class/block", part))))
+            found.add(parent if parent != "block" else part)
+    return found
+
+
 def boot_disks(devices=None):
     """Names of whole disks that hold the running system (the USB stick).
 
@@ -100,6 +129,8 @@ def boot_disks(devices=None):
             path = "/dev/" + node.get("kname", node["name"])
             if path in sources or node.get("mountpoint") in LIVE_MOUNTS[:7]:
                 boot.add(top.get("kname", top["name"]))
+    # Ventoy sticks, also after booting to RAM when nothing is mounted
+    boot |= ventoy_disks(devices)
     # Loop devices (squashfs) map back to a file on the stick, which is
     # already covered by /live/boot-dev. As a last resort, if nothing was
     # found treat removable USB disks with a mounted partition as boot.
