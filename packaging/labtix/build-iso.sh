@@ -65,6 +65,14 @@ mount -t tmpfs tmpfs "$ROOT/tmp"
 mount -t proc proc "$ROOT/proc"
 mount --rbind /sys "$ROOT/sys"
 mount --rbind /dev "$ROOT/dev"
+# DNS for apt; the live system generates its own resolv.conf at boot, so
+# remember what was there and restore it afterwards
+RESOLV_SAVED=none
+if [ -e "$ROOT/etc/resolv.conf" ] || [ -L "$ROOT/etc/resolv.conf" ]; then
+    mv "$ROOT/etc/resolv.conf" "$ROOT/etc/resolv.conf.rtk-orig"
+    RESOLV_SAVED=yes
+fi
+cp -L /etc/resolv.conf "$ROOT/etc/resolv.conf"
 printf '#!/bin/sh\nexit 101\n' > "$ROOT/usr/sbin/policy-rc.d"
 chmod 0755 "$ROOT/usr/sbin/policy-rc.d"
 
@@ -131,7 +139,8 @@ echo "   client $VERSION"
 
 echo "== clean up image"
 cleanup
-rm -f "$ROOT/usr/sbin/policy-rc.d"
+rm -f "$ROOT/usr/sbin/policy-rc.d" "$ROOT/etc/resolv.conf"
+[ "$RESOLV_SAVED" = yes ] && mv "$ROOT/etc/resolv.conf.rtk-orig" "$ROOT/etc/resolv.conf"
 rm -rf "$TOOLS"
 [ "$HAD_TMP" = yes ] || rmdir "$ROOT/tmp"
 
