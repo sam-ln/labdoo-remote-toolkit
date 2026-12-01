@@ -1,0 +1,178 @@
+"""WebSocket server that talks to the clients.
+
+Runs an asyncio loop in a background thread. The GUI calls the public
+methods from its own thread; events go back through the notify callback
+(kind, serial, payload), which the GUI turns into Qt signals.
+"""
+
+import asyncio
+import hmac
+import logging
+import threading
+import time
+import uuid
+
+from ..common import protocol
+from ..common.discovery import Advertiser
+
+log = logging.getLogger(__name__)
+
+
+class Backend:
+    def __init__(self, cfg, db, notify):
+        self.cfg = cfg
+        self.db = db
+        self.notify = notify
+        self.loop = None
+        self.thread = None
+        self.clients = {}  # serial -> websocket
+        self.stages = {}  # serial -> stage name (live)
+        self.advertiser = None
+        self.ready = threading.Event()
+        self.error = None
+
+    # ------------------------------------------------------------ lifecycle
+
+    def start(self):
+        self.thread = threading.Thread(target=self._run, name="backend", daemon=True)
+        self.thread.start()
+        self.ready.wait(10)
+        if self.error:
+            raise RuntimeError(self.error)
+        if self.cfg.advertise:
+            self.advertiser = Advertiser(self.cfg.port)
+            self.advertiser.start()
+
+    def stop(self):
+        if self.advertiser:
+            self.advertiser.stop()
+        if self.loop:
+            self.loop.call_soon_threadsafe(self.loop.stop)
+
+    def _run(self):
+        self.loop = asyncio.new_event_loop()
+        asyncio.set_event_loop(self.loop)
+        try:
+            self.loop.run_until_complete(self._serve())
+        except Exception as exc:
+            self.error = f"cannot listen on {self.cfg.bind}:{self.cfg.port}: {exc}"
+            log.error(self.error)
+            self.ready.set()
+            return
+        self.ready.set()
+        self.loop.run_forever()
+
+    async def _serve(self):
+        from websockets.asyncio.server import serve
+
+        self.server = await serve(
+            self._handler,
+            self.cfg.bind,
+            self.cfg.port,
+            ping_interval=10,
+            ping_timeout=30,
+            max_size=2**24,
+        )
+        log.info("listening on %s:%d", self.cfg.bind, self.cfg.port)
+
+    # ------------------------------------------------------------ public API (any thread)
+
+    def is_online(self, serial):
+        return serial in self.clients
+
+    def online(self):
+        return set(self.clients)
+
+    def send_command(self, serial, action, **params):
+        """Queue a command. Returns the command id, or None if offline."""
+        if serial not in self.clients:
+            return None
+        cid = uuid.uuid4().hex[:12]
+        self.db.add_command(cid, serial, action, params)
+        msg = protocol.encode("command", id=cid, action=action, **params)
+        fut = asyncio.run_coroutine_threadsafe(self._send(serial, msg, cid), self.loop)
+        try:
+            fut.result(5)
+        except Exception as exc:
+            self.db.finish_command(cid, None, f"send failed: {exc}")
+            self.notify("command_done", serial, {"id": cid})
+            return None
+        self.notify("command_sent", serial, {"id": cid, "action": action, "params": params})
+        return cid
+
+    async def _send(self, serial, msg, cid):
+        ws = self.clients.get(serial)
+        if ws is None:
+            raise RuntimeError("device went offline")
+        await ws.send(msg)
+
+    # ------------------------------------------------------------ connection handler
+
+    async def _handler(self, ws):
+        peer = ws.remote_address[0] if ws.remote_address else None
+        serial = None
+        try:
+            raw = await asyncio.wait_for(ws.recv(), 20)
+            hello = protocol.decode(raw)
+            if hello.get("type") != "hello" or not hello.get("serial"):
+                await ws.send(protocol.encode("reject", reason="expected hello"))
+                return
+            if not hmac.compare_digest(str(hello.get("token", "")), str(self.cfg.token)):
+                log.warning("rejected %s: wrong token", peer)
+                await ws.send(protocol.encode("reject", reason="wrong token"))
+                return
+            serial = str(hello["serial"])
+            old = self.clients.get(serial)
+            if old is not None and old is not ws:
+                log.info("%s reconnected, closing old connection", serial)
+                await old.close()
+            self.clients[serial] = ws
+            self.db.touch(serial, hello.get("hostname"), peer)
+            await ws.send(protocol.encode("welcome", server_time=time.time()))
+            log.info("%s connected from %s", serial, peer)
+            self.notify("online", serial, {"ip": peer})
+
+            async for raw in ws:
+                try:
+                    msg = protocol.decode(raw)
+                except ValueError:
+                    continue
+                self._dispatch(serial, msg)
+        except Exception as exc:
+            log.info("connection %s (%s) ended: %s", serial, peer, exc)
+        finally:
+            if serial and self.clients.get(serial) is ws:
+                del self.clients[serial]
+                stage = self.stages.pop(serial, None)
+                if stage in ("stress_test", "shredding", "collecting"):
+                    self.db.mark_lost(serial, stage)
+                    self._incident(serial, f"connection lost during {stage}")
+                self.notify("offline", serial, {"stage": stage})
+                log.info("%s disconnected", serial)
+
+    def _incident(self, serial, text):
+        dev = self.db.get(serial)
+        incidents = list((dev or {}).get("report", {}).get("incidents") or [])
+        incidents.append(f"{time.strftime('%Y-%m-%d %H:%M:%S')} {text}")
+        self.db.update_report(serial, {"incidents": incidents})
+
+    def _dispatch(self, serial, msg):
+        t = msg["type"]
+        if t == "stage":
+            stage = msg.get("stage")
+            self.stages[serial] = stage
+            self.db.set_stage(serial, stage, msg.get("detail"))
+            self.notify("stage", serial, {"stage": stage, "detail": msg.get("detail")})
+        elif t == "report":
+            data = msg.get("data") or {}
+            if not isinstance(data, dict):
+                return
+            data.pop("incidents", None)  # server owned
+            self.db.update_report(serial, data, replace=bool(msg.get("full")))
+            self.notify("report", serial, {"sections": list(data)})
+        elif t == "cmd_output":
+            self.db.append_output(msg.get("id"), msg.get("text", ""))
+            self.notify("command_output", serial, {"id": msg.get("id"), "text": msg.get("text", "")})
+        elif t == "cmd_done":
+            self.db.finish_command(msg.get("id"), msg.get("rc"), msg.get("error"))
+            self.notify("command_done", serial, {"id": msg.get("id"), "rc": msg.get("rc"), "error": msg.get("error")})

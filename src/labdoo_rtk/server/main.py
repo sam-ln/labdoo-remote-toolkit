@@ -1,0 +1,62 @@
+"""Labdoo Remote Toolkit Server."""
+
+import argparse
+import logging
+import os
+import sys
+
+from .. import __version__
+from . import config
+from .backend import Backend
+from .db import Database
+
+
+def main(argv=None):
+    ap = argparse.ArgumentParser(prog="labdoo-rtk-server", description="Labdoo Remote Toolkit Server")
+    ap.add_argument("-c", "--config", help="path to labdoo-server.ini")
+    ap.add_argument("-v", "--verbose", action="store_true")
+    ap.add_argument("--version", action="version", version=__version__)
+    args = ap.parse_args(argv)
+
+    cfg = config.load(args.config)
+    handlers = []
+    try:
+        handlers.append(logging.FileHandler(os.path.join(os.path.dirname(cfg.path), "server.log"), encoding="utf-8"))
+    except OSError:
+        pass
+    if sys.stderr is not None:
+        handlers.append(logging.StreamHandler(sys.stderr))
+    logging.basicConfig(
+        level=logging.DEBUG if args.verbose else logging.INFO,
+        format="%(asctime)s %(levelname)s %(name)s: %(message)s",
+        handlers=handlers,
+    )
+    logging.getLogger("websockets").setLevel(logging.WARNING)
+
+    from PySide6.QtWidgets import QApplication, QMessageBox
+
+    from .gui import Bridge, MainWindow
+
+    app = QApplication(sys.argv if argv is None else ["labdoo-rtk-server"] + list(argv))
+    app.setApplicationName("Labdoo Remote Toolkit Server")
+
+    db = Database(cfg.db_path)
+    bridge = Bridge()
+    backend = Backend(cfg, db, bridge.notify)
+    try:
+        backend.start()
+    except RuntimeError as exc:
+        QMessageBox.critical(None, "Labdoo Remote Toolkit Server", str(exc))
+        return 1
+    if cfg.token == "change-me":
+        logging.warning("using the default token, set 'token' in %s", cfg.path)
+
+    win = MainWindow(cfg, db, backend, bridge)
+    win.show()
+    rc = app.exec()
+    backend.stop()
+    return rc
+
+
+if __name__ == "__main__":
+    sys.exit(main())

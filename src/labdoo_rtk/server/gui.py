@@ -1,0 +1,621 @@
+"""Qt main window: device list on the left, details on the right."""
+
+import csv
+import json
+import os
+
+from PySide6.QtCore import (
+    QAbstractTableModel,
+    QItemSelectionModel,
+    QModelIndex,
+    QObject,
+    QSortFilterProxyModel,
+    Qt,
+    QTimer,
+    QUrl,
+    Signal,
+)
+from PySide6.QtGui import QAction, QBrush, QColor, QDesktopServices, QFont, QGuiApplication, QKeySequence
+from PySide6.QtWidgets import (
+    QAbstractItemView,
+    QCheckBox,
+    QDialog,
+    QDialogButtonBox,
+    QFileDialog,
+    QFormLayout,
+    QGridLayout,
+    QGroupBox,
+    QHBoxLayout,
+    QHeaderView,
+    QLabel,
+    QLineEdit,
+    QMainWindow,
+    QMessageBox,
+    QPlainTextEdit,
+    QPushButton,
+    QScrollArea,
+    QSpinBox,
+    QSplitter,
+    QTableView,
+    QVBoxLayout,
+    QWidget,
+)
+
+from .. import __version__
+from ..common.discovery import local_ipv4_addresses
+from . import present
+
+COLUMNS = [
+    ("online", ""),
+    ("serial", "Serial"),
+    ("model", "Model"),
+    ("cpu", "CPU"),
+    ("ram", "RAM"),
+    ("storage", "Storage"),
+    ("battery", "Battery"),
+    ("year", "Year"),
+    ("status", "Status"),
+    ("last_seen", "Last seen"),
+]
+
+GREEN = QColor("#2e7d32")
+GREY = QColor("#9e9e9e")
+RED = QColor("#c62828")
+ORANGE = QColor("#ef6c00")
+
+
+class Bridge(QObject):
+    """Carries backend events (from its thread) into the GUI thread."""
+
+    event = Signal(str, str, object)
+
+    def notify(self, kind, serial, payload):
+        self.event.emit(kind, serial, payload)
+
+
+# ---------------------------------------------------------------- device list
+
+
+class DeviceModel(QAbstractTableModel):
+    def __init__(self, db, backend):
+        super().__init__()
+        self.db = db
+        self.backend = backend
+        self.devices = []
+        self.rows = []
+
+    def reload(self):
+        self.beginResetModel()
+        online = self.backend.online()
+        self.devices = self.db.all()
+        self.rows = []
+        for d in self.devices:
+            s = present.summary(d, d["serial"] in online)
+            s["problems"] = present.problems(d)
+            self.rows.append(s)
+        self.endResetModel()
+
+    def rowCount(self, parent=QModelIndex()):
+        return 0 if parent.isValid() else len(self.rows)
+
+    def columnCount(self, parent=QModelIndex()):
+        return len(COLUMNS)
+
+    def headerData(self, section, orientation, role=Qt.DisplayRole):
+        if orientation == Qt.Horizontal and role == Qt.DisplayRole:
+            return COLUMNS[section][1]
+        return None
+
+    def data(self, index, role=Qt.DisplayRole):
+        if not index.isValid():
+            return None
+        row = self.rows[index.row()]
+        key = COLUMNS[index.column()][0]
+        if role == Qt.DisplayRole:
+            if key == "online":
+                return "●"
+            return row[key]
+        if role == Qt.UserRole:
+            if key == "online":
+                return 1 if row["online"] else 0
+            return row[key]
+        if role == Qt.ForegroundRole:
+            if key == "online":
+                return QBrush(GREEN if row["online"] else GREY)
+            if key == "status":
+                if "SHRED" in row["status"]:
+                    return QBrush(ORANGE)
+                if "lost" in row["status"]:
+                    return QBrush(RED)
+                if not row["online"]:
+                    return QBrush(GREY)
+            if key == "battery" and "DEFECT" in (row["battery"] or ""):
+                return QBrush(RED)
+            if key == "serial" and row["problems"]:
+                return QBrush(RED)
+        if role == Qt.ToolTipRole:
+            if key == "online":
+                return "online" if row["online"] else "offline"
+            if row["problems"]:
+                return "\n".join(row["problems"])
+        if role == Qt.TextAlignmentRole and key == "online":
+            return Qt.AlignCenter
+        return None
+
+    def serial_at(self, row):
+        return self.rows[row]["serial"] if 0 <= row < len(self.rows) else None
+
+
+# ---------------------------------------------------------------- detail panel
+
+
+class CopyLabel(QLabel):
+    copied = Signal(str)
+
+    def __init__(self, text):
+        super().__init__(text)
+        self.setCursor(Qt.PointingHandCursor)
+        self.setToolTip("Click to copy")
+        self.setWordWrap(True)
+        self.setTextInteractionFlags(Qt.NoTextInteraction)
+        self.setStyleSheet("QLabel { padding: 2px 4px; border-radius: 3px; } QLabel:hover { background: palette(midlight); }")
+
+    def mousePressEvent(self, event):
+        QGuiApplication.clipboard().setText(self.text())
+        self.copied.emit(self.text())
+        self.setStyleSheet("QLabel { padding: 2px 4px; border-radius: 3px; background: #c8e6c9; color: black; }")
+        QTimer.singleShot(
+            400,
+            lambda: self.setStyleSheet(
+                "QLabel { padding: 2px 4px; border-radius: 3px; } QLabel:hover { background: palette(midlight); }"
+            ),
+        )
+
+
+class DetailPanel(QWidget):
+    copied = Signal(str)
+
+    def __init__(self):
+        super().__init__()
+        outer = QVBoxLayout(self)
+        outer.setContentsMargins(0, 0, 0, 0)
+        self.title = QLabel("No device selected")
+        f = QFont()
+        f.setPointSize(f.pointSize() + 3)
+        f.setBold(True)
+        self.title.setFont(f)
+        self.title.setWordWrap(True)
+        outer.addWidget(self.title)
+
+        btns = QHBoxLayout()
+        self.copy_all = QPushButton("Copy all")
+        self.copy_json = QPushButton("Copy JSON")
+        btns.addWidget(self.copy_all)
+        btns.addWidget(self.copy_json)
+        btns.addStretch(1)
+        outer.addLayout(btns)
+
+        self.scroll = QScrollArea()
+        self.scroll.setWidgetResizable(True)
+        self.inner = QWidget()
+        self.inner_layout = QVBoxLayout(self.inner)
+        self.inner_layout.addStretch(1)
+        self.scroll.setWidget(self.inner)
+        outer.addWidget(self.scroll, 4)
+
+        outer.addWidget(QLabel("Command log"))
+        self.log = QPlainTextEdit()
+        self.log.setReadOnly(True)
+        self.log.setMaximumBlockCount(5000)
+        mono = QFont("Monospace")
+        mono.setStyleHint(QFont.TypeWriter)
+        self.log.setFont(mono)
+        outer.addWidget(self.log, 1)
+
+        self.dev = None
+        self.online = False
+        self.copy_all.clicked.connect(self._copy_all)
+        self.copy_json.clicked.connect(self._copy_json)
+
+    def _copy_all(self):
+        if self.dev:
+            QGuiApplication.clipboard().setText(present.as_text(self.dev, self.online))
+            self.copied.emit("all details")
+
+    def _copy_json(self):
+        if self.dev:
+            QGuiApplication.clipboard().setText(json.dumps(self.dev.get("report"), indent=2))
+            self.copied.emit("JSON report")
+
+    def show_device(self, dev, online):
+        self.dev = dev
+        self.online = online
+        # clear
+        while self.inner_layout.count() > 1:
+            item = self.inner_layout.takeAt(0)
+            if item.widget():
+                item.widget().deleteLater()
+        if dev is None:
+            self.title.setText("No device selected")
+            return
+        model = (dev.get("report") or {}).get("system", {}).get("model")
+        self.title.setText(f"{model or 'Unknown model'}  ·  {dev['serial']}")
+        pos = 0
+        for title, rows in present.sections(dev, online):
+            if not rows:
+                continue
+            box = QGroupBox(title)
+            grid = QGridLayout(box)
+            grid.setColumnStretch(1, 1)
+            for i, (k, v) in enumerate(rows):
+                key = QLabel(k)
+                key.setStyleSheet("color: palette(dark);")
+                key.setAlignment(Qt.AlignRight | Qt.AlignTop)
+                val = CopyLabel(v)
+                val.copied.connect(self.copied)
+                if title == "Problems" or v.startswith(("FAILED", "WARNING")) or (k.endswith("Reported defect") and v == "yes"):
+                    val.setStyleSheet(val.styleSheet() + " QLabel { color: #c62828; font-weight: bold; }")
+                grid.addWidget(key, i, 0)
+                grid.addWidget(val, i, 1)
+            self.inner_layout.insertWidget(pos, box)
+            pos += 1
+
+    def show_log(self, commands):
+        self.log.clear()
+        for c in commands:
+            self.append_header(c)
+            if c.get("output"):
+                self.log.appendPlainText(c["output"].rstrip("\n"))
+            if c["status"] != "sent":
+                self.log.appendPlainText(
+                    f"-- {c['status']}" + (f" rc={c['rc']}" if c.get("rc") is not None else "") + (f" {c['error']}" if c.get("error") else "")
+                )
+
+    def append_header(self, c):
+        params = json.loads(c["params"]) if isinstance(c.get("params"), str) else (c.get("params") or {})
+        extra = params.get("cmd") or ("shutdown after: yes" if params.get("shutdown") else "")
+        self.log.appendPlainText(f"\n=== {present.fmt_time(c['ts'])} {c['action']} {extra}".rstrip())
+
+
+# ---------------------------------------------------------------- dialogs
+
+
+class ShredDialog(QDialog):
+    def __init__(self, parent, targets):
+        super().__init__(parent)
+        self.setWindowTitle("Shred drives")
+        lay = QVBoxLayout(self)
+        txt = ["All drives except the boot USB stick will be wiped on:"]
+        for serial, model, disks in targets:
+            txt.append(f"\n• {serial}  {model or ''}")
+            for d in disks:
+                txt.append(f"     {d}")
+        info = QLabel("\n".join(txt))
+        info.setTextInteractionFlags(Qt.TextSelectableByMouse)
+        lay.addWidget(info)
+        warn = QLabel("This cannot be undone.")
+        warn.setStyleSheet("color: #c62828; font-weight: bold;")
+        lay.addWidget(warn)
+        self.shutdown = QCheckBox("Shut down the laptop after the shred completes")
+        self.shutdown.setChecked(True)
+        lay.addWidget(self.shutdown)
+        form = QFormLayout()
+        self.confirm = QLineEdit()
+        self.confirm.setPlaceholderText("SHRED")
+        form.addRow("Type SHRED to confirm:", self.confirm)
+        lay.addLayout(form)
+        self.buttons = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel)
+        self.buttons.button(QDialogButtonBox.Ok).setText("Shred")
+        self.buttons.button(QDialogButtonBox.Ok).setEnabled(False)
+        self.buttons.accepted.connect(self.accept)
+        self.buttons.rejected.connect(self.reject)
+        lay.addWidget(self.buttons)
+        self.confirm.textChanged.connect(
+            lambda t: self.buttons.button(QDialogButtonBox.Ok).setEnabled(t.strip() == "SHRED")
+        )
+
+
+class CommandDialog(QDialog):
+    def __init__(self, parent, count):
+        super().__init__(parent)
+        self.setWindowTitle("Run command")
+        lay = QFormLayout(self)
+        lay.addRow(QLabel(f"Runs as root via /bin/sh on {count} device(s)."))
+        self.cmd = QLineEdit()
+        self.cmd.setMinimumWidth(420)
+        self.cmd.setPlaceholderText("e.g. lsusb; uptime")
+        lay.addRow("Command:", self.cmd)
+        self.timeout = QSpinBox()
+        self.timeout.setRange(5, 86400)
+        self.timeout.setValue(600)
+        self.timeout.setSuffix(" s")
+        lay.addRow("Timeout:", self.timeout)
+        b = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel)
+        b.accepted.connect(self.accept)
+        b.rejected.connect(self.reject)
+        lay.addRow(b)
+
+
+# ---------------------------------------------------------------- main window
+
+
+class MainWindow(QMainWindow):
+    def __init__(self, cfg, db, backend, bridge):
+        super().__init__()
+        self.cfg = cfg
+        self.db = db
+        self.backend = backend
+        self.setWindowTitle(f"Labdoo Remote Toolkit Server {__version__}")
+        self.resize(1400, 820)
+
+        self.model = DeviceModel(db, backend)
+        self.proxy = QSortFilterProxyModel()
+        self.proxy.setSourceModel(self.model)
+        self.proxy.setSortRole(Qt.UserRole)
+        self.proxy.setFilterCaseSensitivity(Qt.CaseInsensitive)
+        self.proxy.setFilterKeyColumn(-1)
+
+        self.table = QTableView()
+        self.table.setModel(self.proxy)
+        self.table.setSelectionBehavior(QAbstractItemView.SelectRows)
+        self.table.setSelectionMode(QAbstractItemView.ExtendedSelection)
+        self.table.setSortingEnabled(True)
+        self.table.sortByColumn(9, Qt.DescendingOrder)
+        self.table.verticalHeader().setVisible(False)
+        self.table.setAlternatingRowColors(True)
+        self.table.setEditTriggers(QAbstractItemView.NoEditTriggers)
+        h = self.table.horizontalHeader()
+        h.setSectionResizeMode(QHeaderView.Interactive)
+        h.setSectionResizeMode(0, QHeaderView.ResizeToContents)
+        h.setStretchLastSection(True)
+        for col, width in ((1, 120), (2, 230), (3, 110), (4, 80), (5, 170), (6, 110), (7, 50), (8, 190)):
+            h.resizeSection(col, width)
+
+        self.filter = QLineEdit()
+        self.filter.setPlaceholderText("Filter (serial, model, status ...)")
+        self.filter.textChanged.connect(self.proxy.setFilterFixedString)
+
+        left = QWidget()
+        ll = QVBoxLayout(left)
+        ll.setContentsMargins(0, 0, 0, 0)
+        ll.addWidget(self.filter)
+        ll.addWidget(self.table)
+
+        actions = QHBoxLayout()
+        self.btn_shred = QPushButton("Shred drives…")
+        self.btn_shred.setStyleSheet("QPushButton { color: #c62828; font-weight: bold; }")
+        self.btn_cmd = QPushButton("Run command…")
+        self.btn_recheck = QPushButton("Re-run checks")
+        self.btn_reboot = QPushButton("Reboot")
+        self.btn_shutdown = QPushButton("Shut down")
+        self.btn_delete = QPushButton("Delete record")
+        for b in (self.btn_shred, self.btn_cmd, self.btn_recheck, self.btn_reboot, self.btn_shutdown):
+            actions.addWidget(b)
+        actions.addStretch(1)
+        actions.addWidget(self.btn_delete)
+        ll.addLayout(actions)
+
+        self.detail = DetailPanel()
+        self.detail.copied.connect(lambda t: self.statusBar().showMessage(f"Copied: {t[:80]}", 2500))
+
+        split = QSplitter()
+        split.addWidget(left)
+        split.addWidget(self.detail)
+        split.setStretchFactor(0, 3)
+        split.setStretchFactor(1, 2)
+        split.setSizes([860, 540])
+        self.setCentralWidget(split)
+
+        self._menu()
+        self.server_label = QLabel()
+        self.statusBar().addPermanentWidget(self.server_label)
+
+        self.table.selectionModel().selectionChanged.connect(self._selection_changed)
+        self.btn_shred.clicked.connect(self.do_shred)
+        self.btn_cmd.clicked.connect(self.do_command)
+        self.btn_recheck.clicked.connect(lambda: self._simple("recheck", "Re-run all checks"))
+        self.btn_reboot.clicked.connect(lambda: self._simple("reboot", "Reboot"))
+        self.btn_shutdown.clicked.connect(lambda: self._simple("shutdown", "Shut down"))
+        self.btn_delete.clicked.connect(self.do_delete)
+
+        bridge.event.connect(self.on_event)
+        self._pending_reload = False
+        self.current = None
+        self.reload()
+        self._update_buttons()
+
+    def _menu(self):
+        m = self.menuBar().addMenu("&File")
+        a = QAction("Export CSV…", self)
+        a.setShortcut(QKeySequence("Ctrl+E"))
+        a.triggered.connect(self.export_csv)
+        m.addAction(a)
+        a = QAction("Open config folder", self)
+        a.triggered.connect(lambda: QDesktopServices.openUrl(QUrl.fromLocalFile(os.path.dirname(self.cfg.path))))
+        m.addAction(a)
+        m.addSeparator()
+        a = QAction("Quit", self)
+        a.setShortcut(QKeySequence.Quit)
+        a.triggered.connect(self.close)
+        m.addAction(a)
+        h = self.menuBar().addMenu("&Help")
+        a = QAction("About", self)
+        a.triggered.connect(
+            lambda: QMessageBox.about(
+                self,
+                "About",
+                f"Labdoo Remote Toolkit Server {__version__}\n\n"
+                f"Config: {self.cfg.path}\nDatabase: {self.cfg.db_path}",
+            )
+        )
+        h.addAction(a)
+
+    # ---------------------------------------------------------- data
+
+    def reload(self):
+        selected = set(self.selected_serials())
+        current = self.current
+        self.model.reload()
+        sel = self.table.selectionModel()
+        sel.blockSignals(True)
+        self.table.clearSelection()
+        for row in range(self.proxy.rowCount()):
+            src = self.proxy.mapToSource(self.proxy.index(row, 0))
+            serial = self.model.serial_at(src.row())
+            if serial in selected:
+                sel.select(
+                    self.proxy.index(row, 0),
+                    QItemSelectionModel.SelectionFlag.Select | QItemSelectionModel.SelectionFlag.Rows,
+                )
+        sel.blockSignals(False)
+        if current:
+            self.show_detail(current, keep_log=True)
+        online = len(self.backend.online())
+        ips = ", ".join(local_ipv4_addresses()) or "?"
+        self.server_label.setText(
+            f"Listening on {ips} port {self.cfg.port}  ·  {online} online / {len(self.model.rows)} devices"
+        )
+        self._update_buttons()
+
+    def schedule_reload(self):
+        # Collapse bursts of events into one reload
+        if not self._pending_reload:
+            self._pending_reload = True
+            QTimer.singleShot(300, self._do_reload)
+
+    def _do_reload(self):
+        self._pending_reload = False
+        self.reload()
+
+    def on_event(self, kind, serial, payload):
+        if kind == "command_output":
+            if serial == self.current:
+                cur = self.detail.log.textCursor()
+                cur.movePosition(cur.MoveOperation.End)
+                cur.insertText(payload.get("text", ""))
+                self.detail.log.ensureCursorVisible()
+            return
+        if kind in ("command_sent", "command_done") and serial == self.current:
+            self.detail.show_log(self.db.commands(serial))
+        if kind == "command_done" and payload.get("error"):
+            self.statusBar().showMessage(f"{serial}: {payload['error']}", 8000)
+        self.schedule_reload()
+
+    def selected_serials(self):
+        rows = {i.row() for i in self.table.selectionModel().selectedRows()}
+        out = []
+        for r in sorted(rows):
+            src = self.proxy.mapToSource(self.proxy.index(r, 0))
+            s = self.model.serial_at(src.row())
+            if s:
+                out.append(s)
+        return out
+
+    def _selection_changed(self, *_):
+        serials = self.selected_serials()
+        idx = self.table.currentIndex()
+        cur = None
+        if idx.isValid():
+            cur = self.model.serial_at(self.proxy.mapToSource(idx).row())
+        if cur not in serials:
+            cur = serials[0] if serials else None
+        self.current = cur
+        self.show_detail(cur)
+        self._update_buttons()
+
+    def show_detail(self, serial, keep_log=False):
+        if serial is None:
+            self.detail.show_device(None, False)
+            self.detail.log.clear()
+            return
+        dev = self.db.get(serial)
+        if dev is None:
+            self.current = None
+            self.detail.show_device(None, False)
+            return
+        bar = self.detail.scroll.verticalScrollBar().value()
+        self.detail.show_device(dev, self.backend.is_online(serial))
+        QTimer.singleShot(0, lambda: self.detail.scroll.verticalScrollBar().setValue(bar))
+        if not keep_log:
+            self.detail.show_log(self.db.commands(serial))
+
+    def _update_buttons(self):
+        serials = self.selected_serials()
+        any_online = any(self.backend.is_online(s) for s in serials)
+        for b in (self.btn_shred, self.btn_cmd, self.btn_recheck, self.btn_reboot, self.btn_shutdown):
+            b.setEnabled(any_online)
+        self.btn_delete.setEnabled(bool(serials))
+
+    def _online_selected(self):
+        sel = self.selected_serials()
+        online = [s for s in sel if self.backend.is_online(s)]
+        if len(online) < len(sel):
+            self.statusBar().showMessage(f"{len(sel) - len(online)} selected device(s) are offline and are skipped", 5000)
+        return online
+
+    # ---------------------------------------------------------- actions
+
+    def _send(self, serials, action, **params):
+        failed = [s for s in serials if self.backend.send_command(s, action, **params) is None]
+        if failed:
+            QMessageBox.warning(self, "Not sent", "Could not send to:\n" + "\n".join(failed))
+
+    def _simple(self, action, label):
+        serials = self._online_selected()
+        if not serials:
+            return
+        if action != "recheck":
+            if QMessageBox.question(self, label, f"{label} {len(serials)} device(s)?\n\n" + "\n".join(serials)) != QMessageBox.Yes:
+                return
+        self._send(serials, action)
+
+    def do_shred(self):
+        serials = self._online_selected()
+        if not serials:
+            return
+        targets = []
+        for s in serials:
+            dev = self.db.get(s) or {}
+            r = dev.get("report") or {}
+            disks = [
+                f"{d['name']}: {d.get('size')} {d.get('type')} {d.get('model') or ''}"
+                for d in (r.get("storage") or {}).get("disks") or []
+                if d.get("shred_target")
+            ]
+            targets.append((s, (r.get("system") or {}).get("model"), disks or ["(drive list not reported yet)"]))
+        dlg = ShredDialog(self, targets)
+        if dlg.exec() == QDialog.Accepted:
+            self._send(serials, "shred", shutdown=dlg.shutdown.isChecked())
+
+    def do_command(self):
+        serials = self._online_selected()
+        if not serials:
+            return
+        dlg = CommandDialog(self, len(serials))
+        if dlg.exec() == QDialog.Accepted and dlg.cmd.text().strip():
+            self._send(serials, "exec", cmd=dlg.cmd.text().strip(), timeout=dlg.timeout.value())
+
+    def do_delete(self):
+        serials = self.selected_serials()
+        if not serials:
+            return
+        if QMessageBox.question(
+            self, "Delete", f"Delete the stored records of {len(serials)} device(s)?\n\n" + "\n".join(serials)
+        ) != QMessageBox.Yes:
+            return
+        for s in serials:
+            self.db.delete(s)
+        self.current = None
+        self.reload()
+        self.show_detail(None)
+
+    def export_csv(self):
+        path, _ = QFileDialog.getSaveFileName(self, "Export CSV", "labdoo-devices.csv", "CSV (*.csv)")
+        if not path:
+            return
+        with open(path, "w", newline="", encoding="utf-8-sig") as f:
+            w = csv.DictWriter(f, fieldnames=present.CSV_COLUMNS, delimiter=";")
+            w.writeheader()
+            for d in self.db.all():
+                w.writerow(present.csv_row(d))
+        self.statusBar().showMessage(f"Exported to {path}", 5000)

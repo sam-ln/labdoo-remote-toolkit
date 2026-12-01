@@ -1,0 +1,58 @@
+"""Message format shared by client and server.
+
+All messages are JSON objects sent over a WebSocket. Every message has a
+"type" field.
+
+client -> server
+    hello           {serial, hostname, version, token}
+    stage           {stage, detail}                 progress of the checks
+    report          {data}                          full or partial hardware report
+    cmd_output      {id, text}                      streamed command output
+    cmd_done        {id, rc, error}                 command finished
+
+server -> client
+    welcome         {}
+    reject          {reason}
+    command         {id, action, ...}
+        action = "exec"      cmd, timeout
+        action = "shred"     shutdown (bool)
+        action = "shutdown"
+        action = "reboot"
+        action = "recheck"   run the hardware checks again
+"""
+
+import json
+
+PROTOCOL_VERSION = 1
+
+# Default TCP port of the WebSocket server.
+DEFAULT_PORT = 47810
+# UDP port the server sends discovery beacons to (broadcast).
+BEACON_PORT = 47811
+# mDNS / DNS-SD service type.
+SERVICE_TYPE = "_labdoo-rtk._tcp.local."
+BEACON_MAGIC = "LABDOO-RTK"
+
+STAGES = [
+    "connected",
+    "collecting",
+    "stress_test",
+    "done",
+    "shredding",
+    "shred_done",
+    "shutting_down",
+]
+
+
+def encode(msg_type, **fields):
+    fields["type"] = msg_type
+    return json.dumps(fields, default=str)
+
+
+def decode(raw):
+    if isinstance(raw, bytes):
+        raw = raw.decode("utf-8", "replace")
+    msg = json.loads(raw)
+    if not isinstance(msg, dict) or "type" not in msg:
+        raise ValueError("invalid message")
+    return msg
