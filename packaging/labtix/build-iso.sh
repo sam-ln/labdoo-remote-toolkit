@@ -13,8 +13,17 @@
 #
 # The boot menu gets a new default entry that boots to RAM.
 #
+# Two stages:
+#   base    Labtix root filesystem with extra packages, the Broadcom wl
+#           driver, the client service and the log window, re-compressed.
+#           Slow (minutes); cached in BASE_CACHE when given.
+#   client  The client binary goes into /antiX/xtra.tgz, which antiX unpacks
+#           over the root filesystem at boot (and copies to RAM with
+#           toram). Changing the client only repacks the ISO.
+#
 # Environment:
 #   WORK_DIR     scratch directory (default: ./build/labtix), needs ~8 GB
+#   BASE_CACHE   directory to keep the base root filesystem between builds
 #   APT_PROXY    https proxy for apt inside the image, e.g. http://127.0.0.1:3128
 #   APT_CAINFO   CA bundle for apt (when the proxy intercepts TLS)
 #
@@ -57,6 +66,23 @@ chmod -R u+w "$ISO"
 COMP=$(unsquashfs -s "$ISO/antiX/linuxfs" | awk '/^Compression/ {print $2}')
 BLOCK=$(unsquashfs -s "$ISO/antiX/linuxfs" | awk '/^Block size/ {print $3}')
 
+# Everything the base depends on: the source ISO and the scripts below
+BASE_KEY=$( {
+    md5sum < "$ISO/antiX/linuxfs"
+    md5sum < "$ISO/antiX/vmlinuz"
+    cat "$0" "$REPO/packaging/client/labdoo-rtk-client.init" \
+        "$REPO/packaging/client/labdoo-rtk-log" "$REPO/packaging/client/desktop-startup.sh"
+} | sha256sum | cut -c1-16)
+echo "   base key $BASE_KEY"
+
+if [ -n "${BASE_CACHE:-}" ] && [ "$(cat "$BASE_CACHE/key" 2>/dev/null)" = "$BASE_KEY" ] \
+        && [ -f "$BASE_CACHE/linuxfs" ]; then
+    echo "== base root filesystem from cache $BASE_CACHE"
+    for f in linuxfs linuxfs.md5 linuxfs.info; do
+        [ -f "$BASE_CACHE/$f" ] && cp "$BASE_CACHE/$f" "$ISO/antiX/$f"
+    done
+else
+build_base() {
 echo "== extract root filesystem ($COMP, block $BLOCK)"
 unsquashfs -q -d "$ROOT" "$ISO/antiX/linuxfs" >/dev/null
 HAD_TMP=no; [ -d "$ROOT/tmp" ] && HAD_TMP=yes
@@ -117,11 +143,68 @@ if [ -n "$MISSING" ]; then
     in_root apt-get install -y -q $MISSING
 fi
 
-echo "== install client"
-mkdir -p "$TOOLS/client"
-tar -xzf "$CLIENT_TGZ" -C "$TOOLS/client" --strip-components=1
+echo "== Broadcom wl driver for the boot kernel"
+# Labtix ships broadcom-sta-dkms and blacklists the open Broadcom drivers
+# (b43, brcmsmac, bcma), but wl is not built for the kernel it boots, so
+# Broadcom Wi-Fi (e.g. BCM43142) has no driver at all. Build it here with
+# the exact kernel headers, then remove the headers again.
+KVER=$(file -bL "$ISO/antiX/vmlinuz" | sed -n 's/.*version \([^ ]*\).*/\1/p')
+echo "   boot kernel: ${KVER:-unknown}"
+WL_DKMS=$(chroot "$ROOT" dpkg-query -W -f='${Version}' broadcom-sta-dkms 2>/dev/null || true)
+if [ -z "$KVER" ] || [ ! -d "$ROOT/lib/modules/$KVER" ]; then
+    echo "   cannot determine the boot kernel, skipping"
+elif [ -z "$WL_DKMS" ]; then
+    echo "   broadcom-sta-dkms not in the image, skipping"
+elif [ -f "$ROOT/lib/modules/$KVER/updates/dkms/wl.ko" ]; then
+    echo "   wl.ko already built"
+else
+    KPKG=$(chroot "$ROOT" dpkg-query -W -f='${Version}' "linux-image-$KVER" 2>/dev/null || true)
+    [ -n "$KPKG" ] || { echo "linux-image-$KVER not installed in the image" >&2; exit 1; }
+    KBASE=${KVER%-amd64}
+    HDR_PKGS="linux-headers-$KVER linux-headers-$KBASE-common linux-kbuild-$KBASE"
+    mkdir -p "$TOOLS/hdr"
+    for pkg in $HDR_PKGS; do
+        # Older backports kernels are gone from the archive, use the
+        # Debian snapshot archive with checksum verification
+        info=$(curl -fsSL ${APT_CAINFO:+--cacert "$APT_CAINFO"} \
+            "https://snapshot.debian.org/mr/binary/$pkg/$KPKG/binfiles?fileinfo=1" \
+            | python3 -c 'import json,sys
+d=json.load(sys.stdin)
+r=[x for x in d["result"] if x["architecture"] in ("amd64","all")][0]
+print(r["hash"], d["fileinfo"][r["hash"]][0]["name"])')
+        HASH=${info%% *}
+        FILE=${info#* }
+        curl -fsSL ${APT_CAINFO:+--cacert "$APT_CAINFO"} -o "$TOOLS/hdr/$FILE" "https://snapshot.debian.org/file/$HASH"
+        echo "$HASH  $TOOLS/hdr/$FILE" | sha1sum -c --quiet
+        echo "   fetched $FILE"
+    done
+    HAD_MOK=no; [ -e "$ROOT/var/lib/dkms/mok.key" ] && HAD_MOK=yes
+    STATUS_BEFORE=$(chroot "$ROOT" dpkg-query -W -f='${Package}\n' | sort)
+    # the headers' dkms hook also tries other dkms modules (an old exfat
+    # one fails on this kernel), so a non-zero exit here is expected
+    DEBS=""
+    for f in "$TOOLS"/hdr/*.deb; do DEBS="$DEBS /rtk-build/hdr/$(basename "$f")"; done
+    in_root apt-get install -y -q $DEBS || true
+    if [ ! -f "$ROOT/lib/modules/$KVER/updates/dkms/wl.ko" ]; then
+        chroot "$ROOT" dkms install "broadcom-sta/${WL_DKMS%%-*}" -k "$KVER" || true
+    fi
+    [ -f "$ROOT/lib/modules/$KVER/updates/dkms/wl.ko" ] || { echo "building wl.ko failed" >&2; exit 1; }
+    chroot "$ROOT" depmod -a "$KVER"
+    # remove everything that was only needed to build
+    chroot "$ROOT" dpkg-query -W -f='${Package}\n' | sort > "$TOOLS/after.txt"
+    NEW_PKGS=$(echo "$STATUS_BEFORE" | comm -13 - "$TOOLS/after.txt")
+    echo "   removing build-only packages:" $NEW_PKGS
+    chroot "$ROOT" dpkg --purge $NEW_PKGS
+    [ "$HAD_MOK" = yes ] || rm -f "$ROOT/var/lib/dkms/mok.key" "$ROOT/var/lib/dkms/mok.pub"
+    [ -f "$ROOT/lib/modules/$KVER/updates/dkms/wl.ko" ] || { echo "wl.ko vanished with the headers" >&2; exit 1; }
+    AUDIT=$(chroot "$ROOT" dpkg --audit || true)
+    [ -z "$AUDIT" ] || { echo "dpkg state not clean: $AUDIT" >&2; exit 1; }
+    echo "   wl.ko built for $KVER ($(du -k "$ROOT/lib/modules/$KVER/updates/dkms/wl.ko" | cut -f1) KB)"
+fi
+
+echo "== client service and log window"
+# The binary itself is not part of the base, it comes with xtra.tgz
 mkdir -p "$ROOT/opt/$NAME" "$ROOT/etc/labdoo-rtk"
-install -m 0755 "$TOOLS/client/$NAME" "$ROOT/opt/$NAME/$NAME"
 cat > "$ROOT/opt/$NAME/run.sh" <<EOF
 #!/bin/sh
 while true; do
@@ -130,13 +213,11 @@ while true; do
 done
 EOF
 chmod 0755 "$ROOT/opt/$NAME/run.sh"
-install -m 0755 "$TOOLS/client/$NAME.init" "$ROOT/etc/init.d/$NAME"
+install -m 0755 "$REPO/packaging/client/$NAME.init" "$ROOT/etc/init.d/$NAME"
 # Terminal window with the live client log when the desktop starts
 install -m 0755 "$REPO/packaging/client/labdoo-rtk-log" "$ROOT/usr/local/bin/labdoo-rtk-log"
 sh "$REPO/packaging/client/desktop-startup.sh" "$ROOT"
 in_root update-rc.d $NAME defaults
-VERSION=$(chroot "$ROOT" /opt/$NAME/$NAME --version)
-echo "   client $VERSION"
 
 echo "== clean up image"
 cleanup
@@ -144,6 +225,40 @@ rm -f "$ROOT/usr/sbin/policy-rc.d" "$ROOT/etc/resolv.conf"
 [ "$RESOLV_SAVED" = yes ] && mv "$ROOT/etc/resolv.conf.rtk-orig" "$ROOT/etc/resolv.conf"
 rm -rf "$TOOLS"
 [ "$HAD_TMP" = yes ] || rmdir "$ROOT/tmp"
+
+echo "== pack root filesystem"
+rm -f "$ISO/antiX/linuxfs"
+mksquashfs "$ROOT" "$ISO/antiX/linuxfs" -comp "$COMP" -b "$BLOCK" -noappend -no-progress -quiet
+(cd "$ISO/antiX" && md5sum linuxfs > linuxfs.md5)
+if [ -f "$ISO/antiX/linuxfs.info" ]; then
+    KB=$(du -sk "$ROOT" | cut -f1)
+    sed -i "s/^UncompressedSizeKB=.*/UncompressedSizeKB=$KB/" "$ISO/antiX/linuxfs.info"
+fi
+rm -rf "$ROOT"
+}
+build_base
+if [ -n "${BASE_CACHE:-}" ]; then
+    mkdir -p "$BASE_CACHE"
+    for f in linuxfs linuxfs.md5 linuxfs.info; do
+        [ -f "$ISO/antiX/$f" ] && cp "$ISO/antiX/$f" "$BASE_CACHE/$f"
+    done
+    echo "$BASE_KEY" > "$BASE_CACHE/key"
+    echo "   base saved to $BASE_CACHE"
+fi
+fi
+
+echo "== client binary in /antiX/xtra.tgz"
+[ ! -e "$ISO/antiX/xtra.tgz" ] || { echo "the source ISO already has an xtra.tgz" >&2; exit 1; }
+XTRA=$WORK_DIR/xtra
+rm -rf "$XTRA"
+mkdir -p "$XTRA/client" "$XTRA/root/opt/$NAME"
+tar -xzf "$CLIENT_TGZ" -C "$XTRA/client" --strip-components=1
+install -m 0755 "$XTRA/client/$NAME" "$XTRA/root/opt/$NAME/$NAME"
+chmod 0755 "$XTRA/root/opt" "$XTRA/root/opt/$NAME"
+tar -czf "$ISO/antiX/xtra.tgz" --owner=0 --group=0 --numeric-owner -C "$XTRA/root" opt
+VERSION=$("$XTRA/root/opt/$NAME/$NAME" --version)
+echo "   client $VERSION ($(du -k "$ISO/antiX/xtra.tgz" | cut -f1) KB)"
+rm -rf "$XTRA"
 
 echo "== boot menu: default entry boots to RAM"
 GRUB=$ISO/boot/grub/grub.cfg
@@ -188,15 +303,6 @@ echo "== config slot /boot/labdoo-rtk/client.ini"
 mkdir -p "$ISO/boot/labdoo-rtk"
 PYTHONPATH="$REPO/src" python3 -m labdoo_rtk.common.configslot "$ISO/boot/labdoo-rtk/client.ini" ${CLIENT_INI:+"$CLIENT_INI"}
 [ -n "$CLIENT_INI" ] && echo "   filled from $CLIENT_INI"
-
-echo "== pack root filesystem"
-rm -f "$ISO/antiX/linuxfs"
-mksquashfs "$ROOT" "$ISO/antiX/linuxfs" -comp "$COMP" -b "$BLOCK" -noappend -no-progress -quiet
-(cd "$ISO/antiX" && md5sum linuxfs > linuxfs.md5)
-if [ -f "$ISO/antiX/linuxfs.info" ]; then
-    KB=$(du -sk "$ROOT" | cut -f1)
-    sed -i "s/^UncompressedSizeKB=.*/UncompressedSizeKB=$KB/" "$ISO/antiX/linuxfs.info"
-fi
 
 echo "== write ISO"
 rm -f "$OUT"

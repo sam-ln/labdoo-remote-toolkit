@@ -10,6 +10,12 @@ on:
 permissions:
   contents: read
 
+# A new push to a branch cancels the build still running for that branch.
+# main and tags always run to the end.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' && !startsWith(github.ref, 'refs/tags/') }}
+
 jobs:
   test:
     runs-on: ubuntu-latest
@@ -18,11 +24,12 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.11"
+          cache: pip
+          cache-dependency-path: pyproject.toml
       - run: sudo apt-get update -q && sudo apt-get install -y -q xorriso && pip install ".[dev,client,server]"
       - run: pytest -q
 
   client-linux:
-    needs: test
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
@@ -34,27 +41,37 @@ jobs:
             platform: linux/386
     steps:
       - uses: actions/checkout@v4
+      - name: pip cache for the container
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/pip-container
+          key: client-linux-pip-${{ matrix.arch }}-${{ hashFiles('pyproject.toml', 'packaging/build-client-linux.sh') }}
+          restore-keys: client-linux-pip-${{ matrix.arch }}-
       - name: Build in Debian 11 container
         run: |
+          mkdir -p ~/.cache/pip-container
           # seccomp=unconfined: 32-bit glibc of Debian 11 cannot resolve
           # DNS under the default Docker seccomp profile on current runners
           docker run --rm --platform ${{ matrix.platform }} \
             --network host --security-opt seccomp=unconfined \
-            -v "$PWD:/src" -w /src python:3.11-slim-bullseye \
+            -v "$PWD:/src" -v "$HOME/.cache/pip-container:/root/.cache/pip" \
+            -w /src python:3.11-slim-bullseye \
             sh packaging/build-client-linux.sh ${{ matrix.arch }}
+          sudo chown -R "$USER" ~/.cache/pip-container dist
       - uses: actions/upload-artifact@v4
         with:
           name: client-linux-${{ matrix.arch }}
           path: dist/*.tar.gz
 
   client-windows:
-    needs: test
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with:
           python-version: "3.11"
+          cache: pip
+          cache-dependency-path: pyproject.toml
       - run: pip install "pyinstaller>=6,<7" psutil .
       - name: Build
         shell: bash
@@ -72,13 +89,14 @@ jobs:
           path: out/*
 
   server-windows:
-    needs: test
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with:
           python-version: "3.11"
+          cache: pip
+          cache-dependency-path: pyproject.toml
       - run: pip install "pyinstaller>=6,<7" ".[server]"
       - name: Build
         shell: bash
@@ -95,13 +113,14 @@ jobs:
           path: out/*
 
   server-linux:
-    needs: test
     runs-on: ubuntu-22.04
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with:
           python-version: "3.11"
+          cache: pip
+          cache-dependency-path: pyproject.toml
       - run: pip install "pyinstaller>=6,<7" ".[server]"
       - name: Build
         run: |
@@ -118,7 +137,9 @@ jobs:
           path: out/*
 
   labtix-iso:
-    # Downloads 1.2 GB and rebuilds the squashfs, takes ~15 minutes
+    # The base root filesystem (Labtix + packages + wl driver + service) is
+    # cached and only rebuilt when the Labtix ISO or the packaging scripts
+    # change; the client binary is added as /antiX/xtra.tgz in seconds.
     if: github.event_name != 'pull_request'
     needs: client-linux
     runs-on: ubuntu-latest
@@ -130,27 +151,45 @@ jobs:
         with:
           name: client-linux-x86_64
           path: client
-      - name: Tools
-        run: sudo apt-get update -q && sudo apt-get install -y -q xorriso squashfs-tools
-      - name: Download newest Labtix
+      - name: Find newest Labtix
+        id: labtix
         run: |
           # /mnt is the large scratch disk on GitHub runners
           sudo mkdir -p /mnt/rtk && sudo chown "$USER" /mnt/rtk
-          ISO=$(curl -fsSL "$LABTIX_DIR" | grep -oiE 'href="labtix_[0-9][0-9.]*\.iso"' \
+          ISO=$(curl -fsSL --retry 5 --retry-delay 10 --retry-all-errors "$LABTIX_DIR" | grep -oiE 'href="labtix_[0-9][0-9.]*\.iso"' \
                 | sed 's/href="//I; s/"$//' | sort -u -t_ -k2,2V | tail -1)
           [ -n "$ISO" ] || { echo "no Labtix ISO found at $LABTIX_DIR"; exit 1; }
-          echo "newest: $ISO"
+          MD5=$(curl -fsSL --retry 5 --retry-delay 10 --retry-all-errors "$LABTIX_DIR$ISO.md5" | awk '{print $1}')
+          echo "newest: $ISO ($MD5)"
+          echo "iso=$ISO" >> "$GITHUB_OUTPUT"
+          echo "md5=$MD5" >> "$GITHUB_OUTPUT"
           echo "LABTIX_NAME=${ISO%.iso}" >> "$GITHUB_ENV"
-          curl -fsSL --retry 4 -o /mnt/rtk/labtix.iso "$LABTIX_DIR$ISO"
-          MD5=$(curl -fsSL "$LABTIX_DIR$ISO.md5" | awk '{print $1}')
-          echo "$MD5  /mnt/rtk/labtix.iso" | md5sum -c
+      - name: Labtix ISO cache
+        id: iso-cache
+        uses: actions/cache@v4
+        with:
+          path: /mnt/rtk/labtix.iso
+          key: labtix-iso-${{ steps.labtix.outputs.md5 }}
+      - name: Download Labtix
+        if: steps.iso-cache.outputs.cache-hit != 'true'
+        run: curl -fsSL --retry 5 --retry-delay 10 --retry-all-errors -o /mnt/rtk/labtix.iso "${LABTIX_DIR}${{ steps.labtix.outputs.iso }}"
+      - name: Check Labtix checksum
+        run: echo "${{ steps.labtix.outputs.md5 }}  /mnt/rtk/labtix.iso" | md5sum -c
+      - name: Base root filesystem cache
+        uses: actions/cache@v4
+        with:
+          path: /mnt/rtk/base
+          key: labtix-base-${{ steps.labtix.outputs.md5 }}-${{ hashFiles('packaging/labtix/build-iso.sh', 'packaging/client/labdoo-rtk-client.init', 'packaging/client/labdoo-rtk-log', 'packaging/client/desktop-startup.sh') }}
+      - name: Tools
+        run: sudo apt-get update -q && sudo apt-get install -y -q xorriso squashfs-tools
       - name: Build ISO
         run: |
           VERSION=$(python3 -c "import sys; sys.path.insert(0, 'src'); import labdoo_rtk; print(labdoo_rtk.__version__)")
           mkdir -p /mnt/rtk/out
-          sudo WORK_DIR=/mnt/rtk/work sh packaging/labtix/build-iso.sh /mnt/rtk/labtix.iso \
+          sudo WORK_DIR=/mnt/rtk/work BASE_CACHE=/mnt/rtk/base sh packaging/labtix/build-iso.sh /mnt/rtk/labtix.iso \
             client/labdoo-rtk-client-*-linux-x86_64.tar.gz /mnt/rtk/out/${LABTIX_NAME}_labdoo-rtk-$VERSION.iso
-          sudo rm -rf /mnt/rtk/work /mnt/rtk/labtix.iso
+          sudo rm -rf /mnt/rtk/work
+          sudo chown -R "$USER" /mnt/rtk/base /mnt/rtk/out
       - uses: actions/upload-artifact@v4
         with:
           name: labtix-iso
@@ -167,6 +206,8 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.11"
+          cache: pip
+          cache-dependency-path: pyproject.toml
       - run: pip install psutil .
       - uses: actions/download-artifact@v4
         with:
@@ -190,7 +231,7 @@ jobs:
 
   release:
     if: startsWith(github.ref, 'refs/tags/v')
-    needs: [client-linux, client-windows, server-windows, server-linux, labtix-iso, stick-windows]
+    needs: [test, client-linux, client-windows, server-windows, server-linux, labtix-iso, stick-windows]
     runs-on: ubuntu-latest
     permissions:
       contents: write

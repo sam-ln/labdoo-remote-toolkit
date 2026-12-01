@@ -124,3 +124,41 @@ def test_services_parsing(monkeypatch):
     monkeypatch.setattr(wifi, "run", lambda *a, **k: (0, SERVICES, ""))
     s = wifi.connman_wifi_services()
     assert s["Labdoo WLAN"].startswith("wifi_") and "FRITZ!Box 7590 XY" in s and "Wired" not in s
+
+
+def test_broadcom_wl_loaded_when_no_interface(monkeypatch, tmp_path, caplog):
+    run, calls = fake_connman()
+    _setup(monkeypatch, tmp_path, run)
+    ifaces = []
+
+    def fake_run(cmd, timeout=30, **kw):
+        if cmd[:2] == ["lspci", "-nn"]:
+            return 0, "02:00.0 Network controller [0280]: Broadcom Inc. and subsidiaries BCM43142 802.11b/g/n [14e4:4365] (rev 01)\n", ""
+        if cmd == ["modprobe", "wl"]:
+            ifaces.append("wlan0")
+            return 0, "", ""
+        return run(cmd, timeout, **kw)
+
+    monkeypatch.setattr(wifi, "run", fake_run)
+    monkeypatch.setattr(wifi, "wireless_interfaces", lambda: list(ifaces))
+    with caplog.at_level(logging.INFO):
+        assert wifi.ensure_connected(Cfg) == "wlan0"
+    assert "loading the wl driver" in caplog.text
+
+
+def test_secure_boot_hint(monkeypatch, tmp_path, caplog):
+    run, _ = fake_connman()
+    _setup(monkeypatch, tmp_path, run)
+
+    def fake_run(cmd, timeout=30, **kw):
+        if cmd[:2] == ["lspci", "-nn"]:
+            return 0, "02:00.0 Network controller [0280]: Broadcom Inc. BCM43142 [14e4:4365]\n", ""
+        if cmd == ["modprobe", "wl"]:
+            return 1, "", "modprobe: ERROR: could not insert 'wl': Key was rejected by service\n"
+        return 0, "", ""
+
+    monkeypatch.setattr(wifi, "run", fake_run)
+    monkeypatch.setattr(wifi, "wireless_interfaces", lambda: [])
+    with caplog.at_level(logging.INFO):
+        assert wifi.ensure_connected(Cfg) is None
+    assert "Secure Boot blocks the wl driver" in caplog.text
