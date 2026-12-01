@@ -63,6 +63,7 @@ class Client:
     def send_report(self, part):
         with self.lock:
             self.report.update(part)
+        log.info("report: %s", "; ".join(_summary(k, v) for k, v in part.items() if k not in ("client_version", "collected_at", "serial_source")))
         self.send("report", data=part)
 
     # ------------------------------------------------------------ checks
@@ -208,9 +209,12 @@ class Client:
 
     def resolve_server(self):
         if self.cfg.discovery:
+            log.info("looking for the server on the network (mDNS and broadcast, %g s)", self.cfg.discovery_timeout)
             found = discovery.discover(self.cfg.discovery_timeout)
             if found:
+                log.info("server found at %s:%d", *found)
                 return found
+            log.info("server not announced on this network, using configured address %s:%d", self.cfg.host, self.cfg.port)
         return self.cfg.host, self.cfg.port
 
     async def run(self):
@@ -223,12 +227,17 @@ class Client:
         while True:
             attempt += 1
             if IS_LINUX and self.cfg.wifi_ssid:
+                step("Wi-Fi")
                 iface = await self.loop.run_in_executor(None, wifi.ensure_connected, self.cfg)
                 if iface:
                     self.wifi_iface = iface
+            if attempt == 1:
+                await self.loop.run_in_executor(None, wait_for_network, 60)
+            step("Find server")
             host, port = await self.loop.run_in_executor(None, self.resolve_server)
             url = f"ws://{host}:{port}/ws"
             try:
+                step("Connect to server")
                 log.info("connecting to %s (attempt %d)", url, attempt)
                 async with connect(url, proxy=None, open_timeout=10, ping_interval=10, ping_timeout=20, max_size=2**24) as ws:
                     await ws.send(
@@ -258,12 +267,14 @@ class Client:
                     await ws.send(protocol.encode("stage", stage=self.stage[0], detail=self.stage[1]))
                     if not started:
                         started = True
+                        step("Hardware checks")
                         self.start_checks()
                     await self._pump(ws)
             except Exception as exc:
-                log.warning("connection to %s failed: %s", url, exc)
+                log.warning("connection to %s failed: %s", url, exc or type(exc).__name__)
             finally:
                 self.ws = None
+            log.info("retrying in %g s", self.cfg.retry_interval)
             await asyncio.sleep(self.cfg.retry_interval)
 
     async def _pump(self, ws):
@@ -285,34 +296,96 @@ class Client:
             send_task.cancel()
 
 
+LOG_FILE = "/tmp/labdoo-rtk-client.log"
+
+
+def _summary(key, value):
+    """One short line per report section for the log window."""
+    v = value if isinstance(value, dict) else {}
+    try:
+        if key == "system":
+            return f"model {v.get('model')}"
+        if key == "cpu":
+            return f"CPU {v.get('model')} {v.get('max_ghz')} GHz {v.get('cores')} cores"
+        if key == "memory":
+            return f"RAM {v.get('installed_mb')} MB"
+        if key == "storage":
+            return "drives " + ", ".join(
+                f"{d['name']} {d['size']} {d['type']}{' (boot)' if d['is_boot_device'] else ''} SMART {d['smart'].get('verdict')}"
+                for d in v.get("disks", [])
+            )
+        if key == "battery":
+            bats = [b for b in v.get("batteries", []) if b.get("present")]
+            return "battery " + (", ".join(f"{b.get('full_mah')} mAh, defect {b.get('reported_defect')}" for b in bats) or "none")
+        if key in ("wifi", "bluetooth"):
+            return f"{key} works={v.get('working')} ({v.get('detail')})"
+        if key == "stress":
+            return f"stress test {v.get('verdict')}"
+        if key == "gpu":
+            return f"dedicated GPU {v.get('dedicated')}"
+        if key == "keyboard":
+            return f"keyboard {v.get('layout')}"
+        if key == "manufacture_year":
+            return f"year {v.get('estimate')}"
+        if key == "shred":
+            return f"shred ok={v.get('ok')}"
+    except Exception:
+        pass
+    return key if isinstance(value, dict) else f"{key} {value}"
+
+
+def step(name):
+    log.info("")
+    log.info("========== %s ==========", name)
+
+
+def wait_for_network(timeout):
+    """Wait until some interface other than loopback has an IPv4 address,
+    and log all addresses."""
+    import psutil
+    import socket
+
+    deadline = time.monotonic() + timeout
+    while True:
+        addrs = {
+            name: [a.address for a in entries if a.family == socket.AF_INET]
+            for name, entries in psutil.net_if_addrs().items()
+            if name != "lo"
+        }
+        addrs = {k: v for k, v in addrs.items() if v}
+        if addrs or time.monotonic() > deadline:
+            break
+        time.sleep(2)
+    if addrs:
+        log.info("network addresses: %s", ", ".join(f"{k} {' '.join(v)}" for k, v in sorted(addrs.items())))
+    else:
+        log.warning("no network address after %d s (no cable, Wi-Fi not connected)", timeout)
+
+
 def setup_logging(verbose):
+    fmt = logging.Formatter("%(asctime)s %(levelname)-7s %(message)s", "%H:%M:%S")
     handlers = [logging.StreamHandler(sys.stderr)]
     if IS_LINUX:
         try:
-            handlers.append(logging.FileHandler("/tmp/labdoo-rtk-client.log"))
+            handlers.append(logging.FileHandler(LOG_FILE))
+            os.chmod(LOG_FILE, 0o644)  # the desktop log window reads it
         except OSError:
             pass
-    logging.basicConfig(
-        level=logging.DEBUG if verbose else logging.INFO,
-        format="%(asctime)s %(levelname)s %(name)s: %(message)s",
-        handlers=handlers,
-    )
-    logging.getLogger("websockets").setLevel(logging.WARNING)
+    for h in handlers:
+        h.setFormatter(fmt)
+    logging.basicConfig(level=logging.DEBUG if verbose else logging.INFO, handlers=handlers)
+    for noisy in ("websockets", "zeroconf", "asyncio"):
+        logging.getLogger(noisy).setLevel(logging.WARNING)
 
 
 def wifi_test(cfg):
-    print(f"config: {cfg.source}")
-    print(f"ssid: {cfg.wifi_ssid!r}")
-    manager = wifi.network_manager()
-    print(f"network manager: {manager or 'none (own wpa_supplicant)'}")
-    print(f"wireless interfaces: {', '.join(wifi.wireless_interfaces()) or 'none'}")
-    if manager == "connman":
-        print("networks seen by connman: " + (", ".join(sorted(n for n in wifi.connman_wifi_services() if n)) or "none"))
+    """--wifi-test: run only the Wi-Fi step, with full logging."""
+    log.info("config: %s", cfg.source)
     iface = wifi.ensure_connected(cfg)
     if iface:
-        print(f"connected: {iface} {wifi.current_ssid(iface)!r}")
+        print(f"OK: connected on {iface} ({wifi.current_ssid(iface)!r}, {wifi.ipv4_address(iface)})")
         return 0
-    print("not connected, see the log above")
+    print("FAILED: not connected, see the log above")
     return 1
 
 
@@ -331,10 +404,13 @@ def main(argv=None):
     cfg = config.load(args.config)
     if args.no_stress:
         cfg.stress_seconds = 0
-    log.info("Labdoo Remote Toolkit Client %s, config: %s", __version__, cfg.source)
-    if not cfg.token and not args.report:
-        log.warning("no token configured, the server will reject this client; "
-                    "generate labdoo-client.ini in the server (File > Generate client config)")
+    step(f"Labdoo Remote Toolkit Client {__version__}")
+    log.info("config: %s", cfg.source)
+    log.info("server: %s:%d (discovery %s), Wi-Fi: %s, stress test: %d s",
+             cfg.host, cfg.port, "on" if cfg.discovery else "off",
+             repr(cfg.wifi_ssid) if cfg.wifi_ssid else "not configured", cfg.stress_seconds)
+    if not cfg.token:
+        log.warning("no token in the config: the server will reject this client")
     if IS_LINUX and os.geteuid() != 0:
         log.warning("not running as root: serial number, SMART and shred will not work")
 
@@ -354,6 +430,7 @@ def main(argv=None):
         return 0
 
     client = Client(cfg)
+    log.info("serial number: %s (from %s)", client.serial, client.serial_info[1])
     threading.Thread(target=client.battery_watch, daemon=True).start()
     try:
         asyncio.run(client.run())

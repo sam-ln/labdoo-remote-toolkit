@@ -56,13 +56,31 @@ def run(cmd, timeout=30, check=False, input=None):
             input=input,
             errors="replace",
         )
-        if check and p.returncode != 0:
-            log.debug("%s -> %d: %s", cmd, p.returncode, p.stderr.strip())
+        _log_cmd(cmd, p.returncode, p.stdout, p.stderr)
         return p.returncode, p.stdout, p.stderr
     except subprocess.TimeoutExpired:
+        cmdlog.debug("$ %s -> timeout after %s s", _fmt(cmd), timeout)
         return 124, "", "timeout"
     except OSError as exc:
+        cmdlog.debug("$ %s -> %s", _fmt(cmd), exc)
         return 126, "", str(exc)
+
+
+cmdlog = logging.getLogger("labdoo_rtk.cmd")
+
+
+def _fmt(cmd):
+    return cmd if isinstance(cmd, str) else " ".join(cmd)
+
+
+def _log_cmd(cmd, rc, out, err):
+    if not cmdlog.isEnabledFor(logging.DEBUG):
+        return
+    text = " | ".join(x.strip() for x in (out, err) if x and x.strip())
+    text = " / ".join(text.splitlines())
+    if len(text) > 400:
+        text = text[:400] + " ..."
+    cmdlog.debug("$ %s -> rc=%s%s", _fmt(cmd), rc, f": {text}" if text else "")
 
 
 def read_file(path, default=None):

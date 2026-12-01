@@ -45,11 +45,15 @@ fi
 cat > "$PREFIX/run.sh" <<EOF
 #!/bin/sh
 while true; do
-    $PREFIX/$NAME
+    $PREFIX/$NAME -v
     sleep 5
 done
 EOF
 chmod 0755 "$PREFIX/run.sh"
+
+# Terminal window with the live client log when the desktop starts
+install -m 0755 "$HERE/labdoo-rtk-log" /usr/local/bin/labdoo-rtk-log
+sh "$HERE/desktop-startup.sh"
 
 # antiX ships /etc/runit even on sysvinit systems, so check what /sbin/init is
 if [ "$(readlink -f /sbin/init)" = "/sbin/runit-init" ] || [ "$(readlink -f /sbin/init)" = "/usr/sbin/runit-init" ]; then
@@ -57,7 +61,7 @@ if [ "$(readlink -f /sbin/init)" = "/sbin/runit-init" ] || [ "$(readlink -f /sbi
     mkdir -p /etc/sv/$NAME
     cat > /etc/sv/$NAME/run <<EOF
 #!/bin/sh
-exec $PREFIX/$NAME 2>&1
+exec $PREFIX/$NAME -v 2>&1
 EOF
     chmod 0755 /etc/sv/$NAME/run
     for d in /etc/runit/runsvdir/default /etc/service; do

@@ -125,12 +125,15 @@ install -m 0755 "$TOOLS/client/$NAME" "$ROOT/opt/$NAME/$NAME"
 cat > "$ROOT/opt/$NAME/run.sh" <<EOF
 #!/bin/sh
 while true; do
-    /opt/$NAME/$NAME
+    /opt/$NAME/$NAME -v
     sleep 5
 done
 EOF
 chmod 0755 "$ROOT/opt/$NAME/run.sh"
 install -m 0755 "$TOOLS/client/$NAME.init" "$ROOT/etc/init.d/$NAME"
+# Terminal window with the live client log when the desktop starts
+install -m 0755 "$REPO/packaging/client/labdoo-rtk-log" "$ROOT/usr/local/bin/labdoo-rtk-log"
+sh "$REPO/packaging/client/desktop-startup.sh" "$ROOT"
 in_root update-rc.d $NAME defaults
 VERSION=$(chroot "$ROOT" /opt/$NAME/$NAME --version)
 echo "   client $VERSION"
