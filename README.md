@@ -63,6 +63,18 @@ The ISO contains a fixed-size file `/boot/labdoo-rtk/client.ini`. The server ove
 2. `labdoo-client.ini` on the Ventoy or FAT partition of the stick ("Save as labdoo-client.ini" in the server)
 3. `/etc/labdoo-rtk/labdoo-client.ini`
 
+### Log on the laptop
+
+When the Labtix desktop starts, a terminal window shows the client log live (`/tmp/labdoo-rtk-client.log`): every step, every command the client runs, and for Wi-Fi the networks in range, the connection state and the reason when it fails (not in range, wrong password, switched off, no driver). Closing the window does not stop the client; `labdoo-rtk-log` opens it again.
+
+To check only the Wi-Fi step by hand:
+
+```
+sudo /opt/labdoo-rtk-client/labdoo-rtk-client -v --wifi-test
+```
+
+The client uses connman for Wi-Fi and never starts its own wpa_supplicant.
+
 ## Labtix ISO build
 
 `packaging/labtix/build-iso.sh` takes the Labtix ISO from the Labdoo FTP (https://ftp.labdoo.org/download/install-disk/Labtix/), adds the client, bluez and nvme-cli, the empty configuration file, and a default boot entry that boots with `toram` after 5 seconds.

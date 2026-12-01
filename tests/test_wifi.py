@@ -82,6 +82,17 @@ def test_wrong_password_is_reported(monkeypatch, tmp_path, caplog):
     assert "wrong Wi-Fi password" in caplog.text
 
 
+def test_wrong_password_with_idle_state(monkeypatch, tmp_path, caplog):
+    # what connman really reports: state stays idle, Error = invalid-key
+    run, calls = fake_connman(state="idle", error="invalid-key")
+    _setup(monkeypatch, tmp_path, run)
+    with caplog.at_level(logging.INFO):
+        assert wifi.ensure_connected(Cfg) is None
+    assert "wrong Wi-Fi password" in caplog.text
+    # fails right away instead of waiting for the timeout
+    assert sum(1 for c in calls if c[:2] == ["connmanctl", "services"] and len(c) == 3) <= 2
+
+
 def test_network_not_in_range(monkeypatch, tmp_path, caplog):
     run, _ = fake_connman(services="    Other Net   wifi_0011223344aa_4f_managed_psk\n")
     _setup(monkeypatch, tmp_path, run)

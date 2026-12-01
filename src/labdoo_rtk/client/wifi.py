@@ -314,7 +314,8 @@ def connect_service(service, ssid, timeout):
             iface = service_interface(service)
             log.info("Wi-Fi connected: %r on %s, IP address %s", ssid, iface, addr)
             return iface
-        if state == "failure" and error in ("invalid-key", "auth-failed"):
+        # connman may leave the state at idle with the error set
+        if error in ("invalid-key", "auth-failed") and state not in ("association", "configuration"):
             raise WifiError(f"{ERROR_HINTS[error]} for {ssid!r}")
         if time.monotonic() > deadline:
             raise WifiError(f"no connection to {ssid!r} after {timeout} s (state {state}, error {error})")

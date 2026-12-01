@@ -380,7 +380,6 @@ def setup_logging(verbose):
 
 def wifi_test(cfg):
     """--wifi-test: run only the Wi-Fi step, with full logging."""
-    log.info("config: %s", cfg.source)
     iface = wifi.ensure_connected(cfg)
     if iface:
         print(f"OK: connected on {iface} ({wifi.current_ssid(iface)!r}, {wifi.ipv4_address(iface)})")
