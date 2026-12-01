@@ -58,7 +58,7 @@ def _slot_config():
     from ..common import configslot
 
     for root in SLOT_ROOTS:
-        path = os.path.join(root, configslot.SLOT_DIR, configslot.SLOT_FILE)
+        path = os.path.join(root, *configslot.SLOT_PARTS)
         try:
             with open(path, "rb") as f:
                 data = f.read(configslot.SLOT_SIZE + 1)

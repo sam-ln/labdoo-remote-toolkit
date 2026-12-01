@@ -6,7 +6,7 @@ Three kinds of targets:
              .iso the user picks
   raw-disk   a USB stick the ISO was written to directly (dd, Etcher, Rufus
              in DD mode); written through the raw device, needs admin/root
-  slot-file  /labdoo-rtk/client.ini on a mounted FAT stick (Rufus "ISO mode")
+  slot-file  /boot/labdoo-rtk/client.ini on a mounted FAT stick (Rufus "ISO mode")
 """
 
 import json
@@ -187,7 +187,7 @@ def discover(extra_isos=()):
     seen = set()
     for mp, fstype in _mount_points():
         if fstype != "iso9660":
-            t = probe_slot_file(os.path.join(mp, configslot.SLOT_DIR, configslot.SLOT_FILE))
+            t = probe_slot_file(os.path.join(mp, *configslot.SLOT_PARTS))
             if t:
                 targets.append(t)
         for iso in _iso_files(mp):

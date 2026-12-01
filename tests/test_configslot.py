@@ -25,10 +25,12 @@ def test_slot_roundtrip():
 @pytest.mark.skipif(not shutil.which("xorriso"), reason="xorriso not installed")
 def test_find_and_write_slot_in_iso(tmp_path):
     tree = tmp_path / "tree"
-    (tree / "labdoo-rtk").mkdir(parents=True)
+    (tree / "boot" / "labdoo-rtk").mkdir(parents=True)
+    (tree / "boot" / "grub").mkdir()
+    (tree / "boot" / "grub" / "x.cfg").write_bytes(b"y" * configslot.SLOT_SIZE)
     (tree / "antiX").mkdir()
     (tree / "antiX" / "linuxfs").write_bytes(b"x" * 100000)
-    (tree / "labdoo-rtk" / "client.ini").write_bytes(configslot.make_slot())
+    (tree / "boot" / "labdoo-rtk" / "client.ini").write_bytes(configslot.make_slot())
     iso = tmp_path / "test.iso"
     subprocess.run(
         ["xorriso", "-as", "mkisofs", "-R", "-J", "-o", str(iso), str(tree)],
@@ -55,8 +57,8 @@ def test_iso_without_slot(tmp_path):
 
 def test_client_reads_slot_first(tmp_path, monkeypatch):
     root = tmp_path / "to-ram"
-    (root / "labdoo-rtk").mkdir(parents=True)
-    (root / "labdoo-rtk" / "client.ini").write_bytes(configslot.make_slot(INI))
+    (root / "boot" / "labdoo-rtk").mkdir(parents=True)
+    (root / "boot" / "labdoo-rtk" / "client.ini").write_bytes(configslot.make_slot(INI))
     monkeypatch.setattr(client_config, "SLOT_ROOTS", [str(root)])
     monkeypatch.setattr(client_config, "_fat_partition_config", lambda: None)
     cfg = client_config.load()
@@ -66,8 +68,8 @@ def test_client_reads_slot_first(tmp_path, monkeypatch):
 
 def test_client_ignores_empty_slot(tmp_path, monkeypatch):
     root = tmp_path / "to-ram"
-    (root / "labdoo-rtk").mkdir(parents=True)
-    (root / "labdoo-rtk" / "client.ini").write_bytes(configslot.make_slot())
+    (root / "boot" / "labdoo-rtk").mkdir(parents=True)
+    (root / "boot" / "labdoo-rtk" / "client.ini").write_bytes(configslot.make_slot())
     monkeypatch.setattr(client_config, "SLOT_ROOTS", [str(root)])
     monkeypatch.setattr(client_config, "_fat_partition_config", lambda: None)
     monkeypatch.setattr(client_config, "_candidate_paths", lambda explicit=None: iter([]))

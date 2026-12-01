@@ -179,10 +179,11 @@ for cfg in "$ISOLINUX" "$ISO/boot/syslinux/syslinux.cfg"; do
     ' "$cfg" > "$cfg.new" && mv "$cfg.new" "$cfg"
 done
 
-echo "== config slot /labdoo-rtk/client.ini"
-# Fixed-size file the server overwrites in place; copied to RAM with toram
-mkdir -p "$ISO/labdoo-rtk"
-PYTHONPATH="$REPO/src" python3 -m labdoo_rtk.common.configslot "$ISO/labdoo-rtk/client.ini" ${CLIENT_INI:+"$CLIENT_INI"}
+echo "== config slot /boot/labdoo-rtk/client.ini"
+# Fixed-size file the server overwrites in place. toram copies the whole
+# /boot directory to RAM, so it must live there.
+mkdir -p "$ISO/boot/labdoo-rtk"
+PYTHONPATH="$REPO/src" python3 -m labdoo_rtk.common.configslot "$ISO/boot/labdoo-rtk/client.ini" ${CLIENT_INI:+"$CLIENT_INI"}
 [ -n "$CLIENT_INI" ] && echo "   filled from $CLIENT_INI"
 
 echo "== pack root filesystem"

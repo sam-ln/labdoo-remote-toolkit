@@ -1,6 +1,6 @@
 """Client configuration stored inside the Labtix ISO.
 
-The ISO contains a fixed-size file /labdoo-rtk/client.ini (the "slot").
+The ISO contains a fixed-size file /boot/labdoo-rtk/client.ini (the "slot").
 Because an ISO 9660 file is one contiguous run of sectors, the server can
 overwrite its contents in place without rebuilding the image:
 
@@ -8,8 +8,9 @@ overwrite its contents in place without rebuilding the image:
   * on a USB stick the ISO was written to directly (raw device)
   * on a stick prepared in "ISO mode" (files copied to FAT), as plain file
 
-antiX copies the whole ISO to RAM when booting with toram, so the slot is
-available at /live/to-ram/labdoo-rtk/client.ini after the stick is pulled.
+antiX copies /antiX/linuxfs and the whole /boot directory to RAM when booting
+with toram, so the slot is available at /live/to-ram/boot/labdoo-rtk/client.ini
+after the stick is pulled.
 
 Slot layout (SLOT_SIZE bytes, UTF-8, padded with newlines, no NUL bytes):
 
@@ -26,8 +27,7 @@ import sys
 SLOT_SIZE = 16384
 HEADER = b"#LABDOO-RTK-CONFIG-SLOT v1\n"
 END = b"#LABDOO-RTK-CONFIG-END\n"
-SLOT_DIR = "labdoo-rtk"
-SLOT_FILE = "client.ini"
+SLOT_PARTS = ("boot", "labdoo-rtk", "client.ini")
 SECTOR = 2048
 
 
@@ -118,20 +118,28 @@ def find_slot(f):
     root_lba = struct.unpack_from("<I", root, 2)[0]
     root_size = struct.unpack_from("<I", root, 10)[0]
     # Names in the primary volume descriptor depend on the tool and its
-    # options (e.g. LABDOO_R vs LABDOO_RTK), so identify the slot by size and
-    # header in any top-level directory, the expected name first.
-    want_dir = _norm(SLOT_DIR.encode())
+    # options (LABDOO_R vs LABDOO_RTK), so identify the slot by size and
+    # header, searching two directory levels, expected names first.
+    want = [_norm(p.encode()) for p in SLOT_PARTS[:-1]]
+
+    def files_in(lba, size, depth, level=0):
+        entries = list(_dir_entries(f, lba, size))
+        for name, flba, fsize, is_dir in entries:
+            if not is_dir and fsize == SLOT_SIZE:
+                yield flba
+        if depth:
+            dirs = [e for e in entries if e[3]]
+            exp = want[level] if level < len(want) else ""
+            dirs.sort(key=lambda d: not exp.startswith(d[0]))
+            for _, dlba, dsize, _ in dirs:
+                yield from files_in(dlba, dsize, depth - 1, level + 1)
+
     try:
-        dirs = [(n, lba, size) for n, lba, size, is_dir in _dir_entries(f, root_lba, root_size) if is_dir]
-        dirs.sort(key=lambda d: not want_dir.startswith(d[0]))
-        for _, lba, size in dirs:
-            for fname, flba, fsize, fdir in _dir_entries(f, lba, size):
-                if fdir or fsize != SLOT_SIZE:
-                    continue
-                off = flba * SECTOR
-                # whole sectors only: raw Windows devices refuse unaligned reads
-                if _read(f, off, SECTOR).startswith(HEADER):
-                    return off
+        for flba in files_in(root_lba, root_size, 2):
+            off = flba * SECTOR
+            # whole sectors only: raw Windows devices refuse unaligned reads
+            if _read(f, off, SECTOR).startswith(HEADER):
+                return off
     except (OSError, SlotError, struct.error, IndexError):
         return None
     return None
