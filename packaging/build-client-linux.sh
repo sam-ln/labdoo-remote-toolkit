@@ -30,6 +30,9 @@ fi
 # CI mounts a cache at /root/.cache/pip; the python image may disable it
 unset PIP_NO_CACHE_DIR
 export PIP_CACHE_DIR=/root/.cache/pip
+# pip ignores a cache directory that belongs to another user (the mount
+# belongs to the CI runner user); the workflow gives it back afterwards
+mkdir -p "$PIP_CACHE_DIR" && chown -R "$(id -u):$(id -g)" "$PIP_CACHE_DIR"
 python -m pip install -q --upgrade pip
 python -m pip install -q "pyinstaller>=6,<7" psutil .
 echo "pip cache: $(du -sh "$PIP_CACHE_DIR" 2>/dev/null | cut -f1)"
