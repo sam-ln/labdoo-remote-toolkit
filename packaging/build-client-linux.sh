@@ -43,8 +43,10 @@ pyinstaller --noconfirm --clean --onefile \
 rm -rf "build/$OUT"
 mkdir -p "build/$OUT" dist
 cp "build/dist-$ARCH/labdoo-rtk-client" "build/$OUT/"
-cp packaging/client/install.sh packaging/client/labdoo-rtk-client.init packaging/client/labdoo-client.ini "build/$OUT/"
-chmod 0755 "build/$OUT/install.sh" "build/$OUT/labdoo-rtk-client.init"
+cp packaging/client/install.sh packaging/client/labdoo-rtk-client.init packaging/client/labdoo-client.ini \
+   packaging/client/labdoo-rtk-log packaging/client/desktop-startup.sh "build/$OUT/"
+chmod 0755 "build/$OUT/install.sh" "build/$OUT/labdoo-rtk-client.init" \
+   "build/$OUT/labdoo-rtk-log" "build/$OUT/desktop-startup.sh"
 tar -C build -czf "dist/$OUT.tar.gz" "$OUT"
 "build/$OUT/labdoo-rtk-client" --version
 echo "built dist/$OUT.tar.gz"

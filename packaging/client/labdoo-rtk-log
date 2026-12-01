@@ -1,0 +1,17 @@
+#!/bin/sh
+# Opens a terminal window that follows the Labdoo Remote Toolkit Client log.
+# Started from the desktop session; the client itself runs as a service.
+LOG=/tmp/labdoo-rtk-client.log
+TITLE="Labdoo Remote Toolkit"
+
+# only one window, even if several startup files call this
+pgrep -f "tail -n \+1 -F $LOG" >/dev/null && exit 0
+
+CMD="echo 'Labdoo Remote Toolkit Client - log $LOG'; echo; tail -n +1 -F $LOG"
+if command -v lxterminal >/dev/null 2>&1; then
+    exec lxterminal --title="$TITLE" --geometry=130x40 -e sh -c "$CMD"
+elif command -v x-terminal-emulator >/dev/null 2>&1; then
+    exec x-terminal-emulator -T "$TITLE" -e sh -c "$CMD"
+else
+    exec xterm -T "$TITLE" -geometry 130x40 -e sh -c "$CMD"
+fi

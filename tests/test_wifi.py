@@ -1,0 +1,126 @@
+import logging
+
+from labdoo_rtk.client import wifi
+
+
+class Cfg:
+    wifi_ssid = "Labdoo WLAN"
+    wifi_psk = "secret123"
+    wifi_interface = ""
+
+
+SERVICES = (
+    "    FRITZ!Box 7590 XY    wifi_0011223344aa_46524954_managed_psk\n"
+    "    Labdoo WLAN          wifi_0011223344aa_4c6162646f6f20574c414e_managed_psk\n"
+    "*AR Wired                ethernet_525400123456_cable\n"
+)
+
+
+def fake_connman(state="ready", error=None, services=SERVICES):
+    calls = []
+    connected = [False]
+
+    def run(cmd, timeout=30, **kw):
+        calls.append(cmd)
+        c = " ".join(cmd)
+        if c == "connmanctl state":
+            return 0, "  State = idle\n", ""
+        if c == "connmanctl technologies":
+            return 0, "/net/connman/technology/wifi\n  Name = WiFi\n  Type = wifi\n  Powered = True\n", ""
+        if c == "connmanctl scan wifi":
+            return 0, "Scan completed for wifi\n", ""
+        if c == "connmanctl services":
+            return 0, services, ""
+        if c.startswith("connmanctl services wifi_"):
+            st = state if connected[0] else "idle"
+            out = f"  State = {st}\n"
+            if error:
+                out += f"  Error = {error}\n"
+            if st == "ready":
+                out += "  IPv4 = [ Method=dhcp, Address=10.77.0.123, Netmask=255.255.255.0 ]\n"
+            return 0, out, ""
+        if c.startswith("connmanctl connect"):
+            connected[0] = True
+            return 0, "Connected wifi_...\n", ""
+        return 0, "", ""
+
+    return run, calls
+
+
+def _setup(monkeypatch, tmp_path, run):
+    monkeypatch.setattr(wifi, "IS_LINUX", True)
+    monkeypatch.setattr(wifi, "_first_run", False)
+    monkeypatch.setattr(wifi, "run", run)
+    monkeypatch.setattr(wifi, "which", lambda n: "/usr/bin/" + n)
+    monkeypatch.setattr(wifi, "wireless_interfaces", lambda: ["wlan0"])
+    monkeypatch.setattr(wifi, "interface_info", lambda i: {"driver": "iwlwifi", "mac": "00:11:22:33:44:aa"})
+    monkeypatch.setattr(wifi, "read_file", lambda p, d=None: "00:11:22:33:44:aa" if p.endswith("/address") else (open(p).read().strip() if p.startswith(str(tmp_path)) and __import__("os").path.exists(p) else d))
+    monkeypatch.setattr(wifi, "rfkill_state", lambda: {"soft": False, "hard": False})
+    monkeypatch.setattr(wifi, "current_ssid", lambda i: None)
+    monkeypatch.setattr(wifi, "ipv4_address", lambda i: None)
+    monkeypatch.setattr(wifi, "CONNMAN_CONFIG", str(tmp_path / "labdoo-rtk.config"))
+    clock = [0.0]
+    monkeypatch.setattr(wifi.time, "sleep", lambda s: clock.__setitem__(0, clock[0] + s))
+    monkeypatch.setattr(wifi.time, "monotonic", lambda: clock[0])
+
+
+def test_connects_through_connman(monkeypatch, tmp_path):
+    run, calls = fake_connman()
+    _setup(monkeypatch, tmp_path, run)
+    assert wifi.ensure_connected(Cfg) == "wlan0"
+    assert ["connmanctl", "connect", "wifi_0011223344aa_4c6162646f6f20574c414e_managed_psk"] in calls
+    assert not any("wpa_supplicant" in " ".join(c) for c in calls)
+    conf = (tmp_path / "labdoo-rtk.config").read_text()
+    assert "SSID=" + "Labdoo WLAN".encode().hex() in conf and "Passphrase=secret123" in conf
+
+
+def test_wrong_password_is_reported(monkeypatch, tmp_path, caplog):
+    run, _ = fake_connman(state="failure", error="invalid-key")
+    _setup(monkeypatch, tmp_path, run)
+    with caplog.at_level(logging.INFO):
+        assert wifi.ensure_connected(Cfg) is None
+    assert "wrong Wi-Fi password" in caplog.text
+
+
+def test_wrong_password_with_idle_state(monkeypatch, tmp_path, caplog):
+    # what connman really reports: state stays idle, Error = invalid-key
+    run, calls = fake_connman(state="idle", error="invalid-key")
+    _setup(monkeypatch, tmp_path, run)
+    with caplog.at_level(logging.INFO):
+        assert wifi.ensure_connected(Cfg) is None
+    assert "wrong Wi-Fi password" in caplog.text
+    # fails right away instead of waiting for the timeout
+    assert sum(1 for c in calls if c[:2] == ["connmanctl", "services"] and len(c) == 3) <= 2
+
+
+def test_network_not_in_range(monkeypatch, tmp_path, caplog):
+    run, _ = fake_connman(services="    Other Net   wifi_0011223344aa_4f_managed_psk\n")
+    _setup(monkeypatch, tmp_path, run)
+    with caplog.at_level(logging.INFO):
+        assert wifi.ensure_connected(Cfg) is None
+    assert "'Other Net'" in caplog.text and "not in range" in caplog.text
+
+
+def test_hard_block(monkeypatch, tmp_path, caplog):
+    run, _ = fake_connman()
+    _setup(monkeypatch, tmp_path, run)
+    monkeypatch.setattr(wifi, "rfkill_state", lambda: {"soft": False, "hard": True})
+    with caplog.at_level(logging.INFO):
+        assert wifi.ensure_connected(Cfg) is None
+    assert "switched off by hardware" in caplog.text
+
+
+def test_no_ssid_does_nothing(monkeypatch, tmp_path):
+    run, calls = fake_connman()
+    _setup(monkeypatch, tmp_path, run)
+
+    class NoWifi(Cfg):
+        wifi_ssid = ""
+
+    assert wifi.ensure_connected(NoWifi) is None and calls == []
+
+
+def test_services_parsing(monkeypatch):
+    monkeypatch.setattr(wifi, "run", lambda *a, **k: (0, SERVICES, ""))
+    s = wifi.connman_wifi_services()
+    assert s["Labdoo WLAN"].startswith("wifi_") and "FRITZ!Box 7590 XY" in s and "Wired" not in s
