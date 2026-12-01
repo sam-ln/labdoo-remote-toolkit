@@ -107,3 +107,26 @@ def load(path=None):
         path=path,
         token_generated=generated,
     )
+
+
+CLIENT_DEFAULTS_NAME = "client-defaults.ini"
+
+
+def load_client_defaults(cfg):
+    """Last Wi-Fi/host values used for client configs (for prefilling)."""
+    path = os.path.join(os.path.dirname(cfg.path), CLIENT_DEFAULTS_NAME)
+    cp = configparser.ConfigParser(interpolation=None)
+    cp.read(path, encoding="utf-8")
+    return dict(cp["client"]) if cp.has_section("client") else {}
+
+
+def save_client_defaults(cfg, values):
+    path = os.path.join(os.path.dirname(cfg.path), CLIENT_DEFAULTS_NAME)
+    cp = configparser.ConfigParser(interpolation=None)
+    cp["client"] = {k: str(v) for k, v in values.items()}
+    with open(path, "w", encoding="utf-8") as f:
+        cp.write(f)
+    try:
+        os.chmod(path, 0o600)
+    except OSError:
+        pass

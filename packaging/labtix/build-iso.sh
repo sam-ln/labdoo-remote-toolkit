@@ -6,9 +6,10 @@
 # SOURCE.iso     Labtix ISO, e.g. from https://ftp.labdoo.org/download/install-disk/Labtix/
 # CLIENT.tar.gz  labdoo-rtk-client-*-linux-x86_64.tar.gz (match the ISO architecture)
 # OUTPUT.iso     result
-# labdoo-client.ini  optional; baked into /etc/labdoo-rtk/. Without it the
-#                client reads labdoo-client.ini from the USB stick at runtime
-#                (Ventoy partition or the FAT partition of the stick).
+# labdoo-client.ini  optional; written into the config slot of the ISO.
+#                Without it the slot stays empty and is filled later by the
+#                server ("Configure USB stick"), on the .iso file or on the
+#                stick the ISO was written to.
 #
 # The boot menu gets a new default entry that boots to RAM.
 #
@@ -17,7 +18,7 @@
 #   APT_PROXY    https proxy for apt inside the image, e.g. http://127.0.0.1:3128
 #   APT_CAINFO   CA bundle for apt (when the proxy intercepts TLS)
 #
-# Needs root (chroot, mount), xorriso, squashfs-tools.
+# Needs root (chroot, mount), xorriso, squashfs-tools, python3.
 
 set -eu
 
@@ -28,6 +29,7 @@ CLIENT_INI=${4:-}
 WORK_DIR=${WORK_DIR:-$(pwd)/build/labtix}
 EXTRA_PKGS="bluez nvme-cli smartmontools dmidecode pciutils iw rfkill wpasupplicant isc-dhcp-client"
 NAME=labdoo-rtk-client
+REPO=$(cd "$(dirname "$0")/../.." && pwd)
 
 for t in xorriso unsquashfs mksquashfs; do
     command -v $t >/dev/null || { echo "missing $t" >&2; exit 1; }
@@ -129,10 +131,6 @@ done
 EOF
 chmod 0755 "$ROOT/opt/$NAME/run.sh"
 install -m 0755 "$TOOLS/client/$NAME.init" "$ROOT/etc/init.d/$NAME"
-if [ -n "$CLIENT_INI" ]; then
-    install -m 0600 "$CLIENT_INI" "$ROOT/etc/labdoo-rtk/labdoo-client.ini"
-    echo "   config baked in from $CLIENT_INI"
-fi
 in_root update-rc.d $NAME defaults
 VERSION=$(chroot "$ROOT" /opt/$NAME/$NAME --version)
 echo "   client $VERSION"
@@ -180,6 +178,12 @@ for cfg in "$ISOLINUX" "$ISO/boot/syslinux/syslinux.cfg"; do
         { print }
     ' "$cfg" > "$cfg.new" && mv "$cfg.new" "$cfg"
 done
+
+echo "== config slot /labdoo-rtk/client.ini"
+# Fixed-size file the server overwrites in place; copied to RAM with toram
+mkdir -p "$ISO/labdoo-rtk"
+PYTHONPATH="$REPO/src" python3 -m labdoo_rtk.common.configslot "$ISO/labdoo-rtk/client.ini" ${CLIENT_INI:+"$CLIENT_INI"}
+[ -n "$CLIENT_INI" ] && echo "   filled from $CLIENT_INI"
 
 echo "== pack root filesystem"
 rm -f "$ISO/antiX/linuxfs"

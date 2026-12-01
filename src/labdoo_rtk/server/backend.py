@@ -65,14 +65,23 @@ class Backend:
     async def _serve(self):
         from websockets.asyncio.server import serve
 
-        self.server = await serve(
-            self._handler,
-            self.cfg.bind,
-            self.cfg.port,
-            ping_interval=10,
-            ping_timeout=30,
-            max_size=2**24,
-        )
+        # Retry for a moment: after "restart as administrator" the old
+        # instance may still hold the port
+        for attempt in range(10):
+            try:
+                self.server = await serve(
+                    self._handler,
+                    self.cfg.bind,
+                    self.cfg.port,
+                    ping_interval=10,
+                    ping_timeout=30,
+                    max_size=2**24,
+                )
+                break
+            except OSError:
+                if attempt == 9:
+                    raise
+                await asyncio.sleep(1)
         log.info("listening on %s:%d", self.cfg.bind, self.cfg.port)
 
     # ------------------------------------------------------------ public API (any thread)

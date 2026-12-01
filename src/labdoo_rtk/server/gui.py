@@ -30,6 +30,8 @@ from PySide6.QtWidgets import (
     QHeaderView,
     QLabel,
     QLineEdit,
+    QListWidget,
+    QListWidgetItem,
     QMainWindow,
     QMessageBox,
     QPlainTextEdit,
@@ -44,7 +46,8 @@ from PySide6.QtWidgets import (
 
 from .. import __version__
 from ..common.discovery import local_ipv4_addresses
-from . import clientconfig, present
+from . import clientconfig, present, stick
+from . import config as server_config
 
 COLUMNS = [
     ("online", ""),
@@ -316,98 +319,209 @@ class ShredDialog(QDialog):
         )
 
 
-class ClientConfigDialog(QDialog):
-    """Ask for the Wi-Fi credentials and save a labdoo-client.ini."""
+class StickConfigDialog(QDialog):
+    """Ask for Wi-Fi credentials and write the client config into a Labtix
+    stick or ISO file, or save it as labdoo-client.ini."""
 
     def __init__(self, parent, cfg, first_start=False):
         super().__init__(parent)
         self.cfg = cfg
-        self.setWindowTitle("Generate client config")
+        self.extra_isos = []
+        self.targets = []
+        self.setWindowTitle("Configure USB stick / ISO")
+        self.resize(720, 560)
+        defaults = server_config.load_client_defaults(cfg)
         lay = QVBoxLayout(self)
         intro = (
-            "A new access token was generated for this server. Create the client\n"
-            "configuration now so the laptops can connect.\n\n"
+            "A new access token was generated for this server. Configure the\n"
+            "Labtix stick now so the laptops can connect.\n\n"
             if first_start
             else ""
         )
-        info = QLabel(
-            intro + "Enter the Wi-Fi the laptops should join to reach this server.\n"
-            "Save the file as labdoo-client.ini in the root of the antiX USB stick."
+        lay.addWidget(
+            QLabel(
+                intro + "Plug in the Labtix USB stick (Ventoy or ISO written directly),\n"
+                "enter the Wi-Fi the laptops should use and write the configuration."
+            )
         )
-        lay.addWidget(info)
 
         form = QFormLayout()
-        self.ssid = QLineEdit()
+        self.ssid = QLineEdit(defaults.get("ssid", ""))
         self.ssid.setPlaceholderText("network name")
         form.addRow("Wi-Fi name (SSID):", self.ssid)
-
         pw_row = QHBoxLayout()
-        self.psk = QLineEdit()
+        self.psk = QLineEdit(defaults.get("psk", ""))
         self.psk.setEchoMode(QLineEdit.Password)
         self.psk.setPlaceholderText("leave empty for an open network")
         show = QCheckBox("show")
-        show.toggled.connect(
-            lambda on: self.psk.setEchoMode(QLineEdit.Normal if on else QLineEdit.Password)
-        )
+        show.toggled.connect(lambda on: self.psk.setEchoMode(QLineEdit.Normal if on else QLineEdit.Password))
         pw_row.addWidget(self.psk, 1)
         pw_row.addWidget(show)
         form.addRow("Wi-Fi password:", pw_row)
-
         self.host = QComboBox()
         self.host.setEditable(True)
-        self.host.addItems(local_ipv4_addresses() or ["192.168.1.10"])
+        hosts = local_ipv4_addresses() or ["192.168.1.10"]
+        if defaults.get("host") and defaults["host"] not in hosts:
+            hosts.insert(0, defaults["host"])
+        self.host.addItems(hosts)
+        if defaults.get("host"):
+            self.host.setCurrentText(defaults["host"])
         self.host.setToolTip("Fallback address, used if the server is not found automatically")
         form.addRow("Server address:", self.host)
-
         self.port = QSpinBox()
         self.port.setRange(1, 65535)
         self.port.setValue(cfg.port)
         form.addRow("Server port:", self.port)
-
         self.stress = QSpinBox()
         self.stress.setRange(0, 3600)
-        self.stress.setValue(180)
+        self.stress.setValue(int(defaults.get("stress_seconds", 180)))
         self.stress.setSuffix(" s")
         self.stress.setToolTip("0 disables the stress test")
         form.addRow("Stress test:", self.stress)
-
         token = QLineEdit(cfg.token)
         token.setReadOnly(True)
         form.addRow("Token:", token)
         lay.addLayout(form)
 
-        self.error = QLabel()
-        self.error.setStyleSheet("color: #c62828;")
-        lay.addWidget(self.error)
+        lay.addWidget(QLabel("Sticks and ISO files found:"))
+        self.list = QListWidget()
+        lay.addWidget(self.list, 1)
+        row = QHBoxLayout()
+        self.btn_refresh = QPushButton("Refresh")
+        self.btn_browse = QPushButton("Add ISO file…")
+        self.btn_admin = QPushButton("Restart as administrator")
+        self.btn_admin.setVisible(False)
+        row.addWidget(self.btn_refresh)
+        row.addWidget(self.btn_browse)
+        row.addWidget(self.btn_admin)
+        row.addStretch(1)
+        lay.addLayout(row)
 
-        b = QDialogButtonBox(QDialogButtonBox.Save | QDialogButtonBox.Cancel)
-        b.accepted.connect(self.save)
-        b.rejected.connect(self.reject)
-        lay.addWidget(b)
-        self.saved_path = None
+        self.status = QLabel()
+        self.status.setWordWrap(True)
+        lay.addWidget(self.status)
 
-    def save(self):
+        bottom = QHBoxLayout()
+        self.btn_write = QPushButton("Write to selected")
+        self.btn_write.setDefault(True)
+        self.btn_save = QPushButton("Save as labdoo-client.ini…")
+        close = QPushButton("Close")
+        bottom.addWidget(self.btn_write)
+        bottom.addWidget(self.btn_save)
+        bottom.addStretch(1)
+        bottom.addWidget(close)
+        lay.addLayout(bottom)
+
+        self.btn_refresh.clicked.connect(self.refresh)
+        self.btn_browse.clicked.connect(self.browse)
+        self.btn_admin.clicked.connect(self.restart_admin)
+        self.btn_write.clicked.connect(self.write_selected)
+        self.btn_save.clicked.connect(self.save_file)
+        close.clicked.connect(self.accept)
+        self.list.currentRowChanged.connect(lambda _: self._update_buttons())
+        QTimer.singleShot(0, self.refresh)
+
+    # -- helpers
+
+    def _message(self, text, error=False):
+        self.status.setStyleSheet("color: #c62828;" if error else "color: #2e7d32;")
+        self.status.setText(text)
+
+    def _ini_text(self):
         ssid, psk = self.ssid.text(), self.psk.text()
         err = clientconfig.validate(ssid, psk)
         if err:
-            self.error.setText(err)
-            return
-        text = clientconfig.render(
+            self._message(err, error=True)
+            return None
+        server_config.save_client_defaults(
+            self.cfg,
+            {"ssid": ssid, "psk": psk, "host": self.host.currentText().strip(), "stress_seconds": self.stress.value()},
+        )
+        return clientconfig.render(
             self.host.currentText().strip(), self.port.value(), self.cfg.token, ssid, psk, self.stress.value()
         )
-        path, _ = QFileDialog.getSaveFileName(
-            self, "Save client config", "labdoo-client.ini", "Config (*.ini)"
-        )
+
+    def _update_buttons(self):
+        t = self._selected()
+        self.btn_write.setEnabled(t is not None and t.usable)
+
+    def _selected(self):
+        row = self.list.currentRow()
+        return self.targets[row] if 0 <= row < len(self.targets) else None
+
+    # -- actions
+
+    def refresh(self):
+        QGuiApplication.setOverrideCursor(Qt.WaitCursor)
+        try:
+            self.targets = stick.discover(self.extra_isos)
+        finally:
+            QGuiApplication.restoreOverrideCursor()
+        self.list.clear()
+        for t in self.targets:
+            item = QListWidgetItem(t.describe())
+            if not t.usable:
+                item.setForeground(QBrush(GREY))
+            self.list.addItem(item)
+        usable = [i for i, t in enumerate(self.targets) if t.usable]
+        if usable:
+            self.list.setCurrentRow(usable[0])
+        needs_admin = any(t.error and "administrator" in t.error for t in self.targets)
+        self.btn_admin.setVisible(needs_admin and not stick.is_admin())
+        if not self.targets:
+            self._message(
+                "No Labtix stick or ISO found. Plug in the stick and press Refresh, or add an ISO file.", error=True
+            )
+        else:
+            self.status.clear()
+        self._update_buttons()
+
+    def browse(self):
+        path, _ = QFileDialog.getOpenFileName(self, "Labtix ISO", "", "ISO image (*.iso)")
+        if not path:
+            return
+        if stick.probe_iso(path) is None:
+            self._message("This ISO has no configuration slot. Use the Labtix ISO from the release.", error=True)
+            return
+        self.extra_isos.append(path)
+        self.refresh()
+
+    def restart_admin(self):
+        if stick.relaunch_as_admin():
+            QGuiApplication.instance().quit()
+        else:
+            self._message("Could not restart as administrator.", error=True)
+
+    def write_selected(self):
+        t = self._selected()
+        if t is None:
+            return
+        text = self._ini_text()
+        if text is None:
+            return
+        try:
+            stick.write(t, text)
+        except Exception as exc:
+            self._message(f"Writing failed: {exc}", error=True)
+            return
+        row = self.list.currentRow()
+        self.list.item(row).setText(t.describe())
+        self._message(f"Configuration written to {t.label}. The stick can be used now.")
+
+    def save_file(self):
+        text = self._ini_text()
+        if text is None:
+            return
+        path, _ = QFileDialog.getSaveFileName(self, "Save client config", "labdoo-client.ini", "Config (*.ini)")
         if not path:
             return
         try:
             with open(path, "w", encoding="utf-8", newline="\n") as f:
                 f.write(text)
         except OSError as exc:
-            self.error.setText(f"Could not write file: {exc}")
+            self._message(f"Could not write file: {exc}", error=True)
             return
-        self.saved_path = path
-        self.accept()
+        self._message(f"Saved {path}")
 
 
 class CommandDialog(QDialog):
@@ -475,7 +589,7 @@ class MainWindow(QMainWindow):
         ll.setContentsMargins(0, 0, 0, 0)
         top = QHBoxLayout()
         top.addWidget(self.filter, 1)
-        self.btn_clientcfg = QPushButton("Generate client config…")
+        self.btn_clientcfg = QPushButton("Configure USB stick…")
         self.btn_clientcfg.clicked.connect(lambda: self.generate_client_config())
         top.addWidget(self.btn_clientcfg)
         ll.addLayout(top)
@@ -528,7 +642,7 @@ class MainWindow(QMainWindow):
 
     def _menu(self):
         m = self.menuBar().addMenu("&File")
-        a = QAction("Generate client config…", self)
+        a = QAction("Configure USB stick / ISO…", self)
         a.setShortcut(QKeySequence("Ctrl+G"))
         a.triggered.connect(self.generate_client_config)
         m.addAction(a)
@@ -716,9 +830,8 @@ class MainWindow(QMainWindow):
         self.show_detail(None)
 
     def generate_client_config(self, first_start=False):
-        dlg = ClientConfigDialog(self, self.cfg, first_start)
-        if dlg.exec() == QDialog.Accepted and dlg.saved_path:
-            self.statusBar().showMessage(f"Client config saved to {dlg.saved_path}", 8000)
+        dlg = StickConfigDialog(self, self.cfg, first_start)
+        dlg.exec()
 
     def export_csv(self):
         path, _ = QFileDialog.getSaveFileName(self, "Export CSV", "labdoo-devices.csv", "CSV (*.csv)")

@@ -48,6 +48,31 @@ CONFIG_NAME = "labdoo-client.ini"
 STICK_MOUNTS = ["/live/boot-dev", "/lib/live/mount/medium", "/run/live/medium"]
 
 
+# Places where the config slot of the ISO shows up on a running live system:
+# /live/to-ram holds the copy of the ISO after booting with toram.
+SLOT_ROOTS = ["/live/to-ram"] + STICK_MOUNTS
+
+
+def _slot_config():
+    """(text, path) of a filled config slot from the ISO, or None."""
+    from ..common import configslot
+
+    for root in SLOT_ROOTS:
+        path = os.path.join(root, configslot.SLOT_DIR, configslot.SLOT_FILE)
+        try:
+            with open(path, "rb") as f:
+                data = f.read(configslot.SLOT_SIZE + 1)
+        except OSError:
+            continue
+        text = configslot.parse_slot(data)
+        if text is None:
+            # edited by hand into a plain ini (e.g. on a FAT stick)
+            text = data.decode("utf-8", "replace")
+        if configslot.is_filled(text):
+            return text, path
+    return None
+
+
 def _candidate_paths(explicit=None):
     if explicit:
         yield explicit
@@ -132,18 +157,30 @@ def load(path=None):
     cp.read_dict(DEFAULTS)
     source = "built-in defaults"
     paths = list(_candidate_paths(path))
+    slot = None
     if not path:
+        # 1. config written into the ISO by the server
         try:
-            fat = _fat_partition_config()
+            slot = _slot_config()
         except Exception:
-            fat = None
-        if fat:
-            paths.insert(0, fat)
-    for p in paths:
-        if p and os.path.isfile(p):
-            cp.read(p, encoding="utf-8")
-            source = p
-            break
+            slot = None
+        # 2. labdoo-client.ini on a FAT/exFAT partition of the stick (Ventoy)
+        if slot is None:
+            try:
+                fat = _fat_partition_config()
+            except Exception:
+                fat = None
+            if fat:
+                paths.insert(0, fat)
+    if slot is not None:
+        cp.read_string(slot[0], source=slot[1])
+        source = slot[1] + " (ISO config slot)"
+    else:
+        for p in paths:
+            if p and os.path.isfile(p):
+                cp.read(p, encoding="utf-8")
+                source = p
+                break
     s, w, c = cp["server"], cp["wifi"], cp["checks"]
     return ClientConfig(
         host=s.get("host"),
