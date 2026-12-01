@@ -156,10 +156,10 @@ jobs:
         run: |
           # /mnt is the large scratch disk on GitHub runners
           sudo mkdir -p /mnt/rtk && sudo chown "$USER" /mnt/rtk
-          ISO=$(curl -fsSL "$LABTIX_DIR" | grep -oiE 'href="labtix_[0-9][0-9.]*\.iso"' \
+          ISO=$(curl -fsSL --retry 5 --retry-delay 10 --retry-all-errors "$LABTIX_DIR" | grep -oiE 'href="labtix_[0-9][0-9.]*\.iso"' \
                 | sed 's/href="//I; s/"$//' | sort -u -t_ -k2,2V | tail -1)
           [ -n "$ISO" ] || { echo "no Labtix ISO found at $LABTIX_DIR"; exit 1; }
-          MD5=$(curl -fsSL "$LABTIX_DIR$ISO.md5" | awk '{print $1}')
+          MD5=$(curl -fsSL --retry 5 --retry-delay 10 --retry-all-errors "$LABTIX_DIR$ISO.md5" | awk '{print $1}')
           echo "newest: $ISO ($MD5)"
           echo "iso=$ISO" >> "$GITHUB_OUTPUT"
           echo "md5=$MD5" >> "$GITHUB_OUTPUT"
@@ -172,7 +172,7 @@ jobs:
           key: labtix-iso-${{ steps.labtix.outputs.md5 }}
       - name: Download Labtix
         if: steps.iso-cache.outputs.cache-hit != 'true'
-        run: curl -fsSL --retry 4 -o /mnt/rtk/labtix.iso "$LABTIX_DIR${{ steps.labtix.outputs.iso }}"
+        run: curl -fsSL --retry 5 --retry-delay 10 --retry-all-errors -o /mnt/rtk/labtix.iso "$LABTIX_DIR${{ steps.labtix.outputs.iso }}"
       - name: Check Labtix checksum
         run: echo "${{ steps.labtix.outputs.md5 }}  /mnt/rtk/labtix.iso" | md5sum -c
       - name: Base root filesystem cache
