@@ -315,6 +315,9 @@ def main(argv=None):
     if args.no_stress:
         cfg.stress_seconds = 0
     log.info("Labdoo Remote Toolkit Client %s, config: %s", __version__, cfg.source)
+    if not cfg.token and not args.report:
+        log.warning("no token configured, the server will reject this client; "
+                    "generate labdoo-client.ini in the server (File > Generate client config)")
     if IS_LINUX and os.geteuid() != 0:
         log.warning("not running as root: serial number, SMART and shred will not work")
 

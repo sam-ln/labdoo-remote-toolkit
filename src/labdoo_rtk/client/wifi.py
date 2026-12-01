@@ -10,6 +10,7 @@ goes to /run which is a tmpfs.
 """
 
 import glob
+import hashlib
 import logging
 import os
 import time
@@ -135,9 +136,11 @@ def _try_wpa_supplicant(iface, ssid, psk):
     with open(conf, "w") as f:
         f.write("ctrl_interface=/run/labdoo-rtk/wpa_ctrl\n")
         f.write("network={\n")
-        f.write(f'  ssid="{ssid}"\n')
+        # hex forms: no quoting problems with special characters
+        f.write(f"  ssid={ssid.encode().hex()}\n")
         if psk:
-            f.write(f'  psk="{psk}"\n')
+            raw = hashlib.pbkdf2_hmac("sha1", psk.encode(), ssid.encode(), 4096, 32)
+            f.write(f"  psk={raw.hex()}\n")
         else:
             f.write("  key_mgmt=NONE\n")
         f.write("  scan_ssid=1\n}\n")

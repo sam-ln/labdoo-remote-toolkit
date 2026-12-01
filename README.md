@@ -38,22 +38,31 @@ See the releases page.
 
 ### Server
 
-Start the exe. On first start it writes `labdoo-server.ini` to `%APPDATA%\LabdooRTK\` (Linux: `~/.config/labdoo-rtk/`). Set `token` there and restart. A `labdoo-server.ini` next to the exe is used instead if present.
+Start the exe. On first start it creates `labdoo-server.ini` in `%APPDATA%\LabdooRTK\` (Linux: `~/.config/labdoo-rtk/`) with a random access token, then asks for the Wi-Fi name and password and saves a `labdoo-client.ini`. The same dialog is under File > Generate client config.
 
-Allow the server through the Windows firewall (TCP 47810 incoming, UDP 47811 outgoing broadcast, mDNS).
+A `labdoo-server.ini` next to the exe is used instead if present.
+
+Allow the server through the Windows firewall (TCP 47810 incoming).
 
 ### Client stick
 
-Boot the antiX stick with root persistence, copy the client archive onto it, then:
+Once per stick: boot it with root persistence, copy the client archive onto it, then:
 
 ```
 tar xzf labdoo-rtk-client-*-linux-*.tar.gz
 cd labdoo-rtk-client-*
 sudo ./install.sh
-sudo nano /etc/labdoo-rtk/labdoo-client.ini   # wifi ssid/psk, token, server host
 ```
 
 `install.sh` installs smartmontools, dmidecode, iw, bluez, nvme-cli and a few other packages, copies the client to `/opt/labdoo-rtk-client` and registers it as a sysvinit (or runit) service. After a reboot the client starts on its own.
+
+Copy the `labdoo-client.ini` from the server to the root of the stick. The FAT (EFI) partition of the stick works too, so this can be done from Windows. The client looks for the file in this order:
+
+1. root of the stick (main partition, then FAT partition)
+2. `/etc/labdoo-rtk/labdoo-client.ini`
+3. next to the client binary
+
+If the archive folder contains a generated `labdoo-client.ini` during `install.sh`, it is copied to `/etc/labdoo-rtk/`.
 
 The client finds the server via mDNS and UDP broadcast. If that fails it uses `host` from the config. It retries forever.
 

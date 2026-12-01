@@ -18,7 +18,7 @@ DEFAULTS = {
     "server": {
         "host": "192.168.1.10",
         "port": str(DEFAULT_PORT),
-        "token": "change-me",
+        "token": "",
         "discovery": "yes",
         "discovery_timeout": "6",
         "retry_interval": "5",
@@ -43,14 +43,67 @@ DEFAULTS = {
 CONFIG_NAME = "labdoo-client.ini"
 
 
+# Where a live system mounts the boot stick. A labdoo-client.ini in the root
+# of the stick can be put there from any computer, so it wins over /etc.
+STICK_MOUNTS = ["/live/boot-dev", "/lib/live/mount/medium", "/run/live/medium"]
+
+
 def _candidate_paths(explicit=None):
     if explicit:
         yield explicit
+    for m in STICK_MOUNTS:
+        yield os.path.join(m, CONFIG_NAME)
+    yield os.path.join("/etc/labdoo-rtk", CONFIG_NAME)
     if getattr(sys, "frozen", False):
         yield os.path.join(os.path.dirname(sys.executable), CONFIG_NAME)
     else:
         yield os.path.join(os.getcwd(), CONFIG_NAME)
-    yield os.path.join("/etc/labdoo-rtk", CONFIG_NAME)
+
+
+def _fat_partition_config():
+    """Look for labdoo-client.ini on FAT partitions of the boot stick.
+
+    The antiX stick's main partition is ext4, which Windows cannot write,
+    but its small FAT (EFI) partition can be written from anywhere. It is
+    not mounted on a running live system, so mount it read-only for a
+    moment and copy the file to /run (RAM).
+    """
+    if not sys.platform.startswith("linux") or os.geteuid() != 0:
+        return None
+    try:
+        from .collectors import storage
+        from .util import run
+    except ImportError:
+        return None
+    devices = storage._lsblk()
+    boot = storage.boot_disks(devices)
+    target = "/run/labdoo-rtk/stick-" + CONFIG_NAME
+    mnt = "/run/labdoo-rtk/stick"
+    for disk in devices:
+        if disk.get("kname", disk["name"]) not in boot:
+            continue
+        for part in disk.get("children") or []:
+            if part.get("fstype") not in ("vfat", "exfat", "ntfs"):
+                continue
+            dev = "/dev/" + part.get("kname", part["name"])
+            if part.get("mountpoint"):
+                cand = os.path.join(part["mountpoint"], CONFIG_NAME)
+                if os.path.isfile(cand):
+                    return cand
+                continue
+            os.makedirs(mnt, exist_ok=True)
+            if run(["mount", "-o", "ro", dev, mnt])[0] != 0:
+                continue
+            try:
+                src = os.path.join(mnt, CONFIG_NAME)
+                if os.path.isfile(src):
+                    with open(src, "rb") as f, open(target, "wb") as g:
+                        g.write(f.read())
+                    os.chmod(target, 0o600)
+                    return target
+            finally:
+                run(["umount", mnt])
+    return None
 
 
 @dataclass
@@ -74,10 +127,19 @@ class ClientConfig:
 
 
 def load(path=None):
-    cp = configparser.ConfigParser()
+    # no interpolation: Wi-Fi passwords may contain "%"
+    cp = configparser.ConfigParser(interpolation=None)
     cp.read_dict(DEFAULTS)
     source = "built-in defaults"
-    for p in _candidate_paths(path):
+    paths = list(_candidate_paths(path))
+    if not path:
+        try:
+            fat = _fat_partition_config()
+        except Exception:
+            fat = None
+        if fat:
+            paths.insert(0, fat)
+    for p in paths:
         if p and os.path.isfile(p):
             cp.read(p, encoding="utf-8")
             source = p
