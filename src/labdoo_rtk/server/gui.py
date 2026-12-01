@@ -19,6 +19,7 @@ from PySide6.QtGui import QAction, QBrush, QColor, QDesktopServices, QFont, QGui
 from PySide6.QtWidgets import (
     QAbstractItemView,
     QCheckBox,
+    QComboBox,
     QDialog,
     QDialogButtonBox,
     QFileDialog,
@@ -43,7 +44,7 @@ from PySide6.QtWidgets import (
 
 from .. import __version__
 from ..common.discovery import local_ipv4_addresses
-from . import present
+from . import clientconfig, present
 
 COLUMNS = [
     ("online", ""),
@@ -315,6 +316,100 @@ class ShredDialog(QDialog):
         )
 
 
+class ClientConfigDialog(QDialog):
+    """Ask for the Wi-Fi credentials and save a labdoo-client.ini."""
+
+    def __init__(self, parent, cfg, first_start=False):
+        super().__init__(parent)
+        self.cfg = cfg
+        self.setWindowTitle("Generate client config")
+        lay = QVBoxLayout(self)
+        intro = (
+            "A new access token was generated for this server. Create the client\n"
+            "configuration now so the laptops can connect.\n\n"
+            if first_start
+            else ""
+        )
+        info = QLabel(
+            intro + "Enter the Wi-Fi the laptops should join to reach this server.\n"
+            "Save the file as labdoo-client.ini in the root of the antiX USB stick."
+        )
+        lay.addWidget(info)
+
+        form = QFormLayout()
+        self.ssid = QLineEdit()
+        self.ssid.setPlaceholderText("network name")
+        form.addRow("Wi-Fi name (SSID):", self.ssid)
+
+        pw_row = QHBoxLayout()
+        self.psk = QLineEdit()
+        self.psk.setEchoMode(QLineEdit.Password)
+        self.psk.setPlaceholderText("leave empty for an open network")
+        show = QCheckBox("show")
+        show.toggled.connect(
+            lambda on: self.psk.setEchoMode(QLineEdit.Normal if on else QLineEdit.Password)
+        )
+        pw_row.addWidget(self.psk, 1)
+        pw_row.addWidget(show)
+        form.addRow("Wi-Fi password:", pw_row)
+
+        self.host = QComboBox()
+        self.host.setEditable(True)
+        self.host.addItems(local_ipv4_addresses() or ["192.168.1.10"])
+        self.host.setToolTip("Fallback address, used if the server is not found automatically")
+        form.addRow("Server address:", self.host)
+
+        self.port = QSpinBox()
+        self.port.setRange(1, 65535)
+        self.port.setValue(cfg.port)
+        form.addRow("Server port:", self.port)
+
+        self.stress = QSpinBox()
+        self.stress.setRange(0, 3600)
+        self.stress.setValue(180)
+        self.stress.setSuffix(" s")
+        self.stress.setToolTip("0 disables the stress test")
+        form.addRow("Stress test:", self.stress)
+
+        token = QLineEdit(cfg.token)
+        token.setReadOnly(True)
+        form.addRow("Token:", token)
+        lay.addLayout(form)
+
+        self.error = QLabel()
+        self.error.setStyleSheet("color: #c62828;")
+        lay.addWidget(self.error)
+
+        b = QDialogButtonBox(QDialogButtonBox.Save | QDialogButtonBox.Cancel)
+        b.accepted.connect(self.save)
+        b.rejected.connect(self.reject)
+        lay.addWidget(b)
+        self.saved_path = None
+
+    def save(self):
+        ssid, psk = self.ssid.text(), self.psk.text()
+        err = clientconfig.validate(ssid, psk)
+        if err:
+            self.error.setText(err)
+            return
+        text = clientconfig.render(
+            self.host.currentText().strip(), self.port.value(), self.cfg.token, ssid, psk, self.stress.value()
+        )
+        path, _ = QFileDialog.getSaveFileName(
+            self, "Save client config", "labdoo-client.ini", "Config (*.ini)"
+        )
+        if not path:
+            return
+        try:
+            with open(path, "w", encoding="utf-8", newline="\n") as f:
+                f.write(text)
+        except OSError as exc:
+            self.error.setText(f"Could not write file: {exc}")
+            return
+        self.saved_path = path
+        self.accept()
+
+
 class CommandDialog(QDialog):
     def __init__(self, parent, count):
         super().__init__(parent)
@@ -378,7 +473,12 @@ class MainWindow(QMainWindow):
         left = QWidget()
         ll = QVBoxLayout(left)
         ll.setContentsMargins(0, 0, 0, 0)
-        ll.addWidget(self.filter)
+        top = QHBoxLayout()
+        top.addWidget(self.filter, 1)
+        self.btn_clientcfg = QPushButton("Generate client config…")
+        self.btn_clientcfg.clicked.connect(lambda: self.generate_client_config())
+        top.addWidget(self.btn_clientcfg)
+        ll.addLayout(top)
         ll.addWidget(self.table)
 
         actions = QHBoxLayout()
@@ -423,9 +523,15 @@ class MainWindow(QMainWindow):
         self.current = None
         self.reload()
         self._update_buttons()
+        if cfg.token_generated:
+            QTimer.singleShot(300, lambda: self.generate_client_config(first_start=True))
 
     def _menu(self):
         m = self.menuBar().addMenu("&File")
+        a = QAction("Generate client config…", self)
+        a.setShortcut(QKeySequence("Ctrl+G"))
+        a.triggered.connect(self.generate_client_config)
+        m.addAction(a)
         a = QAction("Export CSV…", self)
         a.setShortcut(QKeySequence("Ctrl+E"))
         a.triggered.connect(self.export_csv)
@@ -608,6 +714,11 @@ class MainWindow(QMainWindow):
         self.current = None
         self.reload()
         self.show_detail(None)
+
+    def generate_client_config(self, first_start=False):
+        dlg = ClientConfigDialog(self, self.cfg, first_start)
+        if dlg.exec() == QDialog.Accepted and dlg.saved_path:
+            self.statusBar().showMessage(f"Client config saved to {dlg.saved_path}", 8000)
 
     def export_csv(self):
         path, _ = QFileDialog.getSaveFileName(self, "Export CSV", "labdoo-devices.csv", "CSV (*.csv)")

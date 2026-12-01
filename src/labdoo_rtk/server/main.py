@@ -48,8 +48,8 @@ def main(argv=None):
     except RuntimeError as exc:
         QMessageBox.critical(None, "Labdoo Remote Toolkit Server", str(exc))
         return 1
-    if cfg.token == "change-me":
-        logging.warning("using the default token, set 'token' in %s", cfg.path)
+    if cfg.token_generated:
+        logging.info("generated a new token in %s", cfg.path)
 
     win = MainWindow(cfg, db, backend, bridge)
     win.show()

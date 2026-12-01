@@ -1,5 +1,6 @@
 import configparser
 import os
+import re
 import secrets
 import sys
 from dataclasses import dataclass
@@ -7,6 +8,7 @@ from dataclasses import dataclass
 from ..common.protocol import DEFAULT_PORT
 
 CONFIG_NAME = "labdoo-server.ini"
+PLACEHOLDER_TOKENS = ("", "change-me")
 
 
 def config_dir():
@@ -30,46 +32,78 @@ class ServerConfig:
     advertise: bool
     db_path: str
     path: str
+    token_generated: bool = False
+
+
+def new_token():
+    return secrets.token_urlsafe(24)
+
+
+def _write_default(path, db_path, token):
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    with open(path, "w", encoding="utf-8") as f:
+        f.write(
+            "[server]\n"
+            "# Address and port the server listens on\n"
+            "bind = 0.0.0.0\n"
+            f"port = {DEFAULT_PORT}\n"
+            "# Shared secret, generated on first start. Clients need the same\n"
+            "# value; use File > Generate client config in the server window.\n"
+            f"token = {token}\n"
+            "# Announce the server via mDNS and UDP broadcast\n"
+            "advertise = yes\n"
+            f"database = {db_path}\n"
+        )
+
+
+def set_token(path, token):
+    """Replace the token in an existing config file, keeping comments."""
+    with open(path, encoding="utf-8") as f:
+        text = f.read()
+    if re.search(r"^\s*token\s*=.*$", text, re.M):
+        text = re.sub(r"^\s*token\s*=.*$", f"token = {token}", text, count=1, flags=re.M)
+    elif re.search(r"^\[server\]\s*$", text, re.M):
+        text = re.sub(r"^\[server\]\s*$", f"[server]\ntoken = {token}", text, count=1, flags=re.M)
+    else:
+        text = f"[server]\ntoken = {token}\n" + text
+    with open(path, "w", encoding="utf-8") as f:
+        f.write(text)
 
 
 def load(path=None):
     d = config_dir()
     path = path or os.path.join(d, CONFIG_NAME)
-    cp = configparser.ConfigParser()
+    default_db = os.path.join(os.path.dirname(path), "devices.sqlite3")
+    generated = False
+    if not os.path.isfile(path):
+        _write_default(path, default_db, new_token())
+        generated = True
+
+    cp = configparser.ConfigParser(interpolation=None)
     cp.read_dict(
         {
             "server": {
                 "bind": "0.0.0.0",
                 "port": str(DEFAULT_PORT),
-                "token": "change-me",
+                "token": "",
                 "advertise": "yes",
-                "database": os.path.join(os.path.dirname(path), "devices.sqlite3"),
+                "database": default_db,
             }
         }
     )
-    if os.path.isfile(path):
-        cp.read(path, encoding="utf-8")
-    else:
-        os.makedirs(os.path.dirname(path), exist_ok=True)
-        with open(path, "w", encoding="utf-8") as f:
-            f.write(
-                "[server]\n"
-                "# Address and port the server listens on\n"
-                "bind = 0.0.0.0\n"
-                f"port = {DEFAULT_PORT}\n"
-                "# Must match 'token' in labdoo-client.ini\n"
-                "token = change-me\n"
-                "# Announce the server via mDNS and UDP broadcast\n"
-                "advertise = yes\n"
-                f"database = {cp['server']['database']}\n"
-                f"# example of a random token: {secrets.token_urlsafe(16)}\n"
-            )
+    cp.read(path, encoding="utf-8")
     s = cp["server"]
+    token = s.get("token").strip()
+    if token in PLACEHOLDER_TOKENS:
+        token = new_token()
+        set_token(path, token)
+        generated = True
     return ServerConfig(
         bind=s.get("bind"),
         port=s.getint("port"),
-        token=s.get("token"),
+        token=token,
         advertise=s.getboolean("advertise"),
         db_path=os.path.expanduser(s.get("database")),
         path=path,
+        token_generated=generated,
     )
