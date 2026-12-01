@@ -33,38 +33,55 @@ See the releases page.
 - `labdoo-rtk-server-*-linux-x86_64` server for Linux
 - `labdoo-rtk-client-*-linux-x86_64.tar.gz` client for 64-bit antiX
 - `labdoo-rtk-client-*-linux-i686.tar.gz` client for 32-bit antiX
+- `Labtix_*_labdoo-rtk-*.iso` Labtix with the client installed, boots to RAM
 
 ## Setup
 
 ### Server
 
-Start the exe. On first start it creates `labdoo-server.ini` in `%APPDATA%\LabdooRTK\` (Linux: `~/.config/labdoo-rtk/`) with a random access token, then asks for the Wi-Fi name and password and saves a `labdoo-client.ini`. The same dialog is under File > Generate client config.
-
-A `labdoo-server.ini` next to the exe is used instead if present.
+Start the exe. On first start it creates `labdoo-server.ini` in `%APPDATA%\LabdooRTK\` (Linux: `~/.config/labdoo-rtk/`) with a random access token and opens "Configure USB stick". A `labdoo-server.ini` next to the exe is used instead if present.
 
 Allow the server through the Windows firewall (TCP 47810 incoming).
 
-### Client stick
+### USB stick
 
-Once per stick: boot it with root persistence, copy the client archive onto it, then:
+1. Download `Labtix_*_labdoo-rtk-*.iso` from the release.
+2. Put it on a USB stick: copy it to a Ventoy stick, or write it directly (Etcher, Rufus in DD mode, `dd`).
+3. Plug the stick into the server machine, open "Configure USB stick" in the server, enter the Wi-Fi name and password and press "Write to selected".
+
+The server finds ISO files on mounted drives (Ventoy) and USB sticks the ISO was written to directly. Writing to a directly written stick needs administrator rights; the dialog offers "Restart as administrator". An ISO file can also be configured before it goes onto a stick ("Add ISO file").
+
+Laptops boot the stick with "Labdoo Remote Toolkit (load to RAM)", the default entry. The whole ISO including the configuration is copied to RAM, so the stick can be pulled once the desktop appears and used on the next laptop.
+
+The client finds the server via mDNS and UDP broadcast. If that fails it uses the server address from the configuration. It retries forever.
+
+### How the configuration is stored
+
+The ISO contains a fixed-size file `/boot/labdoo-rtk/client.ini`. The server overwrites it in place inside the .iso file or on the stick, without rebuilding the image. The client reads, in this order:
+
+1. that file from the ISO (`/live/to-ram/boot/labdoo-rtk/client.ini` after booting to RAM)
+2. `labdoo-client.ini` on the Ventoy or FAT partition of the stick ("Save as labdoo-client.ini" in the server)
+3. `/etc/labdoo-rtk/labdoo-client.ini`
+
+## Labtix ISO build
+
+`packaging/labtix/build-iso.sh` takes the Labtix ISO from the Labdoo FTP (https://ftp.labdoo.org/download/install-disk/Labtix/), adds the client, bluez and nvme-cli, the empty configuration file, and a default boot entry that boots with `toram` after 5 seconds.
+
+```
+sudo packaging/labtix/build-iso.sh Labtix_3.01.iso labdoo-rtk-client-0.2.0-linux-x86_64.tar.gz Labtix_3.01_labdoo-rtk.iso [labdoo-client.ini]
+```
+
+CI downloads the newest Labtix from the FTP on every push, builds the ISO and attaches it to the release on `v*` tags.
+
+### Existing antiX installs
+
+On an antiX system with persistence the client can also be installed without the ISO:
 
 ```
 tar xzf labdoo-rtk-client-*-linux-*.tar.gz
 cd labdoo-rtk-client-*
 sudo ./install.sh
 ```
-
-`install.sh` installs smartmontools, dmidecode, iw, bluez, nvme-cli and a few other packages, copies the client to `/opt/labdoo-rtk-client` and registers it as a sysvinit (or runit) service. After a reboot the client starts on its own.
-
-Copy the `labdoo-client.ini` from the server to the root of the stick. The FAT (EFI) partition of the stick works too, so this can be done from Windows. The client looks for the file in this order:
-
-1. root of the stick (FAT partition, then main partition)
-2. `/etc/labdoo-rtk/labdoo-client.ini`
-3. next to the client binary
-
-If the archive folder contains a generated `labdoo-client.ini` during `install.sh`, it is copied to `/etc/labdoo-rtk/`.
-
-The client finds the server via mDNS and UDP broadcast. If that fails it uses `host` from the config. It retries forever.
 
 ## Running from source
 
@@ -79,7 +96,7 @@ Python 3.9 or newer. The client needs root for serial number, SMART and shred.
 
 ## Build
 
-GitHub Actions builds all binaries on every push (`.github/workflows/build.yml`). Pushing a `v*` tag creates a draft release with the binaries attached. The Linux client is built in a Debian 11 container so it runs on antiX 21 and newer.
+GitHub Actions builds all binaries on every push (`.github/workflows/build.yml`). Pushing a `v*` tag creates a draft release with the binaries and the Labtix ISO attached. The Linux client is built in a Debian 11 container so it runs on antiX 21 and newer.
 
 ## License
 

@@ -18,7 +18,7 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.11"
-      - run: pip install ".[dev,client]"
+      - run: sudo apt-get install -y -q xorriso && pip install ".[dev,client,server]"
       - run: pytest -q
 
   client-linux:
@@ -117,9 +117,80 @@ jobs:
           name: server-linux
           path: out/*
 
+  labtix-iso:
+    # Downloads 1.2 GB and rebuilds the squashfs, takes ~15 minutes
+    if: github.event_name != 'pull_request'
+    needs: client-linux
+    runs-on: ubuntu-latest
+    env:
+      LABTIX_DIR: https://ftp.labdoo.org/download/install-disk/Labtix/
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: client-linux-x86_64
+          path: client
+      - name: Tools
+        run: sudo apt-get update -q && sudo apt-get install -y -q xorriso squashfs-tools
+      - name: Download newest Labtix
+        run: |
+          # /mnt is the large scratch disk on GitHub runners
+          sudo mkdir -p /mnt/rtk && sudo chown "$USER" /mnt/rtk
+          ISO=$(curl -fsSL "$LABTIX_DIR" | grep -oiE 'href="labtix_[0-9][0-9.]*\.iso"' \
+                | sed 's/href="//I; s/"$//' | sort -u -t_ -k2,2V | tail -1)
+          [ -n "$ISO" ] || { echo "no Labtix ISO found at $LABTIX_DIR"; exit 1; }
+          echo "newest: $ISO"
+          echo "LABTIX_NAME=${ISO%.iso}" >> "$GITHUB_ENV"
+          curl -fsSL --retry 4 -o /mnt/rtk/labtix.iso "$LABTIX_DIR$ISO"
+          MD5=$(curl -fsSL "$LABTIX_DIR$ISO.md5" | awk '{print $1}')
+          echo "$MD5  /mnt/rtk/labtix.iso" | md5sum -c
+      - name: Build ISO
+        run: |
+          VERSION=$(python3 -c "import sys; sys.path.insert(0, 'src'); import labdoo_rtk; print(labdoo_rtk.__version__)")
+          mkdir -p /mnt/rtk/out
+          sudo WORK_DIR=/mnt/rtk/work sh packaging/labtix/build-iso.sh /mnt/rtk/labtix.iso \
+            client/labdoo-rtk-client-*-linux-x86_64.tar.gz /mnt/rtk/out/${LABTIX_NAME}_labdoo-rtk-$VERSION.iso
+          sudo rm -rf /mnt/rtk/work /mnt/rtk/labtix.iso
+      - uses: actions/upload-artifact@v4
+        with:
+          name: labtix-iso
+          path: /mnt/rtk/out/*
+          compression-level: 0
+
+  stick-windows:
+    # Writes the ISO to a virtual disk like Etcher/Rufus DD mode would, then
+    # configures it through the raw device as the server does on Windows
+    needs: labtix-iso
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - run: pip install psutil .
+      - uses: actions/download-artifact@v4
+        with:
+          name: labtix-iso
+          path: iso
+      - name: Attach scratch VHD
+        shell: pwsh
+        run: |
+          $vhd = Join-Path $env:RUNNER_TEMP "stick.vhd"
+          "create vdisk file=`"$vhd`" maximum=2048 type=expandable`nselect vdisk file=`"$vhd`"`nattach vdisk" | Out-File -Encoding ascii dp.txt
+          diskpart /s dp.txt
+          Start-Sleep -Seconds 3
+          $n = (Get-DiskImage -ImagePath $vhd | Get-Disk).Number
+          Write-Output "VHD is disk $n"
+          "DISK_NO=$n" | Out-File -Append -Encoding utf8 $env:GITHUB_ENV
+      - name: Write ISO and configure the raw disk
+        shell: pwsh
+        run: |
+          $iso = (Get-ChildItem iso\*.iso | Select-Object -First 1).FullName
+          python tests/windows/raw_stick_check.py $env:DISK_NO $iso
+
   release:
     if: startsWith(github.ref, 'refs/tags/v')
-    needs: [client-linux, client-windows, server-windows, server-linux]
+    needs: [client-linux, client-windows, server-windows, server-linux, labtix-iso, stick-windows]
     runs-on: ubuntu-latest
     permissions:
       contents: write

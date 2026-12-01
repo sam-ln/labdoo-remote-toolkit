@@ -51,7 +51,8 @@ done
 EOF
 chmod 0755 "$PREFIX/run.sh"
 
-if [ -d /etc/runit/runsvdir ]; then
+# antiX ships /etc/runit even on sysvinit systems, so check what /sbin/init is
+if [ "$(readlink -f /sbin/init)" = "/sbin/runit-init" ] || [ "$(readlink -f /sbin/init)" = "/usr/sbin/runit-init" ]; then
     # runit flavour of antiX
     mkdir -p /etc/sv/$NAME
     cat > /etc/sv/$NAME/run <<EOF
