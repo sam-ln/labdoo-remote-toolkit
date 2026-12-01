@@ -1,8 +1,12 @@
 """Bring up the Wi-Fi connection to the server network.
 
 antiX ships connman on recent releases, older or customised installs may
-use NetworkManager or plain wpa_supplicant/ceni. We try, in order:
-nmcli, connman, wpa_supplicant + DHCP client.
+use NetworkManager or plain wpa_supplicant/ceni.
+
+If connman or NetworkManager runs, only that is used. They drive their own
+wpa_supplicant; starting a second one on the same interface takes the
+interface away from them (connman then shows an empty network list).
+Our own wpa_supplicant + DHCP client is only used when neither runs.
 
 Nothing is written to persistent storage except the connman provisioning
 file (connman only reads its config directory); the wpa_supplicant config
@@ -63,13 +67,15 @@ def rfkill_unblock():
             pass
 
 
-def _try_nmcli(iface, ssid, psk):
+def _nm_running():
     if not which("nmcli"):
         return False
     rc, out, _ = run(["nmcli", "-t", "-f", "RUNNING", "general"])
-    if rc != 0 or "running" not in out:
-        return False
-    log.info("wifi: connecting with nmcli")
+    return rc == 0 and "running" in out
+
+
+def _try_nmcli(iface, ssid, psk):
+    log.info("wifi: connecting to %r with nmcli", ssid)
     run(["nmcli", "radio", "wifi", "on"])
     run(["nmcli", "dev", "wifi", "rescan"], timeout=15)
     time.sleep(3)
@@ -83,47 +89,98 @@ def _try_nmcli(iface, ssid, psk):
 
 
 def _connman_running():
+    if not which("connmanctl"):
+        return False
     rc, _, _ = run(["connmanctl", "state"], timeout=5)
     return rc == 0
 
 
-def _try_connman(iface, ssid, psk):
-    if not which("connmanctl") or not _connman_running():
-        return False
-    log.info("wifi: connecting with connman")
-    run(["connmanctl", "enable", "wifi"])
-    # Provisioning file: connman connects automatically to networks it has a
-    # config for.
+def network_manager():
+    """Which network manager owns the Wi-Fi: "networkmanager", "connman"
+    or None."""
+    if _nm_running():
+        return "networkmanager"
+    if _connman_running():
+        return "connman"
+    return None
+
+
+CONNMAN_CONFIG = "/var/lib/connman/labdoo-rtk.config"
+_last_scan = 0.0
+
+
+def connman_wifi_services():
+    """{ssid: service_id} of the Wi-Fi networks connman currently sees."""
+    rc, out, _ = run(["connmanctl", "services"], timeout=15)
+    found = {}
+    if rc != 0:
+        return found
+    for line in out.splitlines():
+        parts = line.split()
+        if len(parts) >= 2 and parts[-1].startswith("wifi_"):
+            # first 4 columns are flags (*AO etc.), the id is the last word
+            name = line[4:].rsplit(None, 1)[0].strip() if len(parts) > 1 else ""
+            found.setdefault(name, parts[-1])
+    return found
+
+
+def _write_connman_config(ssid, psk):
+    # Provisioning file: connman connects on its own to networks it has a
+    # config for. SSID in hex avoids problems with special characters.
+    lines = ["[global]", "Name=labdoo-rtk", "", "[service_labdoo]", "Type=wifi", f"SSID={ssid.encode().hex()}"]
+    if psk:
+        lines.append(f"Passphrase={psk}")
+    lines += ["IPv4=dhcp", ""]
+    text = "\n".join(lines)
     try:
-        os.makedirs("/var/lib/connman", exist_ok=True)
-        with open("/var/lib/connman/labdoo-rtk.config", "w") as f:
-            f.write("[global]\nName=labdoo-rtk\n\n[service_labdoo]\nType=wifi\n")
-            f.write(f"Name={ssid}\n")
-            if psk:
-                f.write(f"Passphrase={psk}\n")
-            f.write("IPv4=dhcp\n")
-        os.chmod("/var/lib/connman/labdoo-rtk.config", 0o600)
+        if read_file(CONNMAN_CONFIG) == text.strip():
+            return
+        os.makedirs(os.path.dirname(CONNMAN_CONFIG), exist_ok=True)
+        with open(CONNMAN_CONFIG, "w") as f:
+            f.write(text)
+        os.chmod(CONNMAN_CONFIG, 0o600)
     except OSError as exc:
         log.warning("connman: cannot write provisioning file: %s", exc)
-    for _ in range(3):
-        run(["connmanctl", "scan", "wifi"], timeout=20)
-        rc, out, _ = run(["connmanctl", "services"])
-        service = None
-        for line in out.splitlines():
-            parts = line.split()
-            if len(parts) >= 2 and parts[-1].startswith("wifi_"):
-                name = line[4:].rsplit(None, 1)[0].strip()
-                if name == ssid:
-                    service = parts[-1]
-                    break
-        if service:
-            run(["connmanctl", "connect", service], timeout=40)
-            for _ in range(20):
-                if has_ipv4(iface):
-                    return True
-                time.sleep(1)
+
+
+def _try_connman(iface, ssid, psk, wait=45):
+    global _last_scan
+    log.info("wifi: connecting to %r with connman", ssid)
+    run(["connmanctl", "enable", "wifi"])
+    _write_connman_config(ssid, psk)
+    deadline = time.monotonic() + wait
+    tried = set()
+    while True:
+        # connman scans by itself; an explicit scan at most every 30 s
+        if time.monotonic() - _last_scan > 30:
+            _last_scan = time.monotonic()
+            run(["connmanctl", "scan", "wifi"], timeout=30)
+        services = connman_wifi_services()
+        service = services.get(ssid)
+        if service and service not in tried:
+            tried.add(service)
+            rc, out, err = run(["connmanctl", "connect", service], timeout=60)
+            if rc != 0 and "Already connected" not in (out + err):
+                log.warning("connman: connect failed: %s", (err or out).strip())
+        if has_ipv4(iface) and current_ssid(iface) == ssid:
+            return True
+        if time.monotonic() > deadline:
+            visible = ", ".join(sorted(n for n in services if n)) or "none"
+            if service:
+                log.warning("wifi: %r visible but not connected (wrong password?)", ssid)
+            else:
+                log.warning("wifi: %r not found by connman; visible: %s", ssid, visible)
+            return False
         time.sleep(3)
-    return has_ipv4(iface)
+
+
+WPA_CONF = "/run/labdoo-rtk/wpa.conf"
+
+
+def stop_own_wpa_supplicant():
+    """Stop a wpa_supplicant this client started (older versions did so
+    even while connman was running)."""
+    run(["pkill", "-f", WPA_CONF])
 
 
 def _try_wpa_supplicant(iface, ssid, psk):
@@ -132,7 +189,7 @@ def _try_wpa_supplicant(iface, ssid, psk):
     log.info("wifi: connecting with wpa_supplicant")
     run(["ip", "link", "set", iface, "up"])
     os.makedirs("/run/labdoo-rtk", exist_ok=True)
-    conf = "/run/labdoo-rtk/wpa.conf"
+    conf = WPA_CONF
     with open(conf, "w") as f:
         f.write("ctrl_interface=/run/labdoo-rtk/wpa_ctrl\n")
         f.write("network={\n")
@@ -145,7 +202,7 @@ def _try_wpa_supplicant(iface, ssid, psk):
             f.write("  key_mgmt=NONE\n")
         f.write("  scan_ssid=1\n}\n")
     os.chmod(conf, 0o600)
-    run(["pkill", "-f", f"wpa_supplicant.*{iface}"])
+    stop_own_wpa_supplicant()
     rc, out, err = run(["wpa_supplicant", "-B", "-i", iface, "-c", conf], timeout=15)
     if rc != 0:
         log.warning("wpa_supplicant failed: %s", (err or out).strip())
@@ -178,15 +235,25 @@ def ensure_connected(cfg):
     for iface in ifaces:
         if current_ssid(iface) == cfg.wifi_ssid and has_ipv4(iface):
             return iface
+    manager = network_manager()
+    if manager:
+        # never fight the system's network manager for the interface
+        stop_own_wpa_supplicant()
+        method = _try_nmcli if manager == "networkmanager" else _try_connman
+        methods = [method]
+    else:
+        methods = [_try_wpa_supplicant]
     for iface in ifaces:
-        for method in (_try_nmcli, _try_connman, _try_wpa_supplicant):
+        for method in methods:
             try:
                 if method(iface, cfg.wifi_ssid, cfg.wifi_psk):
                     log.info("wifi: connected on %s", iface)
                     return iface
             except Exception as exc:
                 log.warning("wifi: %s raised %s", method.__name__, exc)
-    log.warning("wifi: could not connect to %s", cfg.wifi_ssid)
+        if manager == "connman":
+            break  # connman handles all interfaces itself
+    log.warning("wifi: could not connect to %r", cfg.wifi_ssid)
     return None
 
 

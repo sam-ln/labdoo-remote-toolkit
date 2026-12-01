@@ -300,6 +300,22 @@ def setup_logging(verbose):
     logging.getLogger("websockets").setLevel(logging.WARNING)
 
 
+def wifi_test(cfg):
+    print(f"config: {cfg.source}")
+    print(f"ssid: {cfg.wifi_ssid!r}")
+    manager = wifi.network_manager()
+    print(f"network manager: {manager or 'none (own wpa_supplicant)'}")
+    print(f"wireless interfaces: {', '.join(wifi.wireless_interfaces()) or 'none'}")
+    if manager == "connman":
+        print("networks seen by connman: " + (", ".join(sorted(n for n in wifi.connman_wifi_services() if n)) or "none"))
+    iface = wifi.ensure_connected(cfg)
+    if iface:
+        print(f"connected: {iface} {wifi.current_ssid(iface)!r}")
+        return 0
+    print("not connected, see the log above")
+    return 1
+
+
 def main(argv=None):
     multiprocessing.freeze_support()
     ap = argparse.ArgumentParser(prog="labdoo-rtk-client", description="Labdoo Remote Toolkit Client")
@@ -307,6 +323,7 @@ def main(argv=None):
     ap.add_argument("-v", "--verbose", action="store_true")
     ap.add_argument("--report", action="store_true", help="run the checks locally, print JSON and exit")
     ap.add_argument("--no-stress", action="store_true", help="skip the stress test")
+    ap.add_argument("--wifi-test", action="store_true", help="only join the configured Wi-Fi, print the result and exit")
     ap.add_argument("--version", action="version", version=__version__)
     args = ap.parse_args(argv)
 
@@ -320,6 +337,9 @@ def main(argv=None):
                     "generate labdoo-client.ini in the server (File > Generate client config)")
     if IS_LINUX and os.geteuid() != 0:
         log.warning("not running as root: serial number, SMART and shred will not work")
+
+    if args.wifi_test:
+        return wifi_test(cfg)
 
     if args.report:
         report = {}
