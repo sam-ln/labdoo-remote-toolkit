@@ -58,7 +58,7 @@ sudo ./install.sh
 
 Copy the `labdoo-client.ini` from the server to the root of the stick. The FAT (EFI) partition of the stick works too, so this can be done from Windows. The client looks for the file in this order:
 
-1. root of the stick (main partition, then FAT partition)
+1. root of the stick (FAT partition, then main partition)
 2. `/etc/labdoo-rtk/labdoo-client.ini`
 3. next to the client binary
 
