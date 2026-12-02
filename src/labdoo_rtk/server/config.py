@@ -32,7 +32,6 @@ class ServerConfig:
     advertise: bool
     db_path: str
     path: str
-    export_dir: str = None
     token_generated: bool = False
 
 
@@ -54,8 +53,6 @@ def _write_default(path, db_path, token):
             "# Announce the server via mDNS and UDP broadcast\n"
             "advertise = yes\n"
             f"database = {db_path}\n"
-            "# One JSON file per laptop for other programs (empty: off)\n"
-            f"export_dir = {os.path.join(os.path.dirname(db_path), 'devices')}\n"
         )
 
 
@@ -91,7 +88,6 @@ def load(path=None):
                 "token": "",
                 "advertise": "yes",
                 "database": default_db,
-                "export_dir": os.path.join(os.path.dirname(path), "devices"),
             }
         }
     )
@@ -109,7 +105,6 @@ def load(path=None):
         advertise=s.getboolean("advertise"),
         db_path=os.path.expanduser(s.get("database")),
         path=path,
-        export_dir=os.path.expanduser(s.get("export_dir").strip()) or None,
         token_generated=generated,
     )
 

@@ -98,17 +98,3 @@ def test_present_empty_report():
     present.as_text(dev, False)
     assert present.problems(dev) == []
 
-
-def test_json_export(tmp_path):
-    out = tmp_path / "devices"
-    db = Database(str(tmp_path / "d.sqlite3"), str(out))
-    db.touch("PF0/ABC", "h", "10.0.0.5")
-    db.update_report("PF0/ABC", copy.deepcopy(SAMPLE))
-    db.set_stage("PF0/ABC", "done", "")
-    f = out / "PF0_ABC.json"
-    data = json.loads(f.read_text(encoding="utf-8"))
-    assert data["serial"] == "PF0/ABC" and data["stage"] == "done"
-    assert data["tests_passed"] == 5 and data["report"]["cpu"]["cores"] == 2
-    assert {t["name"] for t in data["tests"]} >= {"Drives", "Battery"}
-    db.delete("PF0/ABC")
-    assert not f.exists()
