@@ -119,7 +119,7 @@ def test_usb_dialog(app, monkeypatch, tmp_path):
     d.refresh_disks()
     assert d.m_ventoy.isChecked() and d.disk_hint.isVisibleTo(d) and "nothing is erased" in d.disk_hint.text()
     d.m_direct.setChecked(True)
-    assert "erases Ventoy" in d.disk_hint.text()
+    assert "erases it" in d.disk_hint.text()
     assert d.list.count() == 1 and d.btn_write.isEnabled()
     assert not d.adv.isVisibleTo(d)
     d.adv_toggle.setChecked(True)

@@ -183,7 +183,7 @@
       return { state: "ok", msg: el.checked ? "yes" : "no" };
     }
     setText(el, value);
-    return { state: "ok", msg: value || "(empty)" };
+    return { state: "ok", msg: lines(value).join(" / ") || "(empty)" };
   }
 
   async function fill(device, defaults) {

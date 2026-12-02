@@ -129,10 +129,15 @@ def compose_model(vendor, product, version):
         ("samsung electronics co., ltd.", "Samsung"),
         ("apple inc.", "Apple"),
         ("micro-star international co., ltd.", "MSI"),
+        ("sony", "Sony"),
+        ("medion", "Medion"),
+        ("panasonic", "Panasonic"),
     ):
         if v_low.startswith(long):
             short_vendor = short
             break
+    if short_vendor == "Sony" and re.match(r"(SV|VPC|PCG|VGN|SVE|SVF)", name or "") and "vaio" not in name.lower():
+        name = "VAIO " + name
     if name and short_vendor and name.lower().startswith(short_vendor.lower()):
         return name
     return " ".join(x for x in (short_vendor, name) if x) or None

@@ -188,7 +188,9 @@ def _battery_test(dev, online):
             (p + "Cycles", b.get("cycle_count")),
             (
                 p + "Charge on AC",
-                f"{trend['delta_percent']:+} % in {trend['minutes']:g} min" if "delta_percent" in trend else None,
+                f"{trend['delta_percent']:+} % in {trend.get('minutes') or 0:g} min"
+                if isinstance(trend.get("delta_percent"), (int, float))
+                else None,
             ),
             (p + "Firmware health", b.get("health")),
         ]
@@ -229,11 +231,14 @@ def _bluetooth_test(dev, online):
         ("Adapter", ", ".join(bt.get("adapters") or []) or None),
         ("Address", bt.get("address")),
         ("Devices seen", bt.get("devices_seen")),
+        ("USB hardware", "; ".join(bt.get("usb_devices") or []) or None),
+        ("Kernel log", " / ".join(bt.get("kernel_errors") or []) or None),
         ("Error", bt.get("error")),
     ]
     if bt.get("working") is None and not bt.get("error"):
         return _test("bluetooth", "Bluetooth", NA, "not checked on this system", details)
-    if bt.get("adapter_present") is False:
+    found = bt.get("usb_devices") or bt.get("kernel_errors") or bt.get("hard_blocked")
+    if bt.get("adapter_present") is False and not found:
         return _test("bluetooth", "Bluetooth", NA, "no Bluetooth adapter", details)
     state = PASS if bt.get("working") else FAIL
     return _test("bluetooth", "Bluetooth", state, bt.get("detail") or "", details)
