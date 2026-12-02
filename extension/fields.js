@@ -5,7 +5,7 @@
 // more rows are added with the "add more" button.
 
 // eslint-disable-next-line no-unused-vars
-const LRTK_DATA_FIELDS = [
+var LRTK_DATA_FIELDS = [
   { key: "model", label: "Modell", type: "text", id: "edit-field-model-und-0-value" },
   { key: "serial", label: "Seriennummer", type: "text", id: "edit-field-serial-number-und-0-value" },
   { key: "device_type", label: "Gerätetyp", type: "select", id: "edit-field-device-type-und" },
@@ -23,7 +23,7 @@ const LRTK_DATA_FIELDS = [
 // before the destination (shown depending on status), country before
 // province (loaded when the country changes).
 // eslint-disable-next-line no-unused-vars
-const LRTK_DEFAULT_FIELDS = [
+var LRTK_DEFAULT_FIELDS = [
   { key: "status", label: "Status", type: "select", id: "edit-field-status-und", choices: "status" },
   { key: "hub", label: "Ursprungsgruppe", type: "ac", field: "hub-laptop", multi: true },
   { key: "manager", label: "Manager", type: "ac", field: "manager", multi: true },
@@ -51,7 +51,7 @@ const LRTK_DEFAULT_FIELDS = [
 ];
 
 // eslint-disable-next-line no-unused-vars
-const LRTK_FORM_ID = "laptop-node-form";
+var LRTK_FORM_ID = "laptop-node-form";
 
 // Element id of row i of a multi-value field
 // eslint-disable-next-line no-unused-vars
