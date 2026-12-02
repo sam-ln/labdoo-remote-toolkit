@@ -39,6 +39,12 @@ def main(argv=None):
 
     app = QApplication(sys.argv if argv is None else ["labdoo-rtk-server"] + list(argv))
     app.setApplicationName("Labdoo Remote Toolkit Server")
+    try:
+        from .icon import app_icon
+
+        app.setWindowIcon(app_icon())
+    except Exception:
+        logging.exception("could not load the icon")
 
     db = Database(cfg.db_path)
     try:

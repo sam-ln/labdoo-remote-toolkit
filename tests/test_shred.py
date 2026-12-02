@@ -61,3 +61,12 @@ def test_overwrite_progress(monkeypatch):
     rc, method = shred.overwrite({"path": "/dev/x"}, shred.options({"zero_pass": True}), print, prog.append)
     assert seen == [["shred", "-v", "-n", "2", "-z", "/dev/x"]]
     assert method == "overwrite 2x random + zeros"
+
+
+def test_partition_matching():
+    from labdoo_rtk.client.shred import _on_disk
+
+    assert _on_disk("/dev/sda1", "sda") and _on_disk("/dev/sda", "sda")
+    assert not _on_disk("/dev/sdaa", "sda")
+    assert _on_disk("/dev/nvme0n1p2", "nvme0n1") and not _on_disk("/dev/nvme0n10", "nvme0n1")
+    assert _on_disk("/dev/mmcblk0p1", "mmcblk0") and not _on_disk("/dev/mmcblk0boot0", "mmcblk0")

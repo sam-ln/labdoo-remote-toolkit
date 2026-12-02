@@ -14,8 +14,9 @@
 # The boot menu gets a new default entry that boots to RAM.
 #
 # Two stages:
-#   base    Labtix root filesystem with extra packages, the Broadcom wl
-#           driver, the client service and the log window, re-compressed.
+#   base    Labtix root filesystem with extra packages, kernel headers
+#           (for building the Broadcom wl driver on the laptop), the client
+#           service and the log window, re-compressed.
 #           Slow (minutes); cached in BASE_CACHE when given.
 #   client  The client binary goes into /antiX/xtra.tgz, which antiX unpacks
 #           over the root filesystem at boot (and copies to RAM with
@@ -36,7 +37,7 @@ CLIENT_TGZ=$2
 OUT=$3
 CLIENT_INI=${4:-}
 WORK_DIR=${WORK_DIR:-$(pwd)/build/labtix}
-EXTRA_PKGS="bluez nvme-cli hdparm smartmontools dmidecode pciutils iw rfkill wpasupplicant isc-dhcp-client"
+EXTRA_PKGS="bluez firmware-atheros nvme-cli hdparm smartmontools dmidecode pciutils iw rfkill wpasupplicant isc-dhcp-client"
 NAME=labdoo-rtk-client
 REPO=$(cd "$(dirname "$0")/../.." && pwd)
 
@@ -109,10 +110,13 @@ SUITE=$(sed -n 's/^\([a-z]*\)\/.*/\1/p' "$ROOT/etc/debian_version")
 [ -n "$SUITE" ] || case $(cut -d. -f1 "$ROOT/etc/debian_version") in
     11) SUITE=bullseye ;; 12) SUITE=bookworm ;; 13) SUITE=trixie ;; *) echo "unknown Debian version" >&2; exit 1 ;;
 esac
+# Firmware comes only from Debian's non-free-firmware (non-free before
+# bookworm): Debian puts firmware there only when it may be redistributed
+case $SUITE in bullseye) FW_COMP=non-free ;; *) FW_COMP=non-free-firmware ;; esac
 cat > "$TOOLS/sources.list" <<EOF
-deb https://deb.debian.org/debian $SUITE main
-deb https://deb.debian.org/debian $SUITE-updates main
-deb https://deb.debian.org/debian-security $SUITE-security main
+deb https://deb.debian.org/debian $SUITE main $FW_COMP
+deb https://deb.debian.org/debian $SUITE-updates main $FW_COMP
+deb https://deb.debian.org/debian-security $SUITE-security main $FW_COMP
 EOF
 cat > "$TOOLS/apt.conf" <<EOF
 Dir::Etc::SourceList "/rtk-build/sources.list";
@@ -143,11 +147,13 @@ if [ -n "$MISSING" ]; then
     in_root apt-get install -y -q $MISSING
 fi
 
-echo "== Broadcom wl driver for the boot kernel"
-# Labtix ships broadcom-sta-dkms and blacklists the open Broadcom drivers
-# (b43, brcmsmac, bcma), but wl is not built for the kernel it boots, so
-# Broadcom Wi-Fi (e.g. BCM43142) has no driver at all. Build it here with
-# the exact kernel headers, then remove the headers again.
+echo "== kernel headers for the Broadcom wl driver"
+# Labtix ships broadcom-sta-dkms (source plus Broadcom's binary blob) but
+# no headers for the kernel it boots, so wl can never be built and
+# Broadcom Wi-Fi (e.g. BCM43142) has no driver. A prebuilt wl.ko may not
+# be redistributed (proprietary blob linked into a kernel module), so the
+# image only gets the headers (GPL) and the client builds wl on the
+# laptop with DKMS when it finds a Broadcom card, as Debian does.
 KVER=$(file -bL "$ISO/antiX/vmlinuz" | sed -n 's/.*version \([^ ]*\).*/\1/p')
 echo "   boot kernel: ${KVER:-unknown}"
 WL_DKMS=$(chroot "$ROOT" dpkg-query -W -f='${Version}' broadcom-sta-dkms 2>/dev/null || true)
@@ -155,8 +161,8 @@ if [ -z "$KVER" ] || [ ! -d "$ROOT/lib/modules/$KVER" ]; then
     echo "   cannot determine the boot kernel, skipping"
 elif [ -z "$WL_DKMS" ]; then
     echo "   broadcom-sta-dkms not in the image, skipping"
-elif [ -f "$ROOT/lib/modules/$KVER/updates/dkms/wl.ko" ]; then
-    echo "   wl.ko already built"
+elif [ -e "$ROOT/usr/src/linux-headers-$KVER/Makefile" ]; then
+    echo "   headers already there"
 else
     KPKG=$(chroot "$ROOT" dpkg-query -W -f='${Version}' "linux-image-$KVER" 2>/dev/null || true)
     [ -n "$KPKG" ] || { echo "linux-image-$KVER not installed in the image" >&2; exit 1; }
@@ -178,29 +184,24 @@ print(r["hash"], d["fileinfo"][r["hash"]][0]["name"])')
         echo "$HASH  $TOOLS/hdr/$FILE" | sha1sum -c --quiet
         echo "   fetched $FILE"
     done
-    HAD_MOK=no; [ -e "$ROOT/var/lib/dkms/mok.key" ] && HAD_MOK=yes
-    STATUS_BEFORE=$(chroot "$ROOT" dpkg-query -W -f='${Package}\n' | sort)
-    # the headers' dkms hook also tries other dkms modules (an old exfat
-    # one fails on this kernel), so a non-zero exit here is expected
+    # Keep the headers' dkms hook from building modules into the image
+    HOOK=$ROOT/etc/kernel/header_postinst.d/dkms
+    [ -e "$HOOK" ] && mv "$HOOK" "$TOOLS/dkms-hook"
     DEBS=""
     for f in "$TOOLS"/hdr/*.deb; do DEBS="$DEBS /rtk-build/hdr/$(basename "$f")"; done
-    in_root apt-get install -y -q $DEBS || true
-    if [ ! -f "$ROOT/lib/modules/$KVER/updates/dkms/wl.ko" ]; then
-        chroot "$ROOT" dkms install "broadcom-sta/${WL_DKMS%%-*}" -k "$KVER" || true
-    fi
-    [ -f "$ROOT/lib/modules/$KVER/updates/dkms/wl.ko" ] || { echo "building wl.ko failed" >&2; exit 1; }
-    chroot "$ROOT" depmod -a "$KVER"
-    # remove everything that was only needed to build
-    chroot "$ROOT" dpkg-query -W -f='${Package}\n' | sort > "$TOOLS/after.txt"
-    NEW_PKGS=$(echo "$STATUS_BEFORE" | comm -13 - "$TOOLS/after.txt")
-    echo "   removing build-only packages:" $NEW_PKGS
-    chroot "$ROOT" dpkg --purge $NEW_PKGS
-    [ "$HAD_MOK" = yes ] || rm -f "$ROOT/var/lib/dkms/mok.key" "$ROOT/var/lib/dkms/mok.pub"
-    [ -f "$ROOT/lib/modules/$KVER/updates/dkms/wl.ko" ] || { echo "wl.ko vanished with the headers" >&2; exit 1; }
+    in_root apt-get install -y -q $DEBS
+    [ -e "$TOOLS/dkms-hook" ] && mv "$TOOLS/dkms-hook" "$HOOK"
+    [ -e "$ROOT/usr/src/linux-headers-$KVER/Makefile" ] || { echo "kernel headers missing after install" >&2; exit 1; }
     AUDIT=$(chroot "$ROOT" dpkg --audit || true)
     [ -z "$AUDIT" ] || { echo "dpkg state not clean: $AUDIT" >&2; exit 1; }
-    echo "   wl.ko built for $KVER ($(du -k "$ROOT/lib/modules/$KVER/updates/dkms/wl.ko" | cut -f1) KB)"
 fi
+# Never ship a built wl.ko (e.g. from a Labtix release that has one)
+if [ -n "$KVER" ] && [ -n "$WL_DKMS" ]; then
+    chroot "$ROOT" dkms remove "broadcom-sta/${WL_DKMS%%-*}" -k "$KVER" >/dev/null 2>&1 || true
+fi
+WL_FOUND=$(find "$ROOT/lib/modules" "$ROOT/var/lib/dkms" -name 'wl.ko*' 2>/dev/null || true)
+[ -z "$WL_FOUND" ] || { echo "prebuilt wl.ko left in the image: $WL_FOUND" >&2; exit 1; }
+[ -z "$KVER" ] || chroot "$ROOT" depmod -a "$KVER"
 
 echo "== client service and log window"
 # The binary itself is not part of the base, it comes with xtra.tgz

@@ -121,7 +121,7 @@ sudo packaging/labtix/build-iso.sh Labtix_3.01.iso labdoo-rtk-client-0.5.0-linux
 
 CI downloads the newest Labtix from the FTP, builds the ISO and attaches it to the release on `v*` tags.
 
-The build has two stages. The base root filesystem (Labtix, extra packages, Broadcom `wl` driver, client service) takes about 5 minutes and is cached (`BASE_CACHE`, and the GitHub Actions cache in CI); it is only rebuilt when the Labtix ISO or the packaging scripts change. The client binary goes into `/antiX/xtra.tgz`, which antiX unpacks over the root filesystem at boot, so a client change only repacks the ISO (seconds).
+The build has two stages. The base root filesystem (Labtix, extra packages, kernel headers, client service) takes about 5 minutes and is cached (`BASE_CACHE`, and the GitHub Actions cache in CI); it is only rebuilt when the Labtix ISO or the packaging scripts change. The client binary goes into `/antiX/xtra.tgz`, which antiX unpacks over the root filesystem at boot, so a client change only repacks the ISO (seconds).
 
 ### Existing antiX installs
 

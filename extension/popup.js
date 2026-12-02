@@ -51,17 +51,18 @@ function versionHint(server) {
   v.textContent = `server ${server || "?"}`;
   if (c === -1) {
     v.textContent = `⚠ extension ${own} is outdated (server ${server})`;
-    v.title = "Install the extension from the release that matches the server.";
+    v.title = "Install the extension from the server's release.";
     v.classList.add("warn");
   } else if (c === 1) {
     v.textContent = `⚠ server ${server} is older than the extension`;
-    v.title = "Some fields may stay empty. Update the server and start it once.";
+    v.title = "Some fields may stay empty. Update the server.";
     v.classList.add("warn");
   }
 }
 
 async function probe() {
   const [tab] = await browser.tabs.query({ active: true, currentWindow: true });
+  if (!tab) return false;
   tabId = tab.id;
   // The scripts stay in the page after the first injection (until a
   // reload), so ask them first and only inject when nobody answers.
@@ -122,7 +123,7 @@ async function fill(device, li) {
   for (const x of document.querySelectorAll("#list li")) x.classList.add("busy");
   const res = $("results");
   res.hidden = false;
-  res.textContent = `Filling the form for ${device.serial}…`;
+  res.textContent = `Filling in ${device.serial}…`;
   const { defaults = {} } = await browser.storage.local.get("defaults");
   let r;
   try {
@@ -148,13 +149,17 @@ async function fill(device, li) {
 }
 
 async function saveDefaults() {
-  const values = await browser.tabs.sendMessage(tabId, { cmd: "read" });
-  const { defaults = {} } = await browser.storage.local.get("defaults");
-  await browser.storage.local.set({ defaults: { ...defaults, ...values } });
   const res = $("results");
   res.hidden = false;
   res.textContent = "";
-  res.append(text("div", "good", "The values of this form are now the defaults."));
+  try {
+    const values = await browser.tabs.sendMessage(tabId, { cmd: "read" });
+    const { defaults = {} } = await browser.storage.local.get("defaults");
+    await browser.storage.local.set({ defaults: { ...defaults, ...values } });
+    res.append(text("div", "good", "Saved as defaults."));
+  } catch (e) {
+    res.append(text("div", "bad", `Could not read the form: ${e.message || e}`));
+  }
 }
 
 async function init() {
@@ -165,7 +170,7 @@ async function init() {
   onForm = await probe();
   $("save").disabled = !onForm;
   if (!onForm) {
-    message("Open the ", ["Labdoo “Dootronic erstellen” page", FORM_URL], " first, then click the button again.");
+    message("Open the ", ["“Dootronic erstellen” page", FORM_URL], " first.");
   }
 
   let r;
@@ -173,8 +178,7 @@ async function init() {
     r = await browser.runtime.sendNativeMessage(HOST, { cmd: "list" });
   } catch (e) {
     message(
-      "The laptop data cannot be read. Start the Labdoo Remote Toolkit server once on this computer; " +
-        "it installs the helper Firefox needs. Then restart Firefox.",
+      "No laptop data. Start the Labdoo RTK server once on this computer, then restart Firefox.",
       [String(e.message || e), null, "muted"]
     );
     return;

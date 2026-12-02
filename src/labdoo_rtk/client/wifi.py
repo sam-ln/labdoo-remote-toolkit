@@ -103,6 +103,23 @@ def _wifi_pci_devices():
             if re.search(r"network controller|wireless|802\.11", ln, re.I)]
 
 
+def build_wl():
+    """Build the Broadcom wl module here with DKMS. The image ships only the
+    source and the kernel headers: a prebuilt wl.ko may not be redistributed."""
+    srcs = sorted(glob.glob("/usr/src/broadcom-sta-*"))
+    if not srcs or not which("dkms"):
+        return False
+    ver = os.path.basename(srcs[-1])[len("broadcom-sta-"):]
+    kernel = os.uname().release
+    log.info("building the wl driver for kernel %s (takes a minute)", kernel)
+    run(["dkms", "add", f"broadcom-sta/{ver}"], timeout=60)  # fails harmlessly when already added
+    rc, out, err = run(["dkms", "install", f"broadcom-sta/{ver}", "-k", kernel], timeout=900)
+    if rc != 0:
+        log.warning("building wl failed: %s", " / ".join((out + err).strip().splitlines()[-5:]) or f"exit code {rc}")
+        return False
+    return True
+
+
 def try_load_driver():
     """Wi-Fi hardware without an interface: try the driver that is known to
     be needed (Broadcom wl). Returns the interfaces afterwards."""
@@ -112,6 +129,9 @@ def try_load_driver():
     log.info("Broadcom Wi-Fi chip without interface, loading the wl driver")
     rc, out, err = run(["modprobe", "wl"], timeout=60)
     msg = (out + err).strip()
+    if rc != 0 and "not found" in msg.lower() and build_wl():
+        rc, out, err = run(["modprobe", "wl"], timeout=60)
+        msg = (out + err).strip()
     if rc != 0:
         log.warning("modprobe wl failed: %s", msg or f"exit code {rc}")
         if re.search(r"key was rejected|required key not available|operation not permitted", msg, re.I):

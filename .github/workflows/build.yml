@@ -122,7 +122,7 @@ jobs:
           pyinstaller --noconfirm --clean --onefile --name labdoo-rtk-firefox-host \
             packaging/pyinstaller/firefox_host_entry.py
           python tests/host_check.py dist/labdoo-rtk-firefox-host.exe
-          pyinstaller --noconfirm --clean --onefile --windowed --name labdoo-rtk-server \
+          pyinstaller --noconfirm --clean --onefile --windowed --name labdoo-rtk-server --icon packaging/icon.ico \
             --collect-submodules zeroconf --collect-submodules websockets \
             --add-binary "dist/labdoo-rtk-firefox-host.exe;." \
             packaging/pyinstaller/server_entry.py
@@ -194,7 +194,7 @@ jobs:
           path: out/*
 
   labtix-iso:
-    # The base root filesystem (Labtix + packages + wl driver + service) is
+    # The base root filesystem (Labtix + packages + kernel headers + service) is
     # cached and only rebuilt when the Labtix ISO or the packaging scripts
     # change; the client binary is added as /antiX/xtra.tgz in seconds.
     # Only on main, tags and manual runs; branch pushes get the fast jobs only

@@ -612,18 +612,11 @@ class ShredDialog(QDialog):
             lambda _: self.zero_pass.setEnabled(self.pattern.currentData() == "random")
         )
         self.secure = QCheckBox("Use the drive's built-in erase on SSDs")
-        self.secure.setToolTip(
-            "NVMe: nvme format (crypto erase if supported)\n"
-            "SATA SSD: ATA Secure Erase (the laptop may suspend for 5 s if the BIOS froze the drive)\n"
-            "eMMC: blkdiscard --secure\n"
-            "Reaches all flash cells including spare areas. If the drive does not support it,\n"
-            "it is overwritten as set above. Hard disks are always overwritten."
-        )
+        self.secure.setToolTip("SATA SSDs: the laptop may suspend for a few seconds to unlock the drive.")
         form.addRow("SSDs:", self.secure)
         hint = QLabel(
-            "NVMe: nvme format, SATA SSD: ATA Secure Erase, eMMC: secure discard.\n"
-            "Reaches all flash cells including the spare area. Drives that do not\n"
-            "support it are overwritten as set above. Hard disks are always overwritten."
+            "NVMe format, ATA Secure Erase or eMMC secure discard; also clears spare areas.\n"
+            "Falls back to overwriting. Hard disks are always overwritten."
         )
         hint.setStyleSheet("color: palette(dark);")
         form.addRow("", hint)
@@ -632,7 +625,7 @@ class ShredDialog(QDialog):
         warn = QLabel("This cannot be undone.")
         warn.setStyleSheet("color: #c62828; font-weight: bold;")
         lay.addWidget(warn)
-        self.shutdown = QCheckBox("Shut down the laptop after the wipe completes")
+        self.shutdown = QCheckBox("Shut down after the wipe")
         self.shutdown.setChecked(True)
         lay.addWidget(self.shutdown)
         form = QFormLayout()
@@ -700,8 +693,7 @@ class UsbDialog(QDialog):
         if first_start:
             lay.addWidget(
                 QLabel(
-                    "A new access token was generated for this server. Prepare the\n"
-                    "Labtix stick now so the laptops can connect."
+                    "New access token created. Prepare a stick so the laptops can connect."
                 )
             )
 
@@ -897,9 +889,9 @@ class UsbDialog(QDialog):
         text, color = "", "#555"
         if d is not None and d.ventoy:
             if self.m_ventoy.isChecked():
-                text = "Ventoy is already on this stick. The image is copied next to the other ISOs; nothing is erased."
+                text = "Ventoy found: the image is added next to the other ISOs, nothing is erased."
             else:
-                text = "Ventoy is on this stick. Writing directly erases Ventoy and all ISOs on it."
+                text = "Ventoy found: writing directly erases it and all its ISOs."
                 color = "#c62828"
         self.disk_hint.setText(text)
         self.disk_hint.setStyleSheet(f"color: {color};")
@@ -1003,9 +995,9 @@ class UsbDialog(QDialog):
         add_only = ventoy and disk.ventoy  # keep Ventoy and the ISOs on it
         if not stick.is_admin():
             self._message(
-                "Writing a USB stick needs administrator rights. Use \"Restart as administrator\"."
+                "Needs administrator rights. Use \"Restart as administrator\"."
                 if stick.IS_WINDOWS
-                else "Writing a USB stick needs root. Start the server with sudo.",
+                else "Needs root. Start the server with sudo.",
                 error=True,
             )
             self.btn_admin.setVisible(stick.IS_WINDOWS)
@@ -1014,20 +1006,20 @@ class UsbDialog(QDialog):
             if QMessageBox.question(
                 self,
                 "Add to Ventoy stick",
-                f"Copy the Labtix image onto the Ventoy stick?\n\n    {disk.describe()}\n\n"
-                "Ventoy and the other ISOs on it stay as they are.",
+                f"Add the Labtix image to this Ventoy stick?\n\n    {disk.describe()}\n\n"
+                "Other ISOs stay.",
                 QMessageBox.Ok | QMessageBox.Cancel,
             ) != QMessageBox.Ok:
                 return
         else:
             text = (
-                f"All data on this device will be erased:\n\n    {disk.describe()}\n\n"
-                "Everything on it is lost and cannot be recovered."
+                f"Erase this device?\n\n    {disk.describe()}\n\n"
+                "All data on it is lost."
             )
             if disk.ventoy:
-                text += "\n\nVentoy is installed on it; Ventoy and all its ISOs are erased too."
+                text += "\n\nThis includes Ventoy and its ISOs."
             if disk.looks_like_hdd:
-                text += "\n\nThis device is larger than 256 GB. Make sure it is not an external hard disk with data you need."
+                text += "\n\nLarger than 256 GB: is this really not an external hard disk?"
             box = QMessageBox(QMessageBox.Warning, "Erase USB stick", text, QMessageBox.Yes | QMessageBox.Cancel, self)
             box.button(QMessageBox.Yes).setText("Erase and flash")
             box.setDefaultButton(QMessageBox.Cancel)
@@ -1037,9 +1029,8 @@ class UsbDialog(QDialog):
             if QMessageBox.question(
                 self,
                 "Download Ventoy",
-                "Ventoy is not part of this program. Clicking OK downloads the latest\n"
-                "Ventoy release from github.com/ventoy/Ventoy (about 20 MB) and keeps it in\n"
-                f"{os.path.join(server_config.config_dir(), 'ventoy')}",
+                "Download Ventoy from github.com/ventoy/Ventoy (about 20 MB)?\n"
+                f"It is kept in {os.path.join(server_config.config_dir(), 'ventoy')}",
                 QMessageBox.Ok | QMessageBox.Cancel,
             ) != QMessageBox.Ok:
                 return
@@ -1141,7 +1132,7 @@ class UsbDialog(QDialog):
             self.list.setCurrentRow(usable[0])
         self._update_admin()
         if not self.targets:
-            self.list.addItem("No Labtix stick found. Flash one in step 1, or plug in a prepared stick and press Refresh.")
+            self.list.addItem("No Labtix stick found. Flash one in step 1 or plug one in.")
             self.list.item(0).setForeground(QBrush(GREY))
             self.list.item(0).setFlags(Qt.NoItemFlags)
         self._update_buttons()
@@ -1176,7 +1167,7 @@ class UsbDialog(QDialog):
             return
         row = self.list.currentRow()
         self.list.item(row).setText(t.describe())
-        self._message(f"Configuration written to {t.label}. Eject the stick, then boot the laptops from it.")
+        self._message(f"Written to {t.label}. Eject the stick and boot the laptops from it.")
 
     def save_file(self):
         text = self._ini_text()
@@ -1381,7 +1372,7 @@ class MainWindow(QMainWindow):
     def _check_client_version(self, serial, client_version):
         """Subtle hint when a client is newer than this server."""
         if versions.compare(client_version, __version__) == 1:
-            self.version_label.setText(f"⚠ {serial} runs client {client_version}, this server {__version__} is outdated")
+            self.version_label.setText(f"⚠ {serial} runs client {client_version}, server {__version__} is outdated")
             self.version_label.setToolTip("Download the matching server from the releases page.")
             self.version_label.show()
 

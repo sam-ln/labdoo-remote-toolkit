@@ -80,19 +80,25 @@ def plan(exclude_usb=True):
     return targets
 
 
+def _on_disk(dev, name):
+    """True for the disk itself and its partitions (sda, sda1, nvme0n1p2), not sdaa."""
+    part = r"(p\d+)?" if name[-1:].isdigit() else r"(\d+)?"
+    return re.fullmatch(re.escape(name) + part, os.path.basename(dev)) is not None
+
+
 def _release(disk, emit):
     """Unmount partitions and disable swap on the target disk."""
     swaps = (open("/proc/swaps").read() if os.path.exists("/proc/swaps") else "").splitlines()[1:]
     for line in swaps:
         dev = line.split()[0]
-        if os.path.basename(dev).startswith(disk["name"]):
+        if _on_disk(dev, disk["name"]):
             emit(f"swapoff {dev}")
             run(["swapoff", dev])
     with open("/proc/mounts") as f:
         mounts = [ln.split() for ln in f]
     for m in mounts:
         dev = os.path.realpath(m[0]) if m[0].startswith("/dev/") else m[0]
-        if dev.startswith("/dev/") and os.path.basename(dev).startswith(disk["name"]):
+        if dev.startswith("/dev/") and _on_disk(dev, disk["name"]):
             emit(f"umount {m[1]}")
             rc, _, err = run(["umount", m[1]])
             if rc != 0:

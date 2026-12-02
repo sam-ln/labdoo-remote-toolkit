@@ -3,6 +3,7 @@
 import glob
 import os
 import re
+import time
 
 from ..util import IS_LINUX, read_file, run, which
 from .. import wifi
@@ -70,15 +71,66 @@ def check_wifi(connected_iface=None):
     return res
 
 
+def _bt_adapters():
+    names = sorted(os.path.basename(p) for p in glob.glob("/sys/class/bluetooth/hci*"))
+    return [a for a in names if ":" not in a]  # skip connection entries
+
+
+def _usb_bluetooth():
+    """USB Bluetooth interfaces as "vendor:product (driver)", with or without driver."""
+    found = []
+    for intf in sorted(glob.glob("/sys/bus/usb/devices/*:*")):
+        cls = (read_file(os.path.join(intf, "bInterfaceClass")), read_file(os.path.join(intf, "bInterfaceSubClass")),
+               read_file(os.path.join(intf, "bInterfaceProtocol")))
+        if cls != ("e0", "01", "01"):
+            continue
+        dev = os.path.join(os.path.dirname(intf), os.path.basename(intf).split(":")[0])
+        ids = f"{read_file(os.path.join(dev, 'idVendor'))}:{read_file(os.path.join(dev, 'idProduct'))}"
+        drv = os.path.basename(os.path.realpath(os.path.join(intf, "driver"))) if os.path.exists(os.path.join(intf, "driver")) else None
+        entry = f"{ids} ({drv or 'no driver'})"
+        if entry not in found:
+            found.append(entry)
+    return found
+
+
+def _kernel_bt_errors():
+    """Bluetooth lines from the kernel log that point at a missing driver or firmware."""
+    rc, out, _ = run(["dmesg"], timeout=10)
+    if rc != 0:
+        return []
+    lines = [
+        ln.split("] ", 1)[-1].strip()
+        for ln in out.splitlines()
+        if re.search(r"bluetooth|btusb|ath3k|hci\d", ln, re.I) and re.search(r"fail|error|not found|timeout|unable", ln, re.I)
+    ]
+    return lines[-5:]
+
+
 def check_bluetooth(scan_seconds=8):
     if not IS_LINUX:
         return {"working": None}
-    adapters = sorted(os.path.basename(p) for p in glob.glob("/sys/class/bluetooth/hci*"))
-    adapters = [a for a in adapters if ":" not in a]  # skip connection entries
+    # A soft block (e.g. Sony and other vendor laptop drivers) can take the
+    # adapter off the bus entirely, so lift it before looking
+    if which("rfkill"):
+        run(["rfkill", "unblock", "bluetooth"], timeout=10)
+    adapters = _bt_adapters()
+    if not adapters:
+        run(["modprobe", "btusb"], timeout=20)
+        deadline = time.monotonic() + 8
+        while not adapters and time.monotonic() < deadline:
+            time.sleep(1)
+            adapters = _bt_adapters()
     res = {"adapter_present": bool(adapters), "adapters": adapters, **_rfkill_state("bluetooth")}
     if not adapters:
         res["working"] = False
-        res["detail"] = "no bluetooth adapter"
+        res["usb_devices"] = _usb_bluetooth()
+        res["kernel_errors"] = _kernel_bt_errors()
+        if res["hard_blocked"]:
+            res["detail"] = "blocked by the wireless switch"
+        elif res["usb_devices"] or res["kernel_errors"]:
+            res["detail"] = "hardware found, driver or firmware missing"
+        else:
+            res["detail"] = "no bluetooth adapter"
         return res
     hci = adapters[0]
     res["address"] = None
