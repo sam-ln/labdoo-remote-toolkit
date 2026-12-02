@@ -118,8 +118,13 @@ jobs:
         shell: bash
         run: |
           VERSION=$(python -c "import labdoo_rtk; print(labdoo_rtk.__version__)")
+          # Firefox helper first; the server carries it and installs it on start
+          pyinstaller --noconfirm --clean --onefile --name labdoo-rtk-firefox-host \
+            packaging/pyinstaller/firefox_host_entry.py
+          python tests/host_check.py dist/labdoo-rtk-firefox-host.exe
           pyinstaller --noconfirm --clean --onefile --windowed --name labdoo-rtk-server \
             --collect-submodules zeroconf --collect-submodules websockets \
+            --add-binary "dist/labdoo-rtk-firefox-host.exe;." \
             packaging/pyinstaller/server_entry.py
           mkdir -p out
           cp dist/labdoo-rtk-server.exe "out/labdoo-rtk-server-$VERSION-windows-x64.exe"
@@ -141,8 +146,12 @@ jobs:
       - name: Build
         run: |
           VERSION=$(python -c "import labdoo_rtk; print(labdoo_rtk.__version__)")
+          pyinstaller --noconfirm --clean --onefile --name labdoo-rtk-firefox-host \
+            packaging/pyinstaller/firefox_host_entry.py
+          python tests/host_check.py dist/labdoo-rtk-firefox-host
           pyinstaller --noconfirm --clean --onefile --name labdoo-rtk-server \
             --collect-submodules zeroconf --collect-submodules websockets \
+            --add-binary "dist/labdoo-rtk-firefox-host:." \
             packaging/pyinstaller/server_entry.py
           mkdir -p out
           cp dist/labdoo-rtk-server "out/labdoo-rtk-server-$VERSION-linux-x86_64"
@@ -150,6 +159,38 @@ jobs:
       - uses: actions/upload-artifact@v4
         with:
           name: server-linux
+          path: out/*
+
+  firefox-extension:
+    runs-on: ubuntu-latest
+    env:
+      AMO_JWT_ISSUER: ${{ secrets.AMO_JWT_ISSUER }}
+      AMO_JWT_SECRET: ${{ secrets.AMO_JWT_SECRET }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - name: Lint and pack
+        run: |
+          VERSION=$(sed -n 's/^__version__ = "\(.*\)"/\1/p' src/labdoo_rtk/__init__.py)
+          grep -q "\"version\": \"$VERSION\"" extension/manifest.json
+          npx --yes web-ext@8 lint --source-dir extension --warnings-as-errors
+          mkdir -p out
+          (cd extension && zip -q -r -X "../out/labdoo-rtk-firefox-$VERSION.xpi" .)
+          echo "VERSION=$VERSION" >> "$GITHUB_ENV"
+      # Signed by Mozilla (unlisted) when the AMO API key is stored as
+      # secrets; otherwise the unsigned package is released.
+      - name: Sign
+        if: startsWith(github.ref, 'refs/tags/v') && env.AMO_JWT_ISSUER != ''
+        continue-on-error: true
+        run: |
+          npx --yes web-ext@8 sign --channel unlisted --source-dir extension --artifacts-dir signed \
+            --api-key "$AMO_JWT_ISSUER" --api-secret "$AMO_JWT_SECRET"
+          cp signed/*.xpi "out/labdoo-rtk-firefox-$VERSION.xpi"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: firefox-extension
           path: out/*
 
   labtix-iso:
@@ -252,7 +293,7 @@ jobs:
 
   release:
     if: startsWith(github.ref, 'refs/tags/v')
-    needs: [test, client-linux, client-windows, server-windows, server-linux, labtix-iso]
+    needs: [test, client-linux, client-windows, server-windows, server-linux, firefox-extension, labtix-iso]
     runs-on: ubuntu-latest
     permissions:
       contents: write
