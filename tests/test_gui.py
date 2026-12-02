@@ -147,3 +147,9 @@ def test_usb_dialog(app, monkeypatch, tmp_path):
     d.job.wait()
     app.processEvents()
     assert results == [(42, "")] and d.job is None
+
+
+def test_extension_link():
+    assert gui.extension_url("0.8.0") == (
+        "https://github.com/sam-ln/labdoo-remote-toolkit/releases/download/v0.8.0/labdoo-rtk-firefox-0.8.0.xpi"
+    )

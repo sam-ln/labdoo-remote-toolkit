@@ -3,6 +3,7 @@
 import csv
 import json
 import os
+import subprocess
 
 from PySide6.QtCore import (
     QAbstractTableModel,
@@ -191,6 +192,28 @@ class DeviceModel(QAbstractTableModel):
 
     def row_for(self, row):
         return self.rows[row] if 0 <= row < len(self.rows) else None
+
+
+def extension_url(version=__version__):
+    from .flash import REPO
+
+    return f"https://github.com/{REPO}/releases/download/v{version}/labdoo-rtk-firefox-{version}.xpi"
+
+
+def find_firefox():
+    """Path of Firefox, or None."""
+    import shutil
+
+    for name in ("firefox", "firefox-esr"):
+        p = shutil.which(name)
+        if p:
+            return p
+    for base in (os.environ.get("ProgramFiles"), os.environ.get("ProgramFiles(x86)"), os.environ.get("LOCALAPPDATA")):
+        if base:
+            p = os.path.join(base, "Mozilla Firefox", "firefox.exe")
+            if os.path.isfile(p):
+                return p
+    return None
 
 
 class StatusDelegate(QStyledItemDelegate):
@@ -1335,6 +1358,9 @@ class MainWindow(QMainWindow):
         a.triggered.connect(self.close)
         m.addAction(a)
         h = self.menuBar().addMenu("&Help")
+        a = QAction("Get browser extension…", self)
+        a.triggered.connect(self.get_extension)
+        h.addAction(a)
         a = QAction("About", self)
         a.triggered.connect(
             lambda: QMessageBox.about(
@@ -1347,6 +1373,21 @@ class MainWindow(QMainWindow):
             )
         )
         h.addAction(a)
+
+    def get_extension(self):
+        """Open the Firefox extension of this server's release in Firefox,
+        which then offers to install it."""
+        url = extension_url()
+        ff = find_firefox()
+        if ff:
+            try:
+                subprocess.Popen([ff, url])
+                self.statusBar().showMessage("Opened the extension download in Firefox. Open the file there to install it.", 10000)
+                return
+            except OSError:
+                pass
+        QDesktopServices.openUrl(QUrl(url))
+        self.statusBar().showMessage("Download the extension and open it in Firefox to install it.", 10000)
 
     # ---------------------------------------------------------- data
 
