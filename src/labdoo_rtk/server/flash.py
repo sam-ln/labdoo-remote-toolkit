@@ -70,11 +70,12 @@ class Disk:
     number: int  # Windows disk number, -1 elsewhere
     name: str
     size: int
+    ventoy: bool = False  # Ventoy is installed on it already
 
     def describe(self):
         size = f"{self.size / 1e9:.1f} GB" if self.size else "? GB"
         dev = f"disk {self.number}" if self.number >= 0 else self.path
-        return f"{dev}: {self.name or 'USB disk'}, {size}"
+        return f"{dev}: {self.name or 'USB disk'}, {size}" + (" · Ventoy" if self.ventoy else "")
 
     @property
     def looks_like_hdd(self):
@@ -98,6 +99,46 @@ def _json_list(out):
     return [data] if isinstance(data, dict) else data
 
 
+def is_ventoy(labels):
+    """Ventoy sticks have a small FAT partition labelled VTOYEFI next to
+    the data partition (labelled Ventoy unless renamed)."""
+    labels = {str(x or "").strip().upper() for x in labels or []}
+    return "VTOYEFI" in labels
+
+
+def _linux_labels(dev):
+    """Partition labels of an lsblk disk entry; blkid when udev has none."""
+    labels = []
+    for c in dev.get("children") or []:
+        label = c.get("label")
+        if not label and c.get("name"):
+            try:
+                label = subprocess.run(
+                    ["blkid", "-p", "-s", "LABEL", "-o", "value", "/dev/" + c["name"]],
+                    capture_output=True, text=True, timeout=10,
+                ).stdout.strip()
+            except (OSError, subprocess.TimeoutExpired):
+                label = None
+        labels.append(label)
+    return labels
+
+
+def has_ventoy(disk):
+    """Check one disk for Ventoy (usb_disks does the same for all)."""
+    try:
+        if IS_WINDOWS:
+            _, out, _ = ps(
+                f"Get-Partition -DiskNumber {int(disk.number)} -ErrorAction SilentlyContinue | "
+                "Get-Volume -ErrorAction SilentlyContinue | ForEach-Object { $_.FileSystemLabel }"
+            )
+            return is_ventoy(out.split())
+        out = subprocess.run(["lsblk", "-J", "-o", "NAME,LABEL", disk.path], capture_output=True, text=True, timeout=10).stdout
+        return any(is_ventoy(_linux_labels(d)) for d in json.loads(out).get("blockdevices", []))
+    except Exception as exc:
+        log.warning("checking for Ventoy failed: %s", exc)
+        return False
+
+
 def usb_disks():
     """USB disks that may be overwritten. The disk holding the running
     system is never included."""
@@ -106,14 +147,27 @@ def usb_disks():
         if IS_WINDOWS:
             rc, out, _ = ps(
                 "Get-Disk | Where-Object { $_.BusType -eq 'USB' -and -not $_.IsSystem -and -not $_.IsBoot } | "
-                "Select-Object Number,FriendlyName,Size | ConvertTo-Json -Compress",
+                "ForEach-Object { [pscustomobject]@{ Number = $_.Number; FriendlyName = $_.FriendlyName; Size = $_.Size; "
+                "Labels = @(Get-Partition -DiskNumber $_.Number -ErrorAction SilentlyContinue | "
+                "Get-Volume -ErrorAction SilentlyContinue | ForEach-Object { $_.FileSystemLabel }) } } | "
+                "ConvertTo-Json -Compress -Depth 3",
                 timeout=30,
             )
             for d in _json_list(out):
-                disks.append(Disk(rf"\\.\PhysicalDrive{d['Number']}", int(d["Number"]), (d.get("FriendlyName") or "").strip(), int(d.get("Size") or 0)))
+                labels = d.get("Labels") or []
+                labels = [labels] if isinstance(labels, str) else labels
+                disks.append(
+                    Disk(
+                        rf"\\.\PhysicalDrive{d['Number']}",
+                        int(d["Number"]),
+                        (d.get("FriendlyName") or "").strip(),
+                        int(d.get("Size") or 0),
+                        is_ventoy(labels),
+                    )
+                )
         elif sys.platform.startswith("linux"):
             out = subprocess.run(
-                ["lsblk", "-J", "-b", "-o", "NAME,TRAN,MODEL,VENDOR,SIZE,TYPE,MOUNTPOINT"],
+                ["lsblk", "-J", "-b", "-o", "NAME,TRAN,MODEL,VENDOR,SIZE,TYPE,MOUNTPOINT,LABEL"],
                 capture_output=True, text=True, timeout=10,
             ).stdout
             for d in json.loads(out).get("blockdevices", []):
@@ -123,7 +177,7 @@ def usb_disks():
                 if any(m in ("/", "/boot", "/boot/efi", "/usr", "/home") for m in mounts):
                     continue
                 name = " ".join(x.strip() for x in (d.get("vendor") or "", d.get("model") or "") if x and x.strip())
-                disks.append(Disk(f"/dev/{d['name']}", -1, name, int(d.get("size") or 0)))
+                disks.append(Disk(f"/dev/{d['name']}", -1, name, int(d.get("size") or 0), is_ventoy(_linux_labels(d))))
     except Exception as exc:
         log.warning("listing USB disks failed: %s", exc)
     return disks
@@ -285,6 +339,58 @@ def _finish(disk):
                     break
             except (OSError, subprocess.TimeoutExpired):
                 continue
+
+
+# Asks Windows to eject the USB device the disk belongs to, like "Safely
+# remove hardware". Prints "ok" or the reason Windows refused.
+_EJECT_PS = r"""
+Add-Type -TypeDefinition @'
+using System;
+using System.Runtime.InteropServices;
+using System.Text;
+public static class LrtkEject {
+  [DllImport("cfgmgr32.dll", CharSet = CharSet.Unicode)]
+  static extern int CM_Locate_DevNodeW(out int inst, string id, int flags);
+  [DllImport("cfgmgr32.dll")]
+  static extern int CM_Get_Parent(out int parent, int inst, int flags);
+  [DllImport("cfgmgr32.dll", CharSet = CharSet.Unicode)]
+  static extern int CM_Request_Device_EjectW(int inst, out int veto, StringBuilder name, int len, int flags);
+  public static string Eject(string id) {
+    int inst, parent, veto;
+    if (CM_Locate_DevNodeW(out inst, id, 0) != 0) return "device not found";
+    var name = new StringBuilder(260);
+    if (CM_Request_Device_EjectW(inst, out veto, name, 260, 0) == 0 && veto == 0) return "ok";
+    if (CM_Get_Parent(out parent, inst, 0) == 0) {
+      name.Clear();
+      if (CM_Request_Device_EjectW(parent, out veto, name, 260, 0) == 0 && veto == 0) return "ok";
+    }
+    return "in use (" + veto + ") " + name.ToString();
+  }
+}
+'@
+$id = (Get-CimInstance Win32_DiskDrive | Where-Object { $_.Index -eq NUMBER }).PNPDeviceID
+if (-not $id) { 'device not found' } else { [LrtkEject]::Eject($id) }
+"""
+
+
+def eject(disk):
+    """Flush and eject the stick so it can be pulled out. Raises FlashError
+    when the system refuses (a program still uses it)."""
+    if IS_WINDOWS:
+        rc, out, err = ps(_EJECT_PS.replace("NUMBER", str(int(disk.number))), 60)
+        result = (out or "").strip().splitlines()[-1:] or [err.strip()]
+        if result[0] != "ok":
+            raise FlashError(f"Windows did not eject the stick: {result[0] or 'unknown error'}. Close programs and windows that use it and try again.")
+        return
+    subprocess.run(["sync"])
+    unmount_all(disk)
+    for cmd in (["udisksctl", "power-off", "-b", disk.path], ["eject", disk.path]):
+        try:
+            if subprocess.run(cmd, capture_output=True, timeout=60).returncode == 0:
+                return
+        except (OSError, subprocess.TimeoutExpired):
+            continue
+    raise FlashError("could not eject the stick; it is unmounted and can be removed")
 
 
 def unmount_all(disk):
@@ -566,12 +672,14 @@ def copy_file(src, dest_dir, progress=None, cancel=None):
     return dest
 
 
-def ventoy_flash(tool, iso, disk, progress=None, cancel=None, usb_check=True, keep_mounted=not IS_WINDOWS):
-    """Install Ventoy, then copy the ISO onto it. Returns the path of the
-    copied ISO. On Linux the partition stays mounted so the client config
-    can be written into the ISO right after."""
+def ventoy_flash(tool, iso, disk, progress=None, cancel=None, usb_check=True, keep_mounted=not IS_WINDOWS, install=True):
+    """Install Ventoy (unless install is False: it is there already and
+    the other ISOs stay), then copy the ISO onto it. Returns the path of
+    the copied ISO. On Linux the partition stays mounted so the client
+    config can be written into the ISO right after."""
     _check(cancel)
-    install_ventoy(tool, disk, (lambda f: progress("installing Ventoy", f)) if progress else None, usb_check)
+    if install:
+        install_ventoy(tool, disk, (lambda f: progress("installing Ventoy", f)) if progress else None, usb_check)
     root, cleanup = ventoy_mount(disk)
     try:
         free = shutil.disk_usage(root).free

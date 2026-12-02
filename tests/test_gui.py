@@ -105,7 +105,21 @@ def test_usb_dialog(app, monkeypatch, tmp_path):
 
     d = gui.UsbDialog(None, C())
     d.refresh_all()
-    assert d.disk_combo.count() == 1 and d.btn_flash.isEnabled()
+    assert d.disk_combo.count() == 1 and d.btn_flash.isEnabled() and d.btn_eject.isEnabled()
+    # image and method are separate choices
+    d.src_file.setChecked(True)
+    d.m_ventoy.setChecked(True)
+    assert d.src_file.isChecked() and d.m_ventoy.isChecked() and not d.m_direct.isChecked()
+    d.m_direct.setChecked(True)
+    assert d.src_file.isChecked() and not d.m_ventoy.isChecked()
+    assert not d.disk_hint.isVisibleTo(d)
+
+    # a stick with Ventoy selects Ventoy and says nothing is erased
+    monkeypatch.setattr(flash, "usb_disks", lambda: [flash.Disk("/dev/sdz", -1, "Stick", 16_000_000_000, True)])
+    d.refresh_disks()
+    assert d.m_ventoy.isChecked() and d.disk_hint.isVisibleTo(d) and "nothing is erased" in d.disk_hint.text()
+    d.m_direct.setChecked(True)
+    assert "erases Ventoy" in d.disk_hint.text()
     assert d.list.count() == 1 and d.btn_write.isEnabled()
     assert not d.adv.isVisibleTo(d)
     d.adv_toggle.setChecked(True)

@@ -37,6 +37,7 @@ from PySide6.QtWidgets import (
     QDialogButtonBox,
     QFileDialog,
     QFormLayout,
+    QButtonGroup,
     QFrame,
     QGroupBox,
     QHBoxLayout,
@@ -724,16 +725,32 @@ class UsbDialog(QDialog):
         self.m_direct = QRadioButton("Write directly to the stick")
         self.m_ventoy = QRadioButton("Ventoy (the stick can hold other ISOs too)")
         self.m_direct.setChecked(True)
+        # all radio buttons share one parent, so they need explicit groups
+        self.src_group = QButtonGroup(self)
+        self.src_group.addButton(self.src_release)
+        self.src_group.addButton(self.src_file)
+        self.method_group = QButtonGroup(self)
+        self.method_group.addButton(self.m_direct)
+        self.method_group.addButton(self.m_ventoy)
         m = QVBoxLayout()
         m.addWidget(self.m_direct)
         m.addWidget(self.m_ventoy)
+        f1.addRow(self._separator())
         f1.addRow("Method:", m)
+        f1.addRow(self._separator())
         disk_row = QHBoxLayout()
         self.disk_combo = QComboBox()
         self.btn_disks = QPushButton("Refresh")
+        self.btn_eject = QPushButton("Eject")
+        self.btn_eject.setToolTip("Safely remove the selected USB stick")
         disk_row.addWidget(self.disk_combo, 1)
         disk_row.addWidget(self.btn_disks)
+        disk_row.addWidget(self.btn_eject)
         f1.addRow("USB stick:", disk_row)
+        self.disk_hint = QLabel()
+        self.disk_hint.setWordWrap(True)
+        self.disk_hint.hide()
+        f1.addRow("", self.disk_hint)
         self.btn_flash = QPushButton("Flash…")
         f1.addRow("", self.btn_flash)
         lay.addWidget(s1)
@@ -838,6 +855,9 @@ class UsbDialog(QDialog):
         browse.clicked.connect(self.browse_flash_iso)
         self.iso_path.textEdited.connect(lambda _: self.src_file.setChecked(True))
         self.btn_disks.clicked.connect(self.refresh_disks)
+        self.btn_eject.clicked.connect(self.eject)
+        self.disk_combo.currentIndexChanged.connect(lambda _: self._disk_changed())
+        self.method_group.buttonToggled.connect(lambda *_: self._update_disk_hint())
         self.btn_flash.clicked.connect(self.flash)
         self.btn_refresh.clicked.connect(self.refresh)
         self.btn_browse.clicked.connect(self.browse)
@@ -851,6 +871,39 @@ class UsbDialog(QDialog):
         QTimer.singleShot(0, self.refresh_all)
 
     # -- helpers
+
+    @staticmethod
+    def _separator():
+        line = QFrame()
+        line.setFrameShape(QFrame.HLine)
+        line.setFrameShadow(QFrame.Sunken)
+        line.setContentsMargins(0, 6, 0, 6)
+        line.setMinimumHeight(14)
+        return line
+
+    def _disk(self):
+        i = self.disk_combo.currentIndex()
+        return self.disks[i] if 0 <= i < len(self.disks) else None
+
+    def _disk_changed(self):
+        d = self._disk()
+        if d is not None and d.ventoy:
+            self.m_ventoy.setChecked(True)
+        self._update_disk_hint()
+        self._update_buttons()
+
+    def _update_disk_hint(self):
+        d = self._disk()
+        text, color = "", "#555"
+        if d is not None and d.ventoy:
+            if self.m_ventoy.isChecked():
+                text = "Ventoy is already on this stick. The image is copied next to the other ISOs; nothing is erased."
+            else:
+                text = "Ventoy is on this stick. Writing directly erases Ventoy and all ISOs on it."
+                color = "#c62828"
+        self.disk_hint.setText(text)
+        self.disk_hint.setStyleSheet(f"color: {color};")
+        self.disk_hint.setVisible(bool(text))
 
     def _toggle_advanced(self, on):
         self.adv.setVisible(on)
@@ -879,6 +932,7 @@ class UsbDialog(QDialog):
         t = self._selected()
         self.btn_write.setEnabled(not busy and t is not None and t.usable)
         self.btn_flash.setEnabled(not busy and bool(self.disks))
+        self.btn_eject.setEnabled(not busy and self._disk() is not None)
         for b in (self.btn_disks, self.btn_refresh, self.btn_browse, self.btn_save, self.btn_close):
             b.setEnabled(not busy)
 
@@ -924,6 +978,7 @@ class UsbDialog(QDialog):
             self.disk_combo.addItem(d.describe())
         if not self.disks:
             self.disk_combo.addItem("no USB stick found - plug one in and press Refresh")
+        self._disk_changed()
         self._update_admin()
         self._update_buttons()
 
@@ -945,6 +1000,7 @@ class UsbDialog(QDialog):
                 self._message("Select an ISO file first.", error=True)
                 return
         ventoy = self.m_ventoy.isChecked()
+        add_only = ventoy and disk.ventoy  # keep Ventoy and the ISOs on it
         if not stick.is_admin():
             self._message(
                 "Writing a USB stick needs administrator rights. Use \"Restart as administrator\"."
@@ -954,18 +1010,30 @@ class UsbDialog(QDialog):
             )
             self.btn_admin.setVisible(stick.IS_WINDOWS)
             return
-        text = (
-            f"All data on this device will be erased:\n\n    {disk.describe()}\n\n"
-            "Everything on it is lost and cannot be recovered."
-        )
-        if disk.looks_like_hdd:
-            text += "\n\nThis device is larger than 256 GB. Make sure it is not an external hard disk with data you need."
-        box = QMessageBox(QMessageBox.Warning, "Erase USB stick", text, QMessageBox.Yes | QMessageBox.Cancel, self)
-        box.button(QMessageBox.Yes).setText("Erase and flash")
-        box.setDefaultButton(QMessageBox.Cancel)
-        if box.exec() != QMessageBox.Yes:
-            return
-        if ventoy and not flash.ventoy_cached():
+        if add_only:
+            if QMessageBox.question(
+                self,
+                "Add to Ventoy stick",
+                f"Copy the Labtix image onto the Ventoy stick?\n\n    {disk.describe()}\n\n"
+                "Ventoy and the other ISOs on it stay as they are.",
+                QMessageBox.Ok | QMessageBox.Cancel,
+            ) != QMessageBox.Ok:
+                return
+        else:
+            text = (
+                f"All data on this device will be erased:\n\n    {disk.describe()}\n\n"
+                "Everything on it is lost and cannot be recovered."
+            )
+            if disk.ventoy:
+                text += "\n\nVentoy is installed on it; Ventoy and all its ISOs are erased too."
+            if disk.looks_like_hdd:
+                text += "\n\nThis device is larger than 256 GB. Make sure it is not an external hard disk with data you need."
+            box = QMessageBox(QMessageBox.Warning, "Erase USB stick", text, QMessageBox.Yes | QMessageBox.Cancel, self)
+            box.button(QMessageBox.Yes).setText("Erase and flash")
+            box.setDefaultButton(QMessageBox.Cancel)
+            if box.exec() != QMessageBox.Yes:
+                return
+        if ventoy and not add_only and not flash.ventoy_cached():
             if QMessageBox.question(
                 self,
                 "Download Ventoy",
@@ -980,6 +1048,8 @@ class UsbDialog(QDialog):
             path = iso
             if path is None:
                 path = flash.download_release_iso(lambda f: progress("downloading image", f), cancel)
+            if add_only:
+                return flash.ventoy_flash(None, path, disk, progress, cancel, install=False)
             if ventoy:
                 tool = flash.ventoy_cached() or flash.fetch_ventoy(lambda f: progress("downloading Ventoy", f), cancel)
                 return flash.ventoy_flash(tool, path, disk, progress, cancel)
@@ -987,6 +1057,26 @@ class UsbDialog(QDialog):
             return None
 
         self._run(work, self._flash_done, f"Flashing {disk.describe()}")
+
+    def eject(self):
+        disk = self._disk()
+        if disk is None:
+            return
+
+        def work(progress, cancel):
+            progress("ejecting", -1)
+            flash.eject(disk)
+
+        def done(result, error):
+            if error:
+                self._message(f"Eject failed: {error}", error=True)
+                return
+            # ISOs on the stick are gone with it
+            self.extra_isos = [p for p in self.extra_isos if os.path.exists(p)]
+            self.refresh_all()
+            self._message(f"{disk.describe()} can be removed now.")
+
+        self._run(work, done, f"Ejecting {disk.describe()}")
 
     def _flash_done(self, result, error):
         if error:
@@ -1086,7 +1176,7 @@ class UsbDialog(QDialog):
             return
         row = self.list.currentRow()
         self.list.item(row).setText(t.describe())
-        self._message(f"Configuration written to {t.label}. The stick can be used now.")
+        self._message(f"Configuration written to {t.label}. Eject the stick, then boot the laptops from it.")
 
     def save_file(self):
         text = self._ini_text()
