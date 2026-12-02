@@ -77,4 +77,4 @@ The extension ID is `labdoo-remote-toolkit@sam-ln`. Server, client and extension
 
 ## Screenshots
 
-The screenshots in `docs/` use made-up laptops and are made by `docs/server_screenshot.py`, `docs/usb_screenshot.py` (Qt, offscreen) and `docs/extension_screenshot.js`, `docs/laptop_screenshot.js` (Playwright).
+The screenshots in `docs/` and `docs/manual/` use made-up laptops (`docs/mock_server.py`). `docs/server_screenshot.py`, `docs/usb_screenshot.py` and `docs/manual_screenshots.py` make the server pictures (Qt, offscreen, `QT_SCALE_FACTOR=1.5`); `docs/extension_screenshot.js` and `docs/laptop_screenshot.js` make the extension and laptop pictures (Playwright).

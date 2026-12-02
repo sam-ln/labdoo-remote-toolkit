@@ -1,7 +1,7 @@
 // Screenshot of the extension popup with made-up laptops for the README.
-//   node docs/extension_screenshot.js extension docs/extension.png   (needs Playwright)
+//   node docs/extension_screenshot.js extension docs/extension.png [docs/manual/extension-options.png]   (needs Playwright)
 const { chromium } = require('playwright');
-const [EXT, OUT] = process.argv.slice(2);
+const [EXT, OUT, OPTIONS_OUT] = process.argv.slice(2);
 (async () => {
   const b = await chromium.launch();
   const page = await b.newPage({ viewport: { width: 420, height: 520 }, colorScheme: 'light', deviceScaleFactor: 2 });
@@ -38,5 +38,23 @@ const [EXT, OUT] = process.argv.slice(2);
   const h = await page.evaluate(() => document.body.scrollHeight);
   await page.setViewportSize({ width: 420, height: h });
   await page.screenshot({ path: OUT });
+  if (OPTIONS_OUT) {
+    // default values page with a few values filled in
+    const opt = await b.newPage({ viewport: { width: 900, height: 900 }, colorScheme: 'light', deviceScaleFactor: 2 });
+    await opt.addInitScript(() => {
+      const store = { language: 'en', defaults: {
+        status: 'S2', hub: 'Labdoo Hub Example (1234)', manager: 'Jane Doe (4321)', editors: 'John Roe (4322)',
+        tagger: 'Jane Doe (4321)', city: 'Stuttgart', country: 'de', province: 'BW', keyboard: 'DE', weight: '2',
+        technical_notes: 'Checked by the Example hub team', pick_me_up: 'yes',
+      } };
+      window.browser = {
+        i18n: { getUILanguage: () => 'en' },
+        storage: { local: { get: async () => store, set: async (v) => Object.assign(store, v) }, onChanged: { addListener() {} } },
+      };
+    });
+    await opt.goto('file://' + require('path').resolve(EXT) + '/options.html');
+    await opt.waitForSelector('#f-hub');
+    await opt.screenshot({ path: OPTIONS_OUT });
+  }
   await b.close();
 })();

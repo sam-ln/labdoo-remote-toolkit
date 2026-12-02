@@ -1,77 +1,196 @@
 # User manual
 
-## Server
+1. [Overview](#overview)
+2. [Prepare the USB stick](#prepare-the-usb-stick)
+3. [Start the laptops](#start-the-laptops)
+4. [The server window](#the-server-window)
+5. [Wipe the drives](#wipe-the-drives)
+6. [Other commands](#other-commands)
+7. [Fill the Labdoo form with the Firefox extension](#fill-the-labdoo-form-with-the-firefox-extension)
+8. [Settings, data and versions](#settings-data-and-versions)
+9. [Troubleshooting](#troubleshooting)
 
-On first start the server creates its settings and a random access token in `%APPDATA%\LabdooRTK\` (Linux: `~/.config/labdoo-rtk/`) and shows an introduction to the three steps. "Don't show this again" turns the introduction off; Help → Introduction opens it again. File → Open data folder opens the settings folder.
+All pictures use made-up laptops.
 
-Allow the server through the Windows firewall (TCP port 47810 incoming), otherwise the laptops cannot reach it.
+## Overview
+
+Download the server for your computer from the [releases page](https://github.com/sam-ln/labdoo-remote-toolkit/releases) and start it (no installation needed). On Windows, allow it through the firewall when Windows asks, for private networks.
+
+At start, an introduction shows the three steps with a button for each. Tick "Don't show this again" to skip it; Help → Introduction opens it again.
+
+![Introduction with the three steps](manual/intro.png)
+
+## Prepare the USB stick
+
+Click **Prepare USB Boot Device…** (top right of the main window, or File menu). You need a USB stick of 4 GB or more. Everything on it is erased.
+
+![Prepare USB Boot Device](usb.png)
+
+### 1. Flash image
+
+1. **Image:** "Download from GitHub" takes the Labtix image that belongs to this server version (about 1.3 GB, downloaded once and kept). "ISO file" uses an image you already have.
+2. **Method:**
+   - *Write directly to the stick* — the usual choice. The stick then only holds Labtix.
+   - *Ventoy* — installs [Ventoy](https://www.ventoy.net), a boot menu that can hold several ISO files, and copies Labtix onto it. Ventoy is downloaded once after asking. If the stick already has Ventoy, the image is only added and your other ISOs stay.
+3. **USB stick:** pick the stick. Only USB drives are listed, never your computer's own disks. **Refresh** looks again after plugging one in; **Eject** removes it safely.
+4. Click **Flash…** and confirm. Writing takes a few minutes; a direct write is read back and checked.
+
+Writing to a stick needs administrator rights. On Windows the dialog offers **Restart as administrator**; on Linux start the server with `sudo`.
+
+### 2. Configure client
+
+Enter the **Wi-Fi name** and **password** of the network the laptops should use (leave the password empty for an open network). Select the stick under "Sticks found" and click **Write configuration**. The message at the bottom confirms it; eject the stick and it is ready.
+
+You can write a new configuration at any time, for example for another Wi-Fi, without flashing again. Sticks made with other tools (Rufus in DD mode, Etcher, an existing Ventoy stick with the Labtix ISO on it) also show up in this list.
+
+### Advanced
+
+![Advanced options](manual/usb-advanced.png)
+
+- **Server address / port:** where the laptops look for the server if they cannot find it on their own. The address of this computer is filled in.
+- **Stress test:** how long the laptops run the CPU load test (0 turns it off).
+- **Token:** the server's access key. Laptops with a different token are turned away, so several groups can work in the same network.
+- **Configure an ISO file…:** writes the configuration into an ISO file, for example before you copy it to a stick yourself.
+- **Save as labdoo-client.ini…:** saves the configuration as a file (for installing the client on an existing antiX system, see [Advanced](ADVANCED.md)).
+
+## Start the laptops
+
+1. Plug the stick into the laptop and switch it on.
+2. Press the boot menu key right away, several times. Common keys:
+
+   | Brand | Key |
+   |---|---|
+   | Lenovo | F12 (ThinkPad: Enter, then F12) |
+   | HP | F9 (or Esc, then F9) |
+   | Dell, Acer, Toshiba, Fujitsu | F12 |
+   | ASUS | Esc or F8 |
+   | Sony VAIO | F11, or the ASSIST button with the laptop off |
+   | Samsung | F10 or Esc |
+
+3. Choose the USB stick. The entry **Labdoo Remote Toolkit (load to RAM)** starts after 5 seconds.
+4. When the desktop appears, everything is in memory: pull the stick and use it for the next laptop.
+
+A window on the laptop shows what it is doing: connecting to the Wi-Fi, finding the server, the hardware checks and, later, the wipe with the time left. If something fails, the reason is written there (Wi-Fi not in range, wrong password, Wi-Fi switched off, no driver).
+
+![Log window on a laptop](laptop.png)
+
+The laptop and the server computer must be in the same network. The laptop finds the server by itself and keeps trying until it does; you can start the laptops before the server. Nothing is written to the laptop's disk or the stick.
+
+## The server window
+
+![Server window](server.png)
 
 ### The list
 
-Each laptop that booted from the stick appears with its serial number, model and status. The status shows how many tests passed (`4/5 passed`) and what the laptop is doing. A green dot means the laptop is connected. While a laptop is wiped, a progress bar shows how far it is and the estimated time left.
+Each laptop appears with its serial number, model and status. A green dot means the laptop is connected now; grey means it is off or gone. The list keeps every laptop until you delete it, also after a restart of the server. Type in the filter field to search by serial number, model or status; click a column header to sort.
 
-### Details
+| Status | Meaning |
+|---|---|
+| `5/5 passed` | all checks done and passed (green) |
+| `4/5 passed` (red) | a check failed; hover the line to see which |
+| `testing: …` (blue) | the checks are running |
+| `Wiping 37 % · ~1 h 6 min left` | the drives are being wiped |
+| `wiped` / `WIPE FAILED` / `WIPE STOPPED` | result of the last wipe |
+| `offline, lost during stress test` | the connection broke during a check — often a sign of overheating or a crash |
 
-Clicking a laptop shows two tabs:
+Select several laptops with Ctrl or Shift to send a command to all of them.
 
-- **Information:** model, manufacturing year, CPU with its generation, RAM, GPU, battery, power adapter voltage, drives. Rows with an arrow open on click. Hovering a value shows a copy button; "Copy all" copies everything as text.
-- **Tests:** drives (SMART), battery, Wi-Fi, Bluetooth and a 3 minute stress test, each with a check mark or a red X. Click a test for its details.
+### Information
 
-The battery fails when the laptop reports it defect, or when it is likely defect: less than 10 Wh full capacity, no charge increase after 5 minutes on AC, or two of these: 100 % health, health not reported, 0 cycles, charging at 0 %. Laptops are used, so a battery that reports itself as new is suspicious.
+The Information tab shows the device and its hardware. Rows with an arrow open on click: the model's product number and BIOS, CPU name and threads, each RAM module, battery details, each drive, and under **Details** the IP address, the date it was added and the client version. Hover any value and click **Copy** to copy it; **Copy all** copies everything as text, **Copy JSON** the raw data.
 
-Bluetooth does not count when a laptop has none. It fails when Bluetooth hardware is there but has no driver or is switched off.
+The **power adapter** voltage comes from USB-C chargers. For other adapters it is the usual value for the brand (for example 19.5 V for HP); check the label on the adapter.
 
-The power adapter voltage is read from USB-C chargers. For other adapters it is the usual value for the brand (for example 19.5 V for HP), so check the label on the adapter.
+### Tests
 
-### Commands
+![Tests of a laptop with a failed battery](manual/tests.png)
 
-Select one or more connected laptops and use the buttons below the list:
+Each test has a check mark, a red X, or a dash when it does not apply. Click a test for its details.
 
-- **Wipe drives…** erases every drive except the USB stick. By default each drive is overwritten twice with random data; the number of passes, zeros instead of random data and a final pass of zeros can be chosen. For SSDs the drive's own erase function can be used instead (NVMe format, ATA Secure Erase, eMMC secure discard); drives without it are overwritten, hard disks always. Type `SHRED` to confirm. "Shut down after the wipe" switches the laptop off when it is done.
-- **Stop wipe** (shown while a laptop wipes) stops overwriting at once. A drive's own SSD erase that has started runs to its end, because interrupting it can lock the drive. The laptop then shows "wipe stopped" and stays on.
-- **Run command…** runs a shell command as root on the laptops; the output is in the command log.
-- **Re-run checks**, **Reboot**, **Shut down**.
-- **Delete record** removes the laptop from the list.
+- **Drives:** the SMART health of every internal drive (power-on hours, reallocated sectors, wear on SSDs). The boot stick is left out.
+- **Battery:** fails when the laptop reports the battery as defect, or when it is likely defect: less than 10 Wh capacity, no charge increase after 5 minutes on AC, or two weak signs (100 % health, health not reported, 0 cycles, charging at 0 %). Used laptops with a battery that reports itself as new are suspicious. Unplug the charger for a few minutes to get a measured runtime instead of an estimate.
+- **Wi-Fi:** the laptop connected or found networks.
+- **Bluetooth:** the adapter switches on (the details show how many devices nearby it saw). Does not count when the laptop has no Bluetooth; fails when hardware is there but has no driver or is switched off.
+- **Stress test:** 3 minutes of full CPU load; fails when the CPU overheats.
 
-The laptop refuses to wipe when it cannot tell which drive it started from. USB drives are never wiped.
+## Wipe the drives
 
-File → Export CSV… saves all laptops as a table.
+Select one or more connected laptops and click **Wipe drives…**.
 
-### Settings
+![Wipe dialog](manual/wipe-dialog.png)
 
-Settings → Language: system language, English or Deutsch. The change applies after a restart of the server.
+- The dialog lists every drive that will be wiped. The USB stick is never touched, and a laptop refuses to wipe when it cannot tell which drive it started from.
+- **Passes / Write:** by default every drive is overwritten twice with random data. More passes take longer; one pass is enough for modern drives.
+- **Finish with a pass of zeros:** the drive ends up blank.
+- **Use the drive's built-in erase on SSDs:** uses the SSD's own erase command, which also reaches areas overwriting cannot. Faster and more thorough on SSDs; drives without it are overwritten instead. A laptop may go to sleep for a few seconds to unlock its SSD.
+- **Shut down after the wipe:** switches the laptop off when it is done and everything went well.
+- Type `SHRED` to confirm. This cannot be undone.
 
-## USB stick
+While a laptop wipes, its progress and the estimated time left are shown in the list, above its details and on the laptop's screen. The estimate appears after about half a minute and gets better over time.
 
-Prepare USB Boot Device has two steps. Writing to a stick needs administrator rights; the dialog offers "Restart as administrator" (Linux: start the server with `sudo`).
+![A laptop being wiped](manual/wiping.png)
 
-1. **Flash image.** The image is downloaded from the release that matches the server, or taken from an ISO file. "Write directly to the stick" erases the stick and writes the image. "Ventoy" installs [Ventoy](https://www.ventoy.net) (downloaded after asking) so the stick can hold other ISOs as well; if Ventoy is already on the stick, the image is only added and nothing is erased. Only USB drives are listed, and nothing is erased without confirming. **Eject** removes the stick safely.
-2. **Configure client.** Wi-Fi name and password go onto the stick. Select the stick in the list and click "Write configuration". This can be repeated at any time, for example for another Wi-Fi, without flashing again.
+**Stop wipe** (instead of "Wipe drives…" while a selected laptop wipes) stops overwriting at once. An SSD's built-in erase that has already started runs to its end, because interrupting it can lock the drive. The laptop then shows `WIPE STOPPED` and stays on; the drives are only partly wiped.
 
-Under "Advanced" are the server address used when the laptops cannot find the server on their own, the port, the stress test duration and the access token. "Configure an ISO file…" writes the configuration into an ISO file before it goes onto a stick; "Save as labdoo-client.ini…" saves it as a file.
+After the wipe, the result per drive is under **Wipe** in the Information tab, and the Labdoo form gets "Data has been securely wiped." (see below).
 
-Sticks made with other tools (Rufus in DD mode, Etcher, an existing Ventoy stick with the ISO copied on) show up in step 2 as well.
+## Other commands
 
-## Laptops
+- **Run command…** runs a command as root on the selected laptops, for example `lsusb` to list USB devices. The output appears in the **Command log** below the details.
 
-Start the laptop from the stick: switch it on and press the boot menu key (often F12, F9 or Esc; on some laptops F2 opens the setup where the boot order is set). The default entry "Labdoo Remote Toolkit (load to RAM)" starts after 5 seconds.
+  ![Run command](manual/command.png)
 
-When the desktop appears, the stick can be pulled and used on the next laptop. A window shows what the laptop is doing: the Wi-Fi connection (or why it fails: not in range, wrong password, switched off, no driver), finding the server, the hardware checks and, during a wipe, the progress with the time left. Closing the window does not stop anything; `labdoo-rtk-log` in a terminal opens it again.
+  ![Command log with output](manual/command-log.png)
 
-The laptop finds the server by itself in the same network and keeps trying until it does. Nothing is stored on the stick.
+- **Re-run checks** runs all hardware checks again, for example after plugging in a charger.
+- **Reboot** / **Shut down** restart or switch off the laptops.
+- **Delete record** removes the laptops from the list (a connected laptop reappears with its next report).
+- **File → Export CSV…** saves all laptops as a table for Excel or LibreOffice.
 
-## Firefox extension
+## Fill the Labdoo form with the Firefox extension
 
-Install it from Help → Get browser extension… in the server, or download `labdoo-rtk-firefox-….xpi` from the releases page and open it in Firefox. The server must have been started once on the same computer: it installs the small helper the extension uses to read the laptop data.
+### Install
 
-Open "Create Dootronic" on platform.labdoo.org, click the orange laptop in the toolbar (it may be under the puzzle piece) and pick the laptop. A summary shows each field; fields that need attention are red.
+In the server, click **Help → Get browser extension…**. Firefox opens the download; open the file and confirm the installation. (Or download `labdoo-rtk-firefox-….xpi` from the releases page and open it in Firefox.) The extension needs the server installed on the same computer and started at least once.
 
-Filled from the laptop: Model, Serial number, Device type, CPU speed, Number of cores, Memory, Hard drive, Battery duration, Volts and Amp hours. A defect battery is entered as 0 minutes and 0 mAh. For a wiped laptop, Current operating system is set to `none` and "Data has been securely wiped." is added to the Technical notes.
+### Use
 
-All other fields except the photo can have default values: open "Default values…" in the popup, or fill one form by hand and click "Save form as defaults". Search fields such as Source hub, Manager or Additional editors take the entry as the site shows it after picking it, for example `Labdoo Hub Example (1234)`. The extension types the name and picks the matching result; when there is none or more than one, the field is marked and has to be picked by hand.
+1. On platform.labdoo.org, open **Create Dootronic**.
+2. Click the orange laptop in the Firefox toolbar (it may be under the puzzle piece).
+3. Pick the laptop from the list; type in the search field to find it by serial number or model.
+4. Wait until the summary says "form filled". Fields marked red need a look.
+5. Add a photo, check the values and save the form on the website.
 
-The extension is in English and German; the language can be chosen at the top of the default values page.
+![Extension popup after filling the form](extension.png)
 
-## Versions
+From the laptop it fills: Model, Serial number, Device type, CPU speed, Number of cores, Memory, Hard drive, Battery duration, Volts and Amp hours. A defect battery is entered as 0 minutes and 0 mAh. For a wiped laptop, Current operating system is set to `none` and "Data has been securely wiped." is added to the Technical notes.
 
-Use the server, extension and USB image of the same release. Different versions still work together, but some values may be missing: the server notes an outdated or newer client in the laptop's details and in the status bar, and the extension notes when it is older than the server.
+### Default values
+
+Everything else (status, hub, managers, address, keyboard, notes, …) can be filled with your own default values. Click **Default values…** in the popup.
+
+![Default values](manual/extension-options.png)
+
+The quickest way: fill one form by hand, then click **Save form as defaults** in the popup. Search fields (Source hub, Manager, Additional editors, Tagger, …) take the entry exactly as the site shows it after picking it, for example `Labdoo Hub Example (1234)`, one per line where several are allowed. The extension types the name and picks the matching result; if there is no match or more than one, the field is marked red and you pick it by hand.
+
+The language of the extension can be chosen at the top of this page.
+
+## Settings, data and versions
+
+- **Settings → Language:** system language, English or Deutsch. Takes effect after restarting the server.
+- **File → Open data folder:** settings, the list of laptops, downloaded images and Ventoy are kept there (`%APPDATA%\LabdooRTK\` on Windows, `~/.config/labdoo-rtk/` on Linux). Copy the folder to keep the list when moving to another computer.
+- **Versions:** use the server, extension and USB image of the same release. Mixed versions still work, but some values may be missing; the server notes an outdated client in the laptop's Details, and the extension notes when it is older than the server.
+
+## Troubleshooting
+
+**The laptop does not appear in the list.** Look at the laptop's screen:
+- *Wi-Fi not connected* — check name and password (Write configuration again), and that the network is in range. Some old laptops only support 2.4 GHz.
+- *No Wi-Fi interface / no driver* — connect a network cable instead; the laptop then uses the cable.
+- *Server not found / connection timed out* — the server computer and the laptop must be in the same network. Guest networks often block devices from seeing each other. On Windows, check that the firewall allows the server (private network, TCP port 47810).
+- *Server rejected us* — the stick was configured by another server. Write the configuration again from this server.
+
+**The laptop does not start from the stick.** Try another boot menu key or USB port. In the laptop's setup (often F2 or Del), turn off Secure Boot, or turn on Legacy/CSM boot on older laptops.
+
+**The extension says there is no laptop data.** Start the server once on this computer, then restart Firefox.
+
+**A search field stays empty.** The name in your default values must match exactly one entry on the site. Open the field on the site, pick the entry by hand, then use "Save form as defaults".
