@@ -301,13 +301,21 @@ def test_counts(results):
     )
 
 
+def wipe_text(shred, upper=False):
+    """"wiped", "wipe stopped" or "wipe failed" for a shred record."""
+    if shred.get("ok"):
+        return "wiped"
+    text = "wipe stopped" if shred.get("stopped") else "wipe failed"
+    return text.upper() if upper else text
+
+
 @_safe(lambda dev, *a, **k: [UNREADABLE])
 def problems(dev):
     """Short list of failed tests, for tooltips and highlighting."""
     out = [f"{t['name']}: {t['summary']}" for t in tests(dev, False) if t["state"] in (FAIL, WARN)]
     shred = (dev.get("report") or {}).get("shred")
     if shred and not shred.get("ok"):
-        out.append("wipe failed")
+        out.append(wipe_text(shred))
     return out
 
 
@@ -349,7 +357,7 @@ def status(dev, online, progress=None):
     else:
         text = score
     if shred and not shredding:
-        text += " · " + ("wiped" if shred.get("ok") else "WIPE FAILED")
+        text += " · " + wipe_text(shred, upper=True)
     if failed or (shred and not shred.get("ok")) or dev.get("lost_during"):
         state = FAIL
     elif running or (online and stage in RUNNING_STAGES):
@@ -516,10 +524,10 @@ def info_sections(dev, online, progress=None):
                 [
                     row(
                         "Result",
-                        _join("OK" if shred.get("ok") else "FAILED", shred.get("finished_at"), sep=", "),
+                        _join("OK" if shred.get("ok") else "STOPPED" if shred.get("stopped") else "FAILED", shred.get("finished_at"), sep=", "),
                         [("Method", shred.get("method"))]
                         + [
-                            (d.get("disk") or "disk", _join("OK" if d.get("ok") else "FAILED", d.get("method"), sep=" - "))
+                            (d.get("disk") or "disk", _join("OK" if d.get("ok") else "stopped" if d.get("stopped") else "FAILED", d.get("method"), sep=" - "))
                             for d in shred.get("disks") or []
                         ],
                     )
@@ -624,6 +632,6 @@ def csv_row(dev):
         "wifi": t("wifi"),
         "bluetooth": t("bluetooth"),
         "stress": t("stress"),
-        "wiped": (("OK " if shred.get("ok") else "FAILED ") + (shred.get("finished_at") or "")) if shred else None,
+        "wiped": (("OK " if shred.get("ok") else "STOPPED " if shred.get("stopped") else "FAILED ") + (shred.get("finished_at") or "")) if shred else None,
         "date_added": fmt_time(dev.get("first_seen")),
     }

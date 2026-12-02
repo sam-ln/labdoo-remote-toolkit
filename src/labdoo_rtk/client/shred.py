@@ -105,10 +105,11 @@ def _release(disk, emit):
                 run(["umount", "-l", m[1]])
 
 
-def _stream(cmd, emit, on_line=None, estimate_s=None, on_time=None, throttle=10.0):
+def _stream(cmd, emit, on_line=None, estimate_s=None, on_time=None, throttle=10.0, stop=None):
     """Run cmd, forward output lines to emit (rate limited) and to on_line.
     With estimate_s, on_time(elapsed/estimate) is called every 2 s while
-    the command runs (for commands that print no progress). Return rc."""
+    the command runs (for commands that print no progress). When the
+    stop event is set, the command is terminated. Return rc."""
     emit("$ " + " ".join(cmd))
     try:
         p = subprocess.Popen(
@@ -122,15 +123,26 @@ def _stream(cmd, emit, on_line=None, estimate_s=None, on_time=None, throttle=10.
     except OSError as exc:
         emit(f"failed to start: {exc}")
         return 126
-    stop = threading.Event()
+    done = threading.Event()
     if estimate_s and on_time:
         start = time.monotonic()
 
         def tick():
-            while not stop.wait(2):
+            while not done.wait(2):
                 on_time(min(0.99, (time.monotonic() - start) / estimate_s))
 
         threading.Thread(target=tick, daemon=True).start()
+    if stop is not None:
+
+        def watch():
+            while not done.is_set():
+                if stop.wait(0.5):
+                    if p.poll() is None:
+                        emit("stopping")
+                        p.terminate()
+                    return
+
+        threading.Thread(target=watch, daemon=True).start()
     last = 0.0
     pending = None
     for line in p.stdout:
@@ -147,7 +159,7 @@ def _stream(cmd, emit, on_line=None, estimate_s=None, on_time=None, throttle=10.
         else:
             pending = line
     p.wait()
-    stop.set()
+    done.set()
     if pending:
         emit(pending)
     return p.returncode
@@ -169,22 +181,25 @@ def shred_progress(line):
     return min(1.0, (done + frac) / total) if total else None
 
 
-def overwrite(disk, o, say, progress):
+def overwrite(disk, o, say, progress, stop=None):
     """Overwrite the whole disk as configured. Returns (rc, method)."""
     path = disk["path"]
     if o["pattern"] == "zeros":
         for i in range(o["passes"]):
             n = o["passes"]
+            if stop is not None and stop.is_set():
+                return 1, None
             rc = _stream(
                 ["shred", "-v", "-n", "0", "-z", path],
                 say,
                 on_line=lambda ln, i=i: _set(progress, shred_progress(ln), lambda f: (i + f) / n),
+                stop=stop,
             )
             if rc != 0:
                 return rc, None
         return 0, f"overwrite {o['passes']}x zeros"
     cmd = ["shred", "-v", "-n", str(o["passes"])] + (["-z"] if o["zero_pass"] else []) + [path]
-    rc = _stream(cmd, say, on_line=lambda ln: _set(progress, shred_progress(ln)))
+    rc = _stream(cmd, say, on_line=lambda ln: _set(progress, shred_progress(ln)), stop=stop)
     method = f"overwrite {o['passes']}x random" + (" + zeros" if o["zero_pass"] else "")
     return rc, (method if rc == 0 else None)
 
@@ -316,19 +331,25 @@ def _is_zero_start(path):
         return None
 
 
-def wipe_disk(disk, o, emit, progress=lambda f: None):
+def wipe_disk(disk, o, emit, progress=lambda f: None, stop=None):
     name = disk["name"]
     say = lambda s: emit(f"[{name}] {s}")  # noqa: E731
-    say(f"start: {disk['type']} {disk.get('model') or ''} {disk['size']}")
-    _release(disk, say)
+    stopped = lambda: stop is not None and stop.is_set()  # noqa: E731
     rc, method = 1, None
-    if o["secure_erase"] and disk["type"] != "HDD":
-        rc, method = secure_erase(disk, say, progress)
-        if rc != 0:
-            say("built-in erase not possible, overwriting instead")
-    if rc != 0:
-        progress(0.0)
-        rc, method = overwrite(disk, o, say, progress)
+    if stopped():
+        say("not started, the wipe was stopped")
+    else:
+        say(f"start: {disk['type']} {disk.get('model') or ''} {disk['size']}")
+        _release(disk, say)
+        if o["secure_erase"] and disk["type"] != "HDD":
+            # the built-in erase is not interrupted: a killed ATA erase can
+            # leave the drive locked
+            rc, method = secure_erase(disk, say, progress)
+            if rc != 0 and not stopped():
+                say("built-in erase not possible, overwriting instead")
+        if rc != 0 and not stopped():
+            progress(0.0)
+            rc, method = overwrite(disk, o, say, progress, stop)
     run(["sync"])
     zero_last = o["pattern"] == "zeros" or o["zero_pass"]
     result = {
@@ -338,16 +359,17 @@ def wipe_disk(disk, o, emit, progress=lambda f: None):
         "size": disk["size"],
         "serial": disk.get("serial"),
         "ok": rc == 0,
+        "stopped": rc != 0 and stopped(),
         "method": method,
         "first_mb_zero": _is_zero_start(disk["path"]) if rc == 0 and zero_last else None,
     }
     if rc == 0:
         progress(1.0)
-    say("done: " + (method if rc == 0 else f"FAILED rc={rc}"))
+    say("done: " + (method if rc == 0 else "stopped" if result["stopped"] else f"FAILED rc={rc}"))
     return result
 
 
-def shred_all(exclude_usb, emit, o=None, on_progress=None):
+def shred_all(exclude_usb, emit, o=None, on_progress=None, stop=None):
     """Wipe all target disks in parallel. on_progress(fraction, detail) is
     called on every change (fraction None while unknown). Returns the
     list of results."""
@@ -375,7 +397,7 @@ def shred_all(exclude_usb, emit, o=None, on_progress=None):
         return set_
 
     with concurrent.futures.ThreadPoolExecutor(max_workers=len(targets)) as ex:
-        results = list(ex.map(lambda d: wipe_disk(d, o, emit, progress_for(d["name"])), targets))
+        results = list(ex.map(lambda d: wipe_disk(d, o, emit, progress_for(d["name"]), stop), targets))
     return results
 
 

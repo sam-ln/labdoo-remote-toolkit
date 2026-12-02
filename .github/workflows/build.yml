@@ -185,9 +185,22 @@ jobs:
         if: startsWith(github.ref, 'refs/tags/v') && env.AMO_JWT_ISSUER != ''
         continue-on-error: true
         run: |
-          npx --yes web-ext@8 sign --channel unlisted --source-dir extension --artifacts-dir signed \
-            --api-key "$AMO_JWT_ISSUER" --api-secret "$AMO_JWT_SECRET"
-          cp signed/*.xpi "out/labdoo-rtk-firefox-$VERSION.xpi"
+          # web-ext gives up on the first network error while it waits for
+          # Mozilla's validation, so try again a few times
+          for attempt in 1 2 3 4; do
+            if npx --yes web-ext@8 sign --channel unlisted --source-dir extension --artifacts-dir signed \
+                --api-key "$AMO_JWT_ISSUER" --api-secret "$AMO_JWT_SECRET" --timeout 900000 --verbose \
+                > sign.log 2>&1; then
+              grep -vE "Authorization|JWT" sign.log | tail -20
+              cp signed/*.xpi "out/labdoo-rtk-firefox-$VERSION.xpi"
+              exit 0
+            fi
+            grep -vE "Authorization|JWT" sign.log | tail -40
+            echo "attempt $attempt failed, retrying in $((attempt * 30)) s"
+            sleep $((attempt * 30))
+          done
+          echo "::warning title=Extension not signed::Signing failed, the release has the unsigned extension. See the Sign step log."
+          exit 1
       - uses: actions/upload-artifact@v4
         with:
           name: firefox-extension

@@ -10,6 +10,7 @@ by access points with multicast filtering, while plain broadcast usually
 gets through.
 """
 
+import ipaddress
 import json
 import logging
 import socket
@@ -21,6 +22,53 @@ from .protocol import BEACON_MAGIC, BEACON_PORT, SERVICE_TYPE
 log = logging.getLogger(__name__)
 
 
+def _usable(addr):
+    """Not loopback and not link-local (169.254.x.x: an adapter without DHCP)."""
+    try:
+        ip = ipaddress.IPv4Address(addr)
+    except ValueError:
+        return False
+    return not (ip.is_loopback or ip.is_link_local or ip.is_unspecified)
+
+
+def local_networks():
+    """IPv4 networks of this machine's interfaces (needs psutil)."""
+    nets = []
+    try:
+        import psutil
+
+        for entries in psutil.net_if_addrs().values():
+            for e in entries:
+                if e.family == socket.AF_INET and e.netmask and _usable(e.address):
+                    try:
+                        nets.append(ipaddress.IPv4Network(f"{e.address}/{e.netmask}", strict=False))
+                    except ValueError:
+                        pass
+    except Exception:
+        pass
+    return nets
+
+
+def rank(addresses, networks=None):
+    """Order server addresses: same subnet as this machine first, link-local last."""
+    nets = local_networks() if networks is None else networks
+    seen, out = set(), []
+    for a in addresses:
+        if a not in seen:
+            seen.add(a)
+            out.append(a)
+
+    def key(a):
+        try:
+            ip = ipaddress.IPv4Address(a)
+        except ValueError:
+            return (2, 0)
+        same = any(ip in n for n in nets)
+        return (1 if not _usable(a) else 0, 0 if same else 1)
+
+    return sorted(out, key=key)
+
+
 def local_ipv4_addresses():
     addrs = set()
     try:
@@ -28,7 +76,7 @@ def local_ipv4_addresses():
 
         for ifname, entries in psutil.net_if_addrs().items():
             for e in entries:
-                if e.family == socket.AF_INET and not e.address.startswith("127."):
+                if e.family == socket.AF_INET and _usable(e.address):
                     addrs.add(e.address)
     except Exception:
         pass
@@ -36,7 +84,8 @@ def local_ipv4_addresses():
         try:
             s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
             s.connect(("10.255.255.255", 1))
-            addrs.add(s.getsockname()[0])
+            if _usable(s.getsockname()[0]):
+                addrs.add(s.getsockname()[0])
             s.close()
         except OSError:
             pass
@@ -119,7 +168,7 @@ class Advertiser:
 # ---------------------------------------------------------------- client side
 
 
-def _listen_beacon(timeout):
+def _listen_beacon(timeout, found):
     deadline = time.monotonic() + timeout
     try:
         s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
@@ -141,26 +190,26 @@ def _listen_beacon(timeout):
             try:
                 msg = json.loads(data.decode())
                 if msg.get("magic") == BEACON_MAGIC:
-                    return ip, int(msg["port"])
+                    found("beacon", [ip], int(msg["port"]))
+                    return
             except (ValueError, KeyError, TypeError):
                 continue
     finally:
         s.close()
 
 
-def _browse_mdns(timeout):
+def _browse_mdns(timeout, found):
     try:
         from zeroconf import ServiceBrowser, Zeroconf
     except ImportError:
         return None
-    found = {}
     event = threading.Event()
 
     class Listener:
         def add_service(self, zc, type_, name):
             info = zc.get_service_info(type_, name, timeout=2000)
             if info and info.parsed_addresses():
-                found["addr"] = (info.parsed_addresses()[0], info.port)
+                found("mdns", [a for a in info.parsed_addresses() if ":" not in a], info.port)
                 event.set()
 
         def update_service(self, zc, type_, name):
@@ -174,7 +223,6 @@ def _browse_mdns(timeout):
         zc = Zeroconf()
         ServiceBrowser(zc, SERVICE_TYPE, Listener())
         event.wait(timeout)
-        return found.get("addr")
     except Exception as exc:
         log.debug("mDNS browse failed: %s", exc)
         return None
@@ -186,26 +234,44 @@ def _browse_mdns(timeout):
                 pass
 
 
-def discover(timeout=6.0):
-    """Return (host, port) of a server, or None."""
-    result = {}
+def discover_all(timeout=6.0):
+    """Server addresses found on the network, best first: [(host, port)].
 
-    def run(name, fn):
-        r = fn(timeout)
-        if r and "addr" not in result:
-            result["addr"] = r
-            result["via"] = name
+    A server announces every address it has; one of them can be on a
+    network this laptop cannot reach (e.g. 169.254.x.x of an unplugged
+    adapter), so all of them are returned, ranked."""
+    found = {}
+    lock = threading.Lock()
+    done = threading.Event()
+
+    def add(via, addrs, port):
+        with lock:
+            for a in addrs:
+                found.setdefault((a, port), via)
+        done.set()
 
     threads = [
-        threading.Thread(target=run, args=("beacon", _listen_beacon), daemon=True),
-        threading.Thread(target=run, args=("mdns", _browse_mdns), daemon=True),
+        threading.Thread(target=_listen_beacon, args=(timeout, add), daemon=True),
+        threading.Thread(target=_browse_mdns, args=(timeout, add), daemon=True),
     ]
     for t in threads:
         t.start()
-    end = time.monotonic() + timeout + 1
-    while time.monotonic() < end and "addr" not in result:
-        time.sleep(0.1)
-    if "addr" in result:
-        log.info("discovered server %s:%d via %s", *result["addr"], result["via"])
-        return result["addr"]
-    return None
+    if done.wait(timeout + 1):
+        # give the other method a moment to add its addresses
+        time.sleep(1.0)
+    with lock:
+        items = dict(found)
+    if not items:
+        return []
+    ports = {}
+    for (a, port) in items:
+        ports.setdefault(a, port)
+    ordered = [(a, ports[a]) for a in rank(list(ports))]
+    log.info("discovered server at %s", ", ".join(f"{a}:{p} ({items[(a, p)]})" for a, p in ordered))
+    return ordered
+
+
+def discover(timeout=6.0):
+    """Return (host, port) of a server, or None."""
+    found = discover_all(timeout)
+    return found[0] if found else None

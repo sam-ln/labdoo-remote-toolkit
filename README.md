@@ -2,6 +2,8 @@
 
 Client and server for checking and wiping laptops donated to Labdoo.
 
+An independent tool for Labdoo volunteers, not an official Labdoo product.
+
 The client runs on an antiX USB stick. It joins the Wi-Fi, finds the server, checks the hardware and reports to the server. The server shows all laptops, their details, and can send commands to the ones that are still connected.
 
 ## What the client reports
@@ -30,6 +32,7 @@ The battery fails when the firmware reports it defect, or when it is likely defe
 ## Server commands
 
 - wipe all drives except the boot stick, optionally shut down afterwards
+- stop a running wipe ("Stop wipe" replaces "Wipe drives…" while the laptop wipes). Overwriting stops at once; a running built-in SSD erase finishes first, because interrupting it can leave the drive locked. The laptop then shows "wipe stopped" and is not shut down.
 - run any shell command
 - re-run checks, reboot, shut down
 
@@ -154,4 +157,6 @@ A manual run (Actions, build, Run workflow) can also write the ISO to a virtual 
 
 ## License
 
-MIT
+The code is under the MIT license (`LICENSE`).
+
+The icon (`extension/icon.svg`, `packaging/icon.ico`, `src/labdoo_rtk/server/icon.py`) is based on the Labdoo logo, © Labdoo.org, licensed under [CC BY-SA 3.0](https://creativecommons.org/licenses/by-sa/3.0/) ([Labdoo logos](https://platform.labdoo.org/content/labdoo-logos)). Changes: the globe was removed and the laptop redrawn as a vector graphic. The icon is licensed under CC BY-SA 3.0 as well. "Labdoo" is a trademark of Labdoo, Inc.

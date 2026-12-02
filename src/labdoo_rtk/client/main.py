@@ -40,6 +40,7 @@ class Client:
         self.lock = threading.Lock()
         self.checks_thread = None
         self.busy = threading.Lock()  # one shred at a time
+        self.shred_stop = threading.Event()
         self.server = None
 
     # ------------------------------------------------------------ outgoing
@@ -126,6 +127,7 @@ class Client:
             "shutdown": lambda m: self._cmd_power(m, reboot=False),
             "reboot": lambda m: self._cmd_power(m, reboot=True),
             "recheck": self._cmd_recheck,
+            "stop_shred": self._cmd_stop_shred,
         }.get(action)
         if target is None:
             self.send("cmd_done", id=cid, rc=None, error=f"unknown action {action}")
@@ -184,7 +186,11 @@ class Client:
 
     def _cmd_shred(self, msg):
         cid = msg["id"]
-        out = self._out(cid)
+        send = self._out(cid)
+
+        def out(text):  # the shred module emits single lines
+            send(text if text.endswith("\n") else text + "\n")
+
         if not self.busy.acquire(blocking=False):
             self.send("cmd_done", id=cid, rc=None, error="a shred is already running")
             return
@@ -195,6 +201,7 @@ class Client:
                 self.send("cmd_done", id=cid, rc=None, error=f"refused: {exc}")
                 return
             opts = shred.options(msg)
+            self.shred_stop.clear()
             self.set_stage("shredding", ", ".join(t["name"] for t in targets), 0.0)
             last = [0.0, None]
 
@@ -206,30 +213,51 @@ class Client:
                 last[0], last[1] = now, fraction
                 self.set_stage("shredding", detail, None if fraction is None else round(fraction, 4), quiet=True)
 
-            results = shred.shred_all(self.cfg.shred_exclude_usb, out, opts, on_progress)
+            results = shred.shred_all(self.cfg.shred_exclude_usb, out, opts, on_progress, self.shred_stop)
             ok = all(r["ok"] for r in results)
+            stopped = self.shred_stop.is_set() and not ok
             self.send_report(
                 {
                     "shred": {
                         "finished_at": time.strftime("%Y-%m-%d %H:%M:%S"),
                         "ok": ok,
+                        "stopped": stopped,
                         "options": opts,
                         "method": shred.describe(opts),
                         "disks": results,
                     }
                 }
             )
-            self.set_stage("shred_done", "all drives wiped" if ok else "errors, see log")
-            self.send("cmd_done", id=cid, rc=0 if ok else 1, error=None if ok else "one or more drives failed")
+            if ok:
+                self.set_stage("shred_done", "all drives wiped")
+                self.send("cmd_done", id=cid, rc=0, error=None)
+            elif stopped:
+                self.set_stage("shred_done", "stopped, drives only partly wiped")
+                self.send("cmd_done", id=cid, rc=1, error="stopped")
+            else:
+                self.set_stage("shred_done", "errors, see log")
+                self.send("cmd_done", id=cid, rc=1, error="one or more drives failed")
             if msg.get("shutdown"):
                 if ok:
                     self.set_stage("shutting_down", "after shred")
                     time.sleep(3)
                     shred.power_off()
                 else:
-                    out("not shutting down because the shred had errors")
+                    out("not shutting down because the wipe did not complete")
         finally:
             self.busy.release()
+
+    def _cmd_stop_shred(self, msg):
+        if not self.busy.locked():
+            self.send("cmd_done", id=msg["id"], rc=None, error="no wipe running")
+            return
+        self.shred_stop.set()
+        self.send(
+            "cmd_output",
+            id=msg["id"],
+            text="stopping the wipe; a running built-in SSD erase finishes first\n",
+        )
+        self.send("cmd_done", id=msg["id"], rc=0, error=None)
 
     def _cmd_power(self, msg, reboot):
         self.set_stage("shutting_down", "reboot" if reboot else "power off")
@@ -247,21 +275,22 @@ class Client:
     # ------------------------------------------------------------ connection
 
     def resolve_server(self):
+        """Server addresses to try, best first: [(host, port)]."""
+        configured = (self.cfg.host, self.cfg.port)
         if self.cfg.discovery:
             log.info("looking for the server on the network (mDNS and broadcast, %g s)", self.cfg.discovery_timeout)
-            found = discovery.discover(self.cfg.discovery_timeout)
+            found = discovery.discover_all(self.cfg.discovery_timeout)
             if found:
-                log.info("server found at %s:%d", *found)
-                return found
-            log.info("server not announced on this network, using configured address %s:%d", self.cfg.host, self.cfg.port)
-        return self.cfg.host, self.cfg.port
+                return found + ([configured] if configured not in found and self.cfg.host else [])
+            log.info("server not announced on this network, using configured address %s:%d", *configured)
+        return [configured]
 
     async def run(self):
         from websockets.asyncio.client import connect
 
         self.loop = asyncio.get_running_loop()
         self.queue = asyncio.Queue()
-        started = False
+        self.started = False
         attempt = 0
         while True:
             attempt += 1
@@ -273,56 +302,70 @@ class Client:
             if attempt == 1:
                 await self.loop.run_in_executor(None, wait_for_network, 60)
             step("Find server")
-            host, port = await self.loop.run_in_executor(None, self.resolve_server)
-            url = f"ws://{host}:{port}/ws"
-            try:
-                step("Connect to server")
+            candidates = await self.loop.run_in_executor(None, self.resolve_server)
+            step("Connect to server")
+            for host, port in candidates:
+                url = f"ws://{host}:{port}/ws"
                 log.info("connecting to %s (attempt %d)", url, attempt)
-                async with connect(url, proxy=None, open_timeout=10, ping_interval=10, ping_timeout=20, max_size=2**24) as ws:
-                    await ws.send(
-                        protocol.encode(
-                            "hello",
-                            serial=self.serial,
-                            hostname=system.network_identity()["hostname"],
-                            version=__version__,
-                            protocol=protocol.PROTOCOL_VERSION,
-                            token=self.cfg.token,
-                        )
-                    )
-                    reply = protocol.decode(await asyncio.wait_for(ws.recv(), 15))
-                    if reply["type"] == "reject":
-                        log.error("server rejected us: %s", reply.get("reason"))
-                        await asyncio.sleep(max(30, self.cfg.retry_interval))
-                        continue
-                    log.info("registered with server as %s", self.serial)
-                    srv = reply.get("version")
-                    if versions.compare(srv, __version__) not in (None, 0):
-                        log.warning(
-                            "server runs %s, this client %s; update the %s",
-                            srv,
-                            __version__,
-                            "client" if versions.compare(srv, __version__) > 0 else "server",
-                        )
-                    attempt = 0
-                    self.ws = ws
-                    self.queue = asyncio.Queue()
-                    # Resend everything we have; the server may have restarted
-                    with self.lock:
-                        snapshot = dict(self.report)
-                    if snapshot:
-                        await ws.send(protocol.encode("report", data=snapshot, full=True))
-                    await ws.send(protocol.encode("stage", stage=self.stage[0], detail=self.stage[1], progress=self.stage[2]))
-                    if not started:
-                        started = True
-                        step("Hardware checks")
-                        self.start_checks()
-                    await self._pump(ws)
-            except Exception as exc:
-                log.warning("connection to %s failed: %s", url, exc or type(exc).__name__)
-            finally:
-                self.ws = None
+                try:
+                    ws = await connect(url, proxy=None, open_timeout=10, ping_interval=10, ping_timeout=20, max_size=2**24)
+                except Exception as exc:
+                    # not reachable this way: try the next address
+                    log.warning("connection to %s failed: %s", url, exc or type(exc).__name__)
+                    continue
+                try:
+                    async with ws:
+                        if await self._session(ws):
+                            attempt = 0
+                except Exception as exc:
+                    log.warning("connection to %s ended: %s", url, exc or type(exc).__name__)
+                finally:
+                    self.ws = None
+                break
             log.info("retrying in %g s", self.cfg.retry_interval)
             await asyncio.sleep(self.cfg.retry_interval)
+
+    async def _session(self, ws):
+        """Register with the server and serve commands until the connection
+        ends. Returns False if the server rejected this client."""
+        await ws.send(
+            protocol.encode(
+                "hello",
+                serial=self.serial,
+                hostname=system.network_identity()["hostname"],
+                version=__version__,
+                protocol=protocol.PROTOCOL_VERSION,
+                token=self.cfg.token,
+            )
+        )
+        reply = protocol.decode(await asyncio.wait_for(ws.recv(), 15))
+        if reply["type"] == "reject":
+            log.error("server rejected us: %s", reply.get("reason"))
+            await asyncio.sleep(max(30, self.cfg.retry_interval))
+            return False
+        log.info("registered with server as %s", self.serial)
+        srv = reply.get("version")
+        if versions.compare(srv, __version__) not in (None, 0):
+            log.warning(
+                "server runs %s, this client %s; update the %s",
+                srv,
+                __version__,
+                "client" if versions.compare(srv, __version__) > 0 else "server",
+            )
+        self.ws = ws
+        self.queue = asyncio.Queue()
+        # Resend everything we have; the server may have restarted
+        with self.lock:
+            snapshot = dict(self.report)
+        if snapshot:
+            await ws.send(protocol.encode("report", data=snapshot, full=True))
+        await ws.send(protocol.encode("stage", stage=self.stage[0], detail=self.stage[1], progress=self.stage[2]))
+        if not self.started:
+            self.started = True
+            step("Hardware checks")
+            self.start_checks()
+        await self._pump(ws)
+        return True
 
     async def _pump(self, ws):
         async def sender():

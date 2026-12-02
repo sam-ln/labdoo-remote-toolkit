@@ -17,6 +17,7 @@ from sample_report import SAMPLE  # noqa: E402
 class FakeBackend:
     def __init__(self):
         self.progress = {"WIPING": 0.42}
+        self.stages = {"WIPING": "shredding", "PF0ABCDE": "done"}
         self.sent = []
 
     def online(self):
@@ -43,7 +44,7 @@ def app():
     return QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
 
 
-def test_main_window(app, tmp_path):
+def test_main_window(app, tmp_path, monkeypatch):
     db = Database(str(tmp_path / "d.sqlite3"))
     db.touch("PF0ABCDE", "h", "10.0.0.5")
     db.update_report("PF0ABCDE", copy.deepcopy(SAMPLE))
@@ -80,6 +81,21 @@ def test_main_window(app, tmp_path):
     cpu = next(r for r in w.detail.findChildren(gui.ExpandableRow) if r.key == "info:Hardware:CPU" and r.isVisibleTo(w))
     assert cpu.box.isVisibleTo(cpu)
     assert any(r.key == "test:drives" for r in w.detail.findChildren(gui.ExpandableRow))
+
+    # "Stop wipe" replaces "Wipe drives…" while the selected laptop wipes
+    def select(serial):
+        for row in range(w.proxy.rowCount()):
+            if w.model.serial_at(w.proxy.mapToSource(w.proxy.index(row, 0)).row()) == serial:
+                w.table.selectRow(row)
+        app.processEvents()
+
+    select("WIPING")
+    assert w.btn_stop.isVisibleTo(w) and not w.btn_shred.isVisibleTo(w)
+    monkeypatch.setattr(gui.QMessageBox, "exec", lambda self: gui.QMessageBox.Yes)
+    w.do_stop_shred()
+    assert backend.sent[-1][:2] == ("WIPING", "stop_shred")
+    select("PF0ABCDE")
+    assert w.btn_shred.isVisibleTo(w) and not w.btn_stop.isVisibleTo(w)
 
 
 def test_shred_dialog(app):
