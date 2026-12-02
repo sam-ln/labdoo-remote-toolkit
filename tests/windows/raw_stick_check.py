@@ -1,7 +1,9 @@
-"""Windows check of writing the client config to a directly written stick.
+"""Windows check of flashing a stick and writing the client config.
 
 Run as administrator with the number of a scratch disk (e.g. an attached
-VHD) and a Labtix ISO. THE DISK IS OVERWRITTEN.
+VHD) and a Labtix ISO. THE DISK IS OVERWRITTEN. Covers the server's
+"Flash image" step (direct write and Ventoy, which is downloaded) and the
+"Configure client" step on both.
 
     python tests/windows/raw_stick_check.py DISK_NUMBER path\\to\\labtix.iso
 """
@@ -15,7 +17,7 @@ import time
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "..", "src"))
 
 from labdoo_rtk.common import configslot  # noqa: E402
-from labdoo_rtk.server import clientconfig, stick  # noqa: E402
+from labdoo_rtk.server import clientconfig, flash, stick  # noqa: E402
 
 CHUNK = 4 * 1024 * 1024
 
@@ -30,15 +32,16 @@ def main():
     size = os.path.getsize(iso)
     assert stick.is_admin(), "must run as administrator"
 
-    print(f"writing {iso} ({size} bytes) to {dev}")
-    with open(iso, "rb") as src, open(dev, "r+b", buffering=0) as dst:
-        while True:
-            buf = src.read(CHUNK)
-            if not buf:
-                break
-            if len(buf) % 512:
-                buf += b"\0" * (512 - len(buf) % 512)
-            dst.write(buf)
+    disk = flash.Disk(dev, disk_no, "scratch disk", int(ps(f"(Get-Disk -Number {disk_no}).Size").strip()))
+    print(f"flashing {iso} ({size} bytes) to {disk.describe()}")
+    last = {}
+
+    def progress(phase, f):
+        if f is not None and f - last.get(phase, -1) >= 0.25:
+            last[phase] = f
+            print(f"  {phase} {f * 100:.0f}%")
+
+    flash.write_image(iso, disk, progress)
     ps("Update-HostStorageCache")
     time.sleep(5)
     print("partitions/volumes Windows sees now:")
@@ -88,7 +91,20 @@ def main():
     assert stick.probe_iso(copy).current == ini
     print("ISO file:", stick.probe_iso(copy).describe())
 
-    print("USB disk listing runs:", stick._usb_disks())
+    print("USB disk listing runs:", stick._usb_disks(), flash.usb_disks())
+
+    # Ventoy on the same disk
+    tool = flash.ventoy_cached() or flash.fetch_ventoy()
+    print("Ventoy tool:", tool)
+    on_stick = flash.ventoy_flash(tool, iso, disk, progress, usb_check=False)
+    print("ISO copied to", on_stick)
+    v = stick.probe_iso(on_stick)
+    assert v is not None and v.usable, "ISO on the Ventoy partition not usable"
+    stick.write(v, ini)
+    assert stick.probe_iso(on_stick).current == ini
+    found = [t.path for t in stick.discover()]
+    print("discover():", found)
+    assert any(os.path.normcase(p) == os.path.normcase(on_stick) for p in found), "Ventoy ISO not discovered"
     print("OK")
 
 

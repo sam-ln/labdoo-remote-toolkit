@@ -6,6 +6,8 @@ import sqlite3
 import threading
 import time
 
+from . import export
+
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS devices (
     serial       TEXT PRIMARY KEY,
@@ -41,7 +43,7 @@ def merge(dst, src):
 
 
 class Database:
-    def __init__(self, path):
+    def __init__(self, path, export_dir=None):
         d = os.path.dirname(path)
         if d:
             os.makedirs(d, exist_ok=True)
@@ -49,9 +51,25 @@ class Database:
         self.lock = threading.RLock()
         self.conn = sqlite3.connect(path, check_same_thread=False)
         self.conn.row_factory = sqlite3.Row
+        self.export_dir = export_dir
         with self.lock:
+            # WAL lets other programs read while the server writes
+            try:
+                self.conn.execute("PRAGMA journal_mode=WAL")
+            except sqlite3.DatabaseError:
+                pass
             self.conn.executescript(SCHEMA)
             self.conn.commit()
+
+    def _export(self, serial):
+        if self.export_dir:
+            export.write(self.export_dir, self.get(serial))
+
+    def export_all(self):
+        """Write the JSON files of all devices (e.g. on first start)."""
+        if self.export_dir:
+            for d in self.all():
+                export.write(self.export_dir, d)
 
     def _row(self, row):
         if row is None:
@@ -79,6 +97,7 @@ class Database:
                 (serial, hostname, ip, now, now),
             )
             self.conn.commit()
+        self._export(serial)
 
     def set_stage(self, serial, stage, detail):
         with self.lock:
@@ -87,11 +106,13 @@ class Database:
                 (stage, detail, time.time(), serial),
             )
             self.conn.commit()
+        self._export(serial)
 
     def mark_lost(self, serial, stage):
         with self.lock:
             self.conn.execute("UPDATE devices SET lost_during=? WHERE serial=?", (stage, serial))
             self.conn.commit()
+        self._export(serial)
 
     def update_report(self, serial, part, replace=False):
         with self.lock:
@@ -108,7 +129,8 @@ class Database:
                 (json.dumps(new, default=str), time.time(), serial),
             )
             self.conn.commit()
-            return new
+        self._export(serial)
+        return new
 
     def get(self, serial):
         with self.lock:
@@ -124,6 +146,7 @@ class Database:
             self.conn.execute("DELETE FROM devices WHERE serial=?", (serial,))
             self.conn.execute("DELETE FROM commands WHERE serial=?", (serial,))
             self.conn.commit()
+        export.remove(self.export_dir, serial)
 
     # commands
 

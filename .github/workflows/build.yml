@@ -238,7 +238,7 @@ jobs:
         shell: pwsh
         run: |
           $vhd = Join-Path $env:RUNNER_TEMP "stick.vhd"
-          "create vdisk file=`"$vhd`" maximum=2048 type=expandable`nselect vdisk file=`"$vhd`"`nattach vdisk" | Out-File -Encoding ascii dp.txt
+          "create vdisk file=`"$vhd`" maximum=4096 type=expandable`nselect vdisk file=`"$vhd`"`nattach vdisk" | Out-File -Encoding ascii dp.txt
           diskpart /s dp.txt
           Start-Sleep -Seconds 3
           $n = (Get-DiskImage -ImagePath $vhd | Get-Disk).Number

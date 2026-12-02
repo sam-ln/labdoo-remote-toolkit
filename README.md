@@ -51,17 +51,20 @@ See the releases page.
 
 ### Server
 
-Start the exe. On first start it creates `labdoo-server.ini` in `%APPDATA%\LabdooRTK\` (Linux: `~/.config/labdoo-rtk/`) with a random access token and opens "Configure USB stick". A `labdoo-server.ini` next to the exe is used instead if present.
+Start the exe. On first start it creates `labdoo-server.ini` in `%APPDATA%\LabdooRTK\` (Linux: `~/.config/labdoo-rtk/`) with a random access token and opens the USB stick dialog. A `labdoo-server.ini` next to the exe is used instead if present.
 
 Allow the server through the Windows firewall (TCP 47810 incoming).
 
 ### USB stick
 
-1. Download `Labtix_*_labdoo-rtk-*.iso` from the release.
-2. Put it on a USB stick: copy it to a Ventoy stick, or write it directly (Etcher, Rufus in DD mode, `dd`).
-3. Plug the stick into the server machine, open "Configure USB stick" in the server, enter the Wi-Fi name and password and press "Write to selected".
+Plug the stick into the server machine and open "USB stick…". Flashing needs administrator rights (Linux: root); the dialog offers "Restart as administrator".
 
-The server finds ISO files on mounted drives (Ventoy) and USB sticks the ISO was written to directly. Writing to a directly written stick needs administrator rights; the dialog offers "Restart as administrator". An ISO file can also be configured before it goes onto a stick ("Add ISO file").
+1. Flash image. Choose the image: download the Labtix ISO matching the server version from the GitHub releases (tag `v0.5` or `v0.5.0`), or pick an ISO file. Choose the method: write it directly to the stick, or install Ventoy and copy the ISO onto it. Ventoy is not bundled; it is downloaded from github.com/ventoy/Ventoy when first needed, after asking. Only USB disks are listed, never the system disk, and the stick is erased only after confirming. A direct write is read back and compared.
+2. Configure client. Enter the Wi-Fi name and password, select the stick and press "Write configuration".
+
+Under "Advanced" are the server address used when discovery fails, port, stress test duration, token, "Configure an ISO file…" (before it goes onto a stick) and "Save as labdoo-client.ini…".
+
+Sticks prepared elsewhere (Etcher, Rufus in DD mode, `dd`, an existing Ventoy stick with the ISO copied on) work too: they show up in step 2.
 
 Laptops boot the stick with "Labdoo Remote Toolkit (load to RAM)", the default entry. The whole ISO including the configuration is copied to RAM, so the stick can be pulled once the desktop appears and used on the next laptop.
 
@@ -74,6 +77,16 @@ The ISO contains a fixed-size file `/boot/labdoo-rtk/client.ini`. The server ove
 1. that file from the ISO (`/live/to-ram/boot/labdoo-rtk/client.ini` after booting to RAM)
 2. `labdoo-client.ini` on the Ventoy or FAT partition of the stick ("Save as labdoo-client.ini" in the server)
 3. `/etc/labdoo-rtk/labdoo-client.ini`
+
+### Data for other programs
+
+Everything the laptops report is kept in the app data folder (`%APPDATA%\LabdooRTK\`, Linux: `~/.config/labdoo-rtk/`):
+
+- `devices\<serial>.json`: one file per laptop, rewritten on every change. Contains the raw report, the test results, status, IP and dates. Files are replaced atomically, so readers never see a half written file.
+- `devices.sqlite3`: the same data plus the command history (WAL mode, can be read while the server runs).
+- `images\` and `ventoy\`: downloaded ISOs and Ventoy.
+
+`export_dir` in `labdoo-server.ini` moves the JSON folder; empty turns it off. File > "Open data folder" opens the folder.
 
 ### Log on the laptop
 
@@ -92,7 +105,7 @@ The client uses connman for Wi-Fi and never starts its own wpa_supplicant.
 `packaging/labtix/build-iso.sh` takes the Labtix ISO from the Labdoo FTP (https://ftp.labdoo.org/download/install-disk/Labtix/), adds the client, bluez and nvme-cli, the empty configuration file, and a default boot entry that boots with `toram` after 5 seconds.
 
 ```
-sudo packaging/labtix/build-iso.sh Labtix_3.01.iso labdoo-rtk-client-0.4.0-linux-x86_64.tar.gz Labtix_3.01_labdoo-rtk.iso [labdoo-client.ini]
+sudo packaging/labtix/build-iso.sh Labtix_3.01.iso labdoo-rtk-client-0.5.0-linux-x86_64.tar.gz Labtix_3.01_labdoo-rtk.iso [labdoo-client.ini]
 ```
 
 CI downloads the newest Labtix from the FTP, builds the ISO and attaches it to the release on `v*` tags.

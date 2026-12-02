@@ -1,0 +1,111 @@
+import hashlib
+import io
+import os
+import pathlib
+import tarfile
+import urllib.error
+import zipfile
+
+import pytest
+
+from labdoo_rtk.server import flash
+
+
+def test_release_tags():
+    assert flash.release_tags("0.5.0") == ["v0.5.0", "v0.5"]
+    assert flash.release_tags("0.10.0") == ["v0.10.0", "v0.10"]
+    assert flash.release_tags("1.2.3") == ["v1.2.3"]
+
+
+ISO = {"name": "Labtix_3.01_labdoo-rtk-0.5.0.iso", "browser_download_url": "u", "size": 1}
+REL = {"assets": [{"name": "labdoo-rtk-server-0.5.0-windows-x64.exe"}, {"name": "Labtix_3.01_labdoo-rtk-0.4.0.iso"}, ISO]}
+
+
+def test_find_release_iso():
+    asked = []
+
+    def get_json(url):
+        asked.append(url.rsplit("/", 1)[1])
+        if url.endswith("v0.5.0"):
+            raise urllib.error.HTTPError(url, 404, "Not Found", {}, None)
+        return REL
+
+    assert flash.find_release_iso("0.5.0", get_json) == ("v0.5", ISO)
+    assert asked == ["v0.5.0", "v0.5"]
+
+    def none(url):
+        raise urllib.error.HTTPError(url, 404, "Not Found", {}, None)
+
+    with pytest.raises(flash.FlashError, match="no release found for version 0.5.0"):
+        flash.find_release_iso("0.5.0", none)
+    with pytest.raises(flash.FlashError, match="no Labtix ISO"):
+        flash.find_release_iso("0.6.0", lambda url: REL)
+
+
+def test_download_checksum_and_cache(tmp_path):
+    src = tmp_path / "src.bin"
+    data = os.urandom(3 * 1024 * 1024 + 17)
+    src.write_bytes(data)
+    url = pathlib.Path(src).as_uri()
+    sha = hashlib.sha256(data).hexdigest()
+    dest = str(tmp_path / "out.iso")
+    prog = []
+    assert flash.download(url, dest, len(data), sha, prog.append) == dest
+    assert open(dest, "rb").read() == data and prog[-1] == 1.0
+    src.write_bytes(b"changed")  # cached copy is used, source not read again
+    assert flash.download(url, dest, len(data), sha) == dest
+    with pytest.raises(flash.FlashError, match="checksum"):
+        flash.download(url, str(tmp_path / "x.iso"), None, sha)
+    assert not os.path.exists(str(tmp_path / "x.iso.part"))
+    with pytest.raises(flash.Cancelled):
+        src.write_bytes(data)
+        flash.download(url, str(tmp_path / "y.iso"), cancel=lambda: True)
+
+
+def test_write_image_to_file(tmp_path):
+    iso = tmp_path / "a.iso"
+    iso.write_bytes(os.urandom(5 * 1024 * 1024 + 100))  # not sector aligned
+    target = tmp_path / "disk"
+    target.write_bytes(b"\xff" * (8 * 1024 * 1024))
+    disk = flash.Disk(str(target), -1, "test", 8 * 1024 * 1024)
+    phases = set()
+    flash.write_image(str(iso), disk, lambda p, f: phases.add(p), prepare=False)
+    assert phases == {"writing", "verifying"}
+    written = target.read_bytes()
+    assert written[: iso.stat().st_size] == iso.read_bytes()
+    assert written[iso.stat().st_size : iso.stat().st_size + 412] == b"\0" * 412  # padded to 512
+    with pytest.raises(flash.FlashError, match="too small"):
+        flash.write_image(str(iso), flash.Disk(str(target), -1, "t", 1024), prepare=False)
+
+
+def test_ventoy_asset_and_checksums(monkeypatch):
+    rel = {"assets": [{"name": "ventoy-1.1.05-livecd.iso"}, {"name": "ventoy-1.1.05-windows.zip"}, {"name": "ventoy-1.1.05-linux.tar.gz"}]}
+    monkeypatch.setattr(flash, "IS_WINDOWS", True)
+    assert flash.ventoy_asset(rel)["name"] == "ventoy-1.1.05-windows.zip"
+    monkeypatch.setattr(flash, "IS_WINDOWS", False)
+    assert flash.ventoy_asset(rel)["name"] == "ventoy-1.1.05-linux.tar.gz"
+    h = "a" * 64
+    assert flash.parse_sha256_list(f"{h}  ventoy-1.1.05-linux.tar.gz\njunk\n") == {"ventoy-1.1.05-linux.tar.gz": h}
+
+
+def test_unpack_rejects_unsafe_paths(tmp_path):
+    z = tmp_path / "bad.zip"
+    with zipfile.ZipFile(z, "w") as f:
+        f.writestr("../evil.txt", "x")
+    with pytest.raises(flash.FlashError):
+        flash.unpack(str(z), str(tmp_path / "out"))
+    t = tmp_path / "ok.tar.gz"
+    with tarfile.open(t, "w:gz") as f:
+        info = tarfile.TarInfo("ventoy-1.0/Ventoy2Disk.sh")
+        body = b"echo hi\n"
+        info.size = len(body)
+        info.mode = 0o755
+        f.addfile(info, io.BytesIO(body))
+    flash.unpack(str(t), str(tmp_path / "out"))
+    assert (tmp_path / "out" / "ventoy-1.0" / "Ventoy2Disk.sh").read_bytes() == b"echo hi\n"
+
+
+def test_disk_describe():
+    d = flash.Disk(r"\\.\PhysicalDrive2", 2, "SanDisk Ultra", 32_000_000_000)
+    assert d.describe() == "disk 2: SanDisk Ultra, 32.0 GB" and not d.looks_like_hdd
+    assert flash.Disk("/dev/sdc", -1, "", 1_000_000_000_000).looks_like_hdd

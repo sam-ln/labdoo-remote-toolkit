@@ -40,7 +40,8 @@ def main(argv=None):
     app = QApplication(sys.argv if argv is None else ["labdoo-rtk-server"] + list(argv))
     app.setApplicationName("Labdoo Remote Toolkit Server")
 
-    db = Database(cfg.db_path)
+    db = Database(cfg.db_path, cfg.export_dir)
+    db.export_all()
     bridge = Bridge()
     backend = Backend(cfg, db, bridge.notify)
     try:
