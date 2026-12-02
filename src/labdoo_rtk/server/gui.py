@@ -66,6 +66,7 @@ from PySide6.QtWidgets import (
 )
 
 from .. import __version__
+from ..common import version as versions
 from ..common.discovery import local_ipv4_addresses
 from . import clientconfig, flash, present, stick
 from . import config as server_config
@@ -470,7 +471,7 @@ class DetailPanel(QWidget):
         if sig == self.signature:
             return  # only the progress changed, keep the widgets
         self.signature = sig
-        model = (dev.get("report") or {}).get("system", {}).get("model")
+        model = ((dev.get("report") or {}).get("system") or {}).get("model")
         self.title.setText(f"{model or 'Unknown model'}  ·  {dev['serial']}")
         bars = (self.info_scroll.verticalScrollBar().value(), self.tests_scroll.verticalScrollBar().value())
 
@@ -1202,6 +1203,10 @@ class MainWindow(QMainWindow):
 
         self._menu()
         self.server_label = QLabel()
+        self.version_label = QLabel()
+        self.version_label.setStyleSheet("color: #b9770e")
+        self.version_label.hide()
+        self.statusBar().addPermanentWidget(self.version_label)
         self.statusBar().addPermanentWidget(self.server_label)
 
         self.table.selectionModel().selectionChanged.connect(self._selection_changed)
@@ -1283,11 +1288,20 @@ class MainWindow(QMainWindow):
             self._pending_reload = True
             QTimer.singleShot(300, self._do_reload)
 
+    def _check_client_version(self, serial, client_version):
+        """Subtle hint when a client is newer than this server."""
+        if versions.compare(client_version, __version__) == 1:
+            self.version_label.setText(f"⚠ {serial} runs client {client_version}, this server {__version__} is outdated")
+            self.version_label.setToolTip("Download the matching server from the releases page.")
+            self.version_label.show()
+
     def _do_reload(self):
         self._pending_reload = False
         self.reload()
 
     def on_event(self, kind, serial, payload):
+        if kind == "online":
+            self._check_client_version(serial, (payload or {}).get("version"))
         if kind == "command_output":
             if serial == self.current:
                 cur = self.detail.log.textCursor()

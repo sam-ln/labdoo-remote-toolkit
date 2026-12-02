@@ -1,0 +1,23 @@
+<!doctype html>
+<html>
+<head>
+  <meta charset="utf-8">
+  <link rel="stylesheet" href="common.css">
+  <link rel="stylesheet" href="popup.css">
+</head>
+<body>
+  <header>
+    <strong>Labdoo RTK</strong>
+    <input id="search" type="search" placeholder="Search serial or model" autocomplete="off">
+  </header>
+  <div id="message" hidden></div>
+  <ul id="list"></ul>
+  <div id="results" hidden></div>
+  <footer>
+    <button id="defaults" type="button">Default values…</button>
+    <button id="save" type="button" title="Store the values of this form as defaults">Save form as defaults</button>
+    <span id="version" class="muted"></span>
+  </footer>
+  <script src="popup.js"></script>
+</body>
+</html>

@@ -46,6 +46,7 @@ See the releases page.
 - `labdoo-rtk-client-*-linux-x86_64.tar.gz` client for 64-bit antiX
 - `labdoo-rtk-client-*-linux-i686.tar.gz` client for 32-bit antiX
 - `Labtix_*_labdoo-rtk-*.iso` Labtix with the client installed, boots to RAM
+- `labdoo-rtk-firefox-*.xpi` Firefox extension that fills the Labdoo form
 
 ## Setup
 
@@ -81,6 +82,22 @@ The ISO contains a fixed-size file `/boot/labdoo-rtk/client.ini`. The server ove
 ### Data
 
 Everything the laptops report is kept in `devices.sqlite3` in the app data folder (`%APPDATA%\LabdooRTK\`, Linux: `~/.config/labdoo-rtk/`), together with the command history. The database uses WAL mode, so other programs can read it while the server runs. Downloaded ISOs and Ventoy are kept in `images\` and `ventoy\` there. File > "Open data folder" opens the folder.
+
+### Firefox extension
+
+The extension copies a laptop's data into the "Dootronic erstellen" form on platform.labdoo.org. Open the form, click the toolbar button and pick the laptop from the list.
+
+It fills Modell, Seriennummer, Gerätetyp, CPU Taktung, Anzahl Kerne, RAM, Festplatte, Batterielaufzeit (the server's runtime estimate), Volt and Amp-Stunden. For a wiped laptop, Aktuelles Betriebssystem is set to `none` and "Data has been securely wiped." is added to the Technical notes; otherwise Aktuelles Betriebssystem stays empty.
+
+Every other field except the photo can have a default value (Add-ons > Labdoo RTK > Options). The quickest way to set them is to fill one form by hand and press "Save form as defaults" in the toolbar popup. For search fields like Ursprungsgruppe, Manager or "Änderungen auch durch", the extension types the name, waits for the results and picks the matching entry, so the field ends up as `Name (id)`. If there is no result or more than one match, the field is marked in the summary and has to be picked by hand.
+
+Firefox cannot read files, so the server installs a small helper (`firefox\` in the app data folder) and registers it with Firefox every time it starts. The helper only reads the database. Start the server once on the computer before using the extension.
+
+Unsigned extensions only stay installed in Firefox Developer Edition, Nightly or ESR with `xpinstall.signatures.required` set to `false`; regular Firefox can load them until the next restart via `about:debugging`. When the repository has `AMO_JWT_ISSUER` and `AMO_JWT_SECRET` secrets (an addons.mozilla.org API key), tagged builds are signed as an unlisted add-on and install everywhere.
+
+### Versions
+
+Server, client and extension can run different versions. Unknown fields are ignored and missing ones are left empty. The device details show the client version and note when it is older than the server. When a client is newer than the server, the status bar says so. The extension popup notes when it is older than the server.
 
 ### Log on the laptop
 
@@ -129,7 +146,7 @@ Python 3.9 or newer. The client needs root for serial number, SMART and shred.
 
 ## Build
 
-GitHub Actions (`.github/workflows/build.yml`) runs the tests and builds the client and server binaries on every push. The Labtix ISO is built on `main`, on tags and on manual runs. Pushing a `v*` tag creates a draft release with the binaries and the Labtix ISO attached. The Linux client is built in a Debian 11 container so it runs on antiX 21 and newer.
+GitHub Actions (`.github/workflows/build.yml`) runs the tests and builds the client and server binaries on every push. The Labtix ISO is built on `main`, on tags and on manual runs. Pushing a `v*` tag creates a draft release with the binaries, the Firefox extension and the Labtix ISO attached. The Linux client is built in a Debian 11 container so it runs on antiX 21 and newer.
 
 A manual run (Actions, build, Run workflow) can also write the ISO to a virtual disk on Windows and configure it through the raw device like the server does (`stick_test`).
 

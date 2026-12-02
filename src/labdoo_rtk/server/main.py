@@ -41,6 +41,12 @@ def main(argv=None):
     app.setApplicationName("Labdoo Remote Toolkit Server")
 
     db = Database(cfg.db_path)
+    try:
+        from . import firefox
+
+        firefox.register(cfg.db_path)
+    except Exception:  # the extension is optional, never block the server
+        logging.exception("could not register the Firefox helper")
     bridge = Bridge()
     backend = Backend(cfg, db, bridge.notify)
     try:

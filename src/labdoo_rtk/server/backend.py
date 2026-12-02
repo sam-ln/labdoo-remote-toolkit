@@ -12,6 +12,7 @@ import threading
 import time
 import uuid
 
+from .. import __version__
 from ..common import protocol
 from ..common.discovery import Advertiser
 
@@ -138,16 +139,27 @@ class Backend:
                 await old.close()
             self.clients[serial] = ws
             self.db.touch(serial, hello.get("hostname"), peer)
-            await ws.send(protocol.encode("welcome", server_time=time.time()))
-            log.info("%s connected from %s", serial, peer)
-            self.notify("online", serial, {"ip": peer})
+            client_version = hello.get("version")
+            if client_version:
+                self.db.update_report(serial, {"client_version": str(client_version)})
+            await ws.send(
+                protocol.encode(
+                    "welcome", server_time=time.time(), version=__version__, protocol=protocol.PROTOCOL_VERSION
+                )
+            )
+            log.info("%s connected from %s (client %s)", serial, peer, client_version or "unknown")
+            self.notify("online", serial, {"ip": peer, "version": client_version})
 
             async for raw in ws:
                 try:
                     msg = protocol.decode(raw)
                 except ValueError:
                     continue
-                self._dispatch(serial, msg)
+                try:
+                    self._dispatch(serial, msg)
+                except Exception:
+                    # unexpected content from another client version: skip the message
+                    log.exception("%s: could not handle %s message", serial, msg.get("type"))
         except Exception as exc:
             log.info("connection %s (%s) ended: %s", serial, peer, exc)
         finally:

@@ -1,9 +1,36 @@
 """Turn a stored device report into what the GUI shows: the status line,
 the information rows, the test results and the CSV export."""
 
+import functools
+import logging
 import time
 
+from .. import __version__
 from ..common import batteryeval
+from ..common import version as versions
+
+log = logging.getLogger(__name__)
+UNREADABLE = "data not readable (different version?)"
+
+
+def _safe(fallback):
+    """Data written by an older or newer client may look different. Show
+    what is possible instead of failing; fallback(dev, *args) is used
+    when the normal path raises."""
+
+    def wrap(fn):
+        @functools.wraps(fn)
+        def inner(dev, *args, **kw):
+            try:
+                return fn(dev, *args, **kw)
+            except Exception:
+                log.exception("%s failed for %s", fn.__name__, (dev or {}).get("serial"))
+                return fallback(dev, *args, **kw)
+
+        return inner
+
+    return wrap
+
 
 # test states
 PASS, FAIL, WARN, RUNNING, MISSING, NA = "pass", "fail", "warn", "running", "missing", "na"
@@ -93,7 +120,7 @@ def _drives_test(dev, online):
     for d in disks:
         s = d.get("smart") or {}
         v = s.get("verdict") or "unavailable"
-        n = d["name"]
+        n = d.get("name") or "disk"
         details += [
             (n, _join(d.get("size"), d.get("type"), d.get("model"))),
             (f"{n} SMART", v),
@@ -142,7 +169,7 @@ def _battery_test(dev, online):
     state, summaries, details = PASS, [], []
     for b in bats:
         verdict, reasons = battery_verdict(b)
-        p = b["name"] + " " if len(bats) > 1 else ""
+        p = (b.get("name") or "battery") + " " if len(bats) > 1 else ""
         if verdict != "ok":
             state = FAIL
             summaries.append(p + verdict + ": " + "; ".join(reasons))
@@ -247,6 +274,7 @@ def _stress_test(dev, online):
     return _test("stress", name, state, summary, details)
 
 
+@_safe(lambda dev, *a, **k: [])
 def tests(dev, online):
     return [
         _drives_test(dev, online),
@@ -268,6 +296,7 @@ def test_counts(results):
     )
 
 
+@_safe(lambda dev, *a, **k: [UNREADABLE])
 def problems(dev):
     """Short list of failed tests, for tooltips and highlighting."""
     out = [f"{t['name']}: {t['summary']}" for t in tests(dev, False) if t["state"] in (FAIL, WARN)]
@@ -300,7 +329,8 @@ def status(dev, online, progress=None):
     shred = (dev.get("report") or {}).get("shred")
     shredding = online and stage == "shredding"
     if shredding:
-        text = "Wiping" + (f" {progress * 100:.0f} %" if progress is not None else "")
+        pct = progress if isinstance(progress, (int, float)) else None
+        text = "Wiping" + (f" {pct * 100:.0f} %" if pct is not None else "")
     elif not online:
         text = "offline"
         if dev.get("lost_during"):
@@ -333,6 +363,16 @@ def status(dev, online, progress=None):
     }
 
 
+@_safe(lambda dev, online, progress=None: {
+        "online": online,
+        "serial": dev["serial"],
+        "model": "",
+        "status": UNREADABLE,
+        "state": WARN,
+        "shredding": False,
+        "progress": None,
+        "added": dev.get("first_seen") or 0,
+    })
 def summary(dev, online, progress=None):
     """Values for the device list."""
     r = dev.get("report") or {}
@@ -361,6 +401,14 @@ def _gpu_text(gpu):
     return None
 
 
+def client_version_text(v):
+    if not v:
+        return None
+    n = versions.note(v, __version__)
+    return f"{v} ({n})" if n else str(v)
+
+
+@_safe(lambda dev, *a, **k: [("Device", [row("Serial number", dev["serial"]), row("Note", UNREADABLE)])])
 def info_sections(dev, online, progress=None):
     """List of (title, [row]) for the information tab."""
     r = dev.get("report") or {}
@@ -387,6 +435,7 @@ def info_sections(dev, online, progress=None):
         row("Status", status(dev, online, progress)["text"]),
         row("IP address", dev.get("ip")),
         row("Date added", fmt_time(dev.get("first_seen"))),
+        row("Client version", client_version_text(r.get("client_version"))),
     ]
 
     cpu_txt = None
@@ -415,7 +464,7 @@ def info_sections(dev, online, progress=None):
     batinfo = r.get("battery") or {}
     bats = present_batteries(r)
     for b in bats:
-        label = "Battery" + (f" {b['name']}" if len(bats) > 1 else "")
+        label = "Battery" + (f" {b.get('name') or ''}" if len(bats) > 1 else "")
         hardware.append(
             row(
                 label,
@@ -448,7 +497,7 @@ def info_sections(dev, online, progress=None):
             row(
                 "Storage",
                 st.get("internal_total") or ("none" if st.get("disks") is not None else None),
-                [(d["name"], _join(d.get("size"), d.get("type"), f"({d['model']})" if d.get("model") else None)) for d in internal_disks(r)],
+                [(d.get("name") or "disk", _join(d.get("size"), d.get("type"), f"({d['model']})" if d.get("model") else None)) for d in internal_disks(r)],
             )
         )
 
@@ -465,7 +514,7 @@ def info_sections(dev, online, progress=None):
                         _join("OK" if shred.get("ok") else "FAILED", shred.get("finished_at"), sep=", "),
                         [("Method", shred.get("method"))]
                         + [
-                            (d["disk"], _join("OK" if d.get("ok") else "FAILED", d.get("method"), sep=" - "))
+                            (d.get("disk") or "disk", _join("OK" if d.get("ok") else "FAILED", d.get("method"), sep=" - "))
                             for d in shred.get("disks") or []
                         ],
                     )
@@ -479,6 +528,7 @@ def info_sections(dev, online, progress=None):
 STATE_MARK = {PASS: "OK", FAIL: "FAILED", WARN: "WARNING", RUNNING: "running", MISSING: "not run", NA: "n/a"}
 
 
+@_safe(lambda dev, *a, **k: f"{dev['serial']}: {UNREADABLE}")
 def as_text(dev, online):
     lines = []
     for title, rows in info_sections(dev, online):
@@ -533,6 +583,7 @@ CSV_COLUMNS = [
 ]
 
 
+@_safe(lambda dev, *a, **k: {"serial": dev["serial"]})
 def csv_row(dev):
     r = dev.get("report") or {}
     system = r.get("system") or {}
