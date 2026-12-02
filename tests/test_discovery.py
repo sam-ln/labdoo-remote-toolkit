@@ -62,3 +62,35 @@ def test_client_tries_next_address(tmp_path, monkeypatch):
         time.sleep(0.1)
     assert be.is_online("DISCOTEST")
     be.stop()
+
+
+def test_rejected_by_discovered_server_falls_back_to_configured(tmp_path, monkeypatch):
+    """Another server in the network (different token) answers first; the
+    laptop goes on to the configured address and registers there."""
+    from labdoo_rtk.client import config, main as cmain
+    from labdoo_rtk.server.backend import Backend
+    from labdoo_rtk.server.db import Database
+
+    def server(port, token, name):
+        cfg = type("C", (), {"bind": "127.0.0.1", "port": port, "token": token, "advertise": False})
+        b = Backend(cfg, Database(str(tmp_path / f"{name}.sqlite3")), lambda *a: None)
+        b.start()
+        return b
+
+    other = server(47994, "someone-else", "other")
+    ours = server(47995, "tok", "ours")
+    cfg = config.load(str(tmp_path / "none.ini"))
+    cfg.host, cfg.port, cfg.token, cfg.discovery, cfg.wifi_ssid, cfg.retry_interval = "127.0.0.1", 47995, "tok", True, None, 1
+    monkeypatch.setattr(discovery, "discover_all", lambda t: [("127.0.0.1", 47994)])  # only the other one is announced
+    monkeypatch.setattr(cmain, "wait_for_network", lambda t: None)
+    monkeypatch.setattr(cmain.Client, "start_checks", lambda self: True)
+    c = cmain.Client(cfg)
+    c.serial = "FALLBACK1"
+    assert c.resolve_server() == [("127.0.0.1", 47994), ("127.0.0.1", 47995)]
+    threading.Thread(target=lambda: asyncio.run(c.run()), daemon=True).start()
+    end = time.monotonic() + 20
+    while time.monotonic() < end and not ours.is_online("FALLBACK1"):
+        time.sleep(0.1)
+    assert ours.is_online("FALLBACK1") and not other.is_online("FALLBACK1")
+    other.stop()
+    ours.stop()

@@ -44,6 +44,7 @@ class Client:
         self.server = None
         self._reported = set()
         self.started = False
+        self.registered = False
 
     # ------------------------------------------------------------ outgoing
 
@@ -333,30 +334,46 @@ class Client:
             candidates = await self.loop.run_in_executor(None, self.resolve_server)
             if first:
                 step("Connect to server")
+            # Try each address until one server accepts this laptop: the
+            # discovered ones (best first), then the configured one. A server
+            # that is unreachable, does not answer or rejects us (e.g. another
+            # server with a different token) only means: try the next one.
+            rejected = 0
             for host, port in candidates:
                 url = f"ws://{host}:{port}/ws"
                 log.info("connecting to %s (attempt %d)", url, attempt)
                 try:
                     ws = await connect(url, proxy=None, open_timeout=10, ping_interval=10, ping_timeout=20, max_size=2**24)
                 except Exception as exc:
-                    # not reachable this way: try the next address
                     log.warning("connection to %s failed: %s", url, exc or type(exc).__name__)
                     continue
+                self.registered = False
+                outcome = None
                 try:
                     async with ws:
-                        if await self._session(ws):
-                            attempt = 0
+                        outcome = await self._session(ws)
                 except Exception as exc:
-                    log.warning("connection to %s ended: %s", url, exc or type(exc).__name__)
+                    if self.registered:
+                        log.warning("connection to %s ended: %s", url, exc or type(exc).__name__)
+                    else:
+                        log.warning("no valid answer from %s: %s", url, exc or type(exc).__name__)
                 finally:
                     self.ws = None
-                break
+                if outcome == "rejected":
+                    rejected += 1
+                if self.registered:
+                    attempt = 0
+                    break  # this server accepted us; reconnect to it first next time
+            if rejected and rejected == len(candidates):
+                # every server rejected the token: no point in hammering them
+                await asyncio.sleep(max(30, self.cfg.retry_interval))
             log.debug("retrying in %g s", self.cfg.retry_interval)
             await asyncio.sleep(self.cfg.retry_interval)
 
     async def _session(self, ws):
         """Register with the server and serve commands until the connection
-        ends. Returns False if the server rejected this client."""
+        ends. Returns "rejected" if the server refused this client (wrong
+        token), "closed" after a registered connection ended."""
         await ws.send(
             protocol.encode(
                 "hello",
@@ -368,10 +385,12 @@ class Client:
             )
         )
         reply = protocol.decode(await asyncio.wait_for(ws.recv(), 15))
-        if reply["type"] == "reject":
-            log.error("server rejected us: %s", reply.get("reason"))
-            await asyncio.sleep(max(30, self.cfg.retry_interval))
-            return False
+        if reply.get("type") == "reject":
+            log.error("server rejected us: %s (check the token in the configuration)", reply.get("reason"))
+            return "rejected"
+        if reply.get("type") != "welcome":
+            raise ValueError(f"unexpected answer {reply.get('type')!r}")
+        self.registered = True
         log.info("registered with server as %s", self.serial)
         srv = reply.get("version")
         if versions.compare(srv, __version__) not in (None, 0):
@@ -394,7 +413,7 @@ class Client:
             step("Hardware checks")
             self.start_checks()
         await self._pump(ws)
-        return True
+        return "closed"
 
     async def _pump(self, ws):
         async def sender():

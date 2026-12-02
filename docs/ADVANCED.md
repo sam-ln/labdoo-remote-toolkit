@@ -43,7 +43,7 @@ Settings (`labdoo-server.ini`), the database (`devices.sqlite3`, WAL mode, reada
 
 ## Network
 
-The client finds the server via mDNS and a UDP broadcast beacon, then falls back to the address in its configuration. The server announces only connected physical adapters, not virtual ones (Hyper-V/WSL, VirtualBox, VMware, Docker), VPN tunnels or adapters without a DHCP address (169.254.x.x). The client tries addresses in its own subnet first. WebSocket on TCP 47810, broadcast on UDP 47811.
+The client finds the server via mDNS and a UDP broadcast beacon, then falls back to the address in its configuration. The server announces only connected physical adapters, not virtual ones (Hyper-V/WSL, VirtualBox, VMware, Docker), VPN tunnels or adapters without a DHCP address (169.254.x.x). The client tries every address it found (its own subnet first) and then the configured one, until a server accepts its token; a server that is unreachable, does not answer or rejects the token (for example another toolkit server in the same network) only moves it on to the next address. WebSocket on TCP 47810, broadcast on UDP 47811.
 
 ## Running from source
 
