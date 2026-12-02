@@ -1,0 +1,49 @@
+import asyncio
+import ipaddress
+import threading
+import time
+
+from labdoo_rtk.common import discovery
+
+
+def test_rank_prefers_own_subnet_and_drops_link_local_to_the_end():
+    nets = [ipaddress.IPv4Network("192.168.0.0/24")]
+    got = discovery.rank(["169.254.14.52", "10.0.0.7", "192.168.0.20", "192.168.0.20"], nets)
+    assert got == ["192.168.0.20", "10.0.0.7", "169.254.14.52"]
+
+
+def test_link_local_not_advertised(monkeypatch):
+    import socket
+    import types
+
+    import psutil
+
+    e = lambda a: types.SimpleNamespace(family=socket.AF_INET, address=a, netmask="255.255.0.0")  # noqa: E731
+    monkeypatch.setattr(psutil, "net_if_addrs", lambda: {"eth0": [e("169.254.14.52")], "wlan0": [e("192.168.0.5")], "lo": [e("127.0.0.1")]})
+    assert discovery.local_ipv4_addresses() == ["192.168.0.5"]
+
+
+def test_client_tries_next_address(tmp_path, monkeypatch):
+    from labdoo_rtk.client import config, main as cmain
+    from labdoo_rtk.server.backend import Backend
+    from labdoo_rtk.server.db import Database
+
+    class Cfg:
+        bind, port, token, advertise = "127.0.0.1", 47998, "tok", False
+
+    be = Backend(Cfg, Database(str(tmp_path / "d.sqlite3")), lambda *a: None)
+    be.start()
+    cfg = config.load(str(tmp_path / "none.ini"))
+    cfg.host, cfg.port, cfg.token, cfg.discovery, cfg.wifi_ssid, cfg.retry_interval = "127.0.0.1", 47998, "tok", True, None, 1
+    # first a dead address (nothing listens there), then the server
+    monkeypatch.setattr(discovery, "discover_all", lambda t: [("127.0.0.1", 47997), ("127.0.0.1", 47998)])
+    monkeypatch.setattr(cmain, "wait_for_network", lambda t: None)
+    monkeypatch.setattr(cmain.Client, "start_checks", lambda self: True)
+    c = cmain.Client(cfg)
+    c.serial = "DISCOTEST"
+    threading.Thread(target=lambda: asyncio.run(c.run()), daemon=True).start()
+    end = time.monotonic() + 20
+    while time.monotonic() < end and not be.is_online("DISCOTEST"):
+        time.sleep(0.1)
+    assert be.is_online("DISCOTEST")
+    be.stop()

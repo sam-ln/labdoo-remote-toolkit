@@ -275,21 +275,22 @@ class Client:
     # ------------------------------------------------------------ connection
 
     def resolve_server(self):
+        """Server addresses to try, best first: [(host, port)]."""
+        configured = (self.cfg.host, self.cfg.port)
         if self.cfg.discovery:
             log.info("looking for the server on the network (mDNS and broadcast, %g s)", self.cfg.discovery_timeout)
-            found = discovery.discover(self.cfg.discovery_timeout)
+            found = discovery.discover_all(self.cfg.discovery_timeout)
             if found:
-                log.info("server found at %s:%d", *found)
-                return found
-            log.info("server not announced on this network, using configured address %s:%d", self.cfg.host, self.cfg.port)
-        return self.cfg.host, self.cfg.port
+                return found + ([configured] if configured not in found and self.cfg.host else [])
+            log.info("server not announced on this network, using configured address %s:%d", *configured)
+        return [configured]
 
     async def run(self):
         from websockets.asyncio.client import connect
 
         self.loop = asyncio.get_running_loop()
         self.queue = asyncio.Queue()
-        started = False
+        self.started = False
         attempt = 0
         while True:
             attempt += 1
@@ -301,56 +302,70 @@ class Client:
             if attempt == 1:
                 await self.loop.run_in_executor(None, wait_for_network, 60)
             step("Find server")
-            host, port = await self.loop.run_in_executor(None, self.resolve_server)
-            url = f"ws://{host}:{port}/ws"
-            try:
-                step("Connect to server")
+            candidates = await self.loop.run_in_executor(None, self.resolve_server)
+            step("Connect to server")
+            for host, port in candidates:
+                url = f"ws://{host}:{port}/ws"
                 log.info("connecting to %s (attempt %d)", url, attempt)
-                async with connect(url, proxy=None, open_timeout=10, ping_interval=10, ping_timeout=20, max_size=2**24) as ws:
-                    await ws.send(
-                        protocol.encode(
-                            "hello",
-                            serial=self.serial,
-                            hostname=system.network_identity()["hostname"],
-                            version=__version__,
-                            protocol=protocol.PROTOCOL_VERSION,
-                            token=self.cfg.token,
-                        )
-                    )
-                    reply = protocol.decode(await asyncio.wait_for(ws.recv(), 15))
-                    if reply["type"] == "reject":
-                        log.error("server rejected us: %s", reply.get("reason"))
-                        await asyncio.sleep(max(30, self.cfg.retry_interval))
-                        continue
-                    log.info("registered with server as %s", self.serial)
-                    srv = reply.get("version")
-                    if versions.compare(srv, __version__) not in (None, 0):
-                        log.warning(
-                            "server runs %s, this client %s; update the %s",
-                            srv,
-                            __version__,
-                            "client" if versions.compare(srv, __version__) > 0 else "server",
-                        )
-                    attempt = 0
-                    self.ws = ws
-                    self.queue = asyncio.Queue()
-                    # Resend everything we have; the server may have restarted
-                    with self.lock:
-                        snapshot = dict(self.report)
-                    if snapshot:
-                        await ws.send(protocol.encode("report", data=snapshot, full=True))
-                    await ws.send(protocol.encode("stage", stage=self.stage[0], detail=self.stage[1], progress=self.stage[2]))
-                    if not started:
-                        started = True
-                        step("Hardware checks")
-                        self.start_checks()
-                    await self._pump(ws)
-            except Exception as exc:
-                log.warning("connection to %s failed: %s", url, exc or type(exc).__name__)
-            finally:
-                self.ws = None
+                try:
+                    ws = await connect(url, proxy=None, open_timeout=10, ping_interval=10, ping_timeout=20, max_size=2**24)
+                except Exception as exc:
+                    # not reachable this way: try the next address
+                    log.warning("connection to %s failed: %s", url, exc or type(exc).__name__)
+                    continue
+                try:
+                    async with ws:
+                        if await self._session(ws):
+                            attempt = 0
+                except Exception as exc:
+                    log.warning("connection to %s ended: %s", url, exc or type(exc).__name__)
+                finally:
+                    self.ws = None
+                break
             log.info("retrying in %g s", self.cfg.retry_interval)
             await asyncio.sleep(self.cfg.retry_interval)
+
+    async def _session(self, ws):
+        """Register with the server and serve commands until the connection
+        ends. Returns False if the server rejected this client."""
+        await ws.send(
+            protocol.encode(
+                "hello",
+                serial=self.serial,
+                hostname=system.network_identity()["hostname"],
+                version=__version__,
+                protocol=protocol.PROTOCOL_VERSION,
+                token=self.cfg.token,
+            )
+        )
+        reply = protocol.decode(await asyncio.wait_for(ws.recv(), 15))
+        if reply["type"] == "reject":
+            log.error("server rejected us: %s", reply.get("reason"))
+            await asyncio.sleep(max(30, self.cfg.retry_interval))
+            return False
+        log.info("registered with server as %s", self.serial)
+        srv = reply.get("version")
+        if versions.compare(srv, __version__) not in (None, 0):
+            log.warning(
+                "server runs %s, this client %s; update the %s",
+                srv,
+                __version__,
+                "client" if versions.compare(srv, __version__) > 0 else "server",
+            )
+        self.ws = ws
+        self.queue = asyncio.Queue()
+        # Resend everything we have; the server may have restarted
+        with self.lock:
+            snapshot = dict(self.report)
+        if snapshot:
+            await ws.send(protocol.encode("report", data=snapshot, full=True))
+        await ws.send(protocol.encode("stage", stage=self.stage[0], detail=self.stage[1], progress=self.stage[2]))
+        if not self.started:
+            self.started = True
+            step("Hardware checks")
+            self.start_checks()
+        await self._pump(ws)
+        return True
 
     async def _pump(self, ws):
         async def sender():
