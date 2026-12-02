@@ -86,6 +86,8 @@ def form_values(dev):
     if disk_bytes is None and storage.get("disks") is not None:
         disk_bytes = sum(d.get("size_bytes") or 0 for d in present.internal_disks(r))
     runtime_h = bat.get("runtime_estimate_h")
+    # a defect battery counts as none: Labdoo asks for 0 in that case
+    bat_defect = bool(bat) and present.battery_verdict(bat)[0] != "ok"
 
     return {
         "model": model_name(system),
@@ -95,9 +97,9 @@ def form_values(dev):
         "cores": _num(cpu.get("cores")),
         "ram_mb": _num(mem.get("installed_mb")),
         "hdd_gb": _num(disk_bytes / 1e9) if disk_bytes else "",
-        "battery_minutes": _num(runtime_h * 60) if runtime_h else "",
+        "battery_minutes": "0" if bat_defect else _num(runtime_h * 60) if runtime_h else "",
         "volts": _num(bat.get("voltage_design_v") or bat.get("voltage_now_v"), 1),
-        "amp_hours": _num(bat.get("full_mah")),
+        "amp_hours": "0" if bat_defect else _num(bat.get("full_mah")),
         "os": "none" if wiped else "",
         "technical_note": WIPED_NOTE if wiped else "",
     }

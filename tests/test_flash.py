@@ -109,3 +109,27 @@ def test_disk_describe():
     d = flash.Disk(r"\\.\PhysicalDrive2", 2, "SanDisk Ultra", 32_000_000_000)
     assert d.describe() == "disk 2: SanDisk Ultra, 32.0 GB" and not d.looks_like_hdd
     assert flash.Disk("/dev/sdc", -1, "", 1_000_000_000_000).looks_like_hdd
+
+
+def test_ventoy_detection():
+    assert flash.is_ventoy(["Ventoy", "VTOYEFI"])
+    assert flash.is_ventoy([None, "vtoyefi"])
+    assert not flash.is_ventoy(["Labtix", "EFI"])
+    assert not flash.is_ventoy(None)
+    assert flash.Disk("/dev/sdb", -1, "Stick", 32_000_000_000, True).describe().endswith("· Ventoy")
+
+
+def test_ventoy_add_only_keeps_stick(tmp_path, monkeypatch):
+    iso = tmp_path / "labtix.iso"
+    iso.write_bytes(b"x" * 1000)
+    root = tmp_path / "ventoy"
+    root.mkdir()
+    (root / "other.iso").write_bytes(b"keep")
+    calls = []
+    monkeypatch.setattr(flash, "install_ventoy", lambda *a, **k: calls.append("install"))
+    monkeypatch.setattr(flash, "ventoy_mount", lambda disk: (str(root), lambda: calls.append("cleanup")))
+    disk = flash.Disk("/dev/sdz", -1, "Stick", 16_000_000_000, True)
+    dest = flash.ventoy_flash(None, str(iso), disk, install=False, keep_mounted=False)
+    assert "install" not in calls and "cleanup" in calls
+    assert (root / "other.iso").read_bytes() == b"keep"
+    assert open(dest, "rb").read() == b"x" * 1000

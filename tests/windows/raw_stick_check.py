@@ -105,6 +105,24 @@ def main():
     found = [t.path for t in stick.discover()]
     print("discover():", found)
     assert any(os.path.normcase(p) == os.path.normcase(on_stick) for p in found), "Ventoy ISO not discovered"
+
+    # Ventoy is recognised; adding the image again keeps the other files
+    assert flash.has_ventoy(disk), "Ventoy not detected"
+    disk.ventoy = True
+    root, cleanup = flash.ventoy_mount(disk)
+    with open(os.path.join(root, "other.iso"), "wb") as f:
+        f.write(b"keep me")
+    cleanup()
+    flash.ventoy_flash(None, iso, disk, progress, install=False)
+    root, cleanup = flash.ventoy_mount(disk)
+    assert open(os.path.join(root, "other.iso"), "rb").read() == b"keep me", "other ISO lost"
+    cleanup()
+    print("Ventoy add-only OK")
+    try:
+        flash.eject(disk)
+        print("eject: ok")
+    except flash.FlashError as exc:  # a virtual disk may refuse; real sticks are tested by hand
+        print("eject:", exc)
     print("OK")
 
 

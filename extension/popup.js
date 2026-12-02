@@ -63,14 +63,27 @@ function versionHint(server) {
 async function probe() {
   const [tab] = await browser.tabs.query({ active: true, currentWindow: true });
   tabId = tab.id;
-  try {
-    await browser.tabs.executeScript(tabId, { file: "/fields.js" });
-    await browser.tabs.executeScript(tabId, { file: "/fill.js" });
-    const r = await browser.tabs.sendMessage(tabId, { cmd: "probe" });
-    return r && r.form;
-  } catch (e) {
-    return false;
+  // The scripts stay in the page after the first injection (until a
+  // reload), so ask them first and only inject when nobody answers.
+  const ask = async () => {
+    try {
+      const r = await browser.tabs.sendMessage(tabId, { cmd: "probe" });
+      return r ? !!r.form : null;
+    } catch (e) {
+      return null;
+    }
+  };
+  let found = await ask();
+  if (found !== null) return found;
+  for (const file of ["/fields.js", "/fill.js"]) {
+    try {
+      await browser.tabs.executeScript(tabId, { file });
+    } catch (e) {
+      // already there, or a page extensions may not touch
+    }
   }
+  found = await ask();
+  return !!found;
 }
 
 function render() {
