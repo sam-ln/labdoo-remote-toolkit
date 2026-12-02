@@ -32,6 +32,11 @@ def ac_online():
     return False
 
 
+# highest voltage_now seen per battery since the client started; the
+# battery is read again every few minutes, so this grows while it charges
+_max_voltage = {}
+
+
 def _mah(uah):
     return round(uah / 1000) if uah else None
 
@@ -61,6 +66,10 @@ def read_battery(path, assumed_load_watts=10.0):
     v_design = r("voltage_min_design") or r("voltage_max_design")
     info["voltage_now_v"] = round(v_now / 1e6, 2) if v_now else None
     info["voltage_design_v"] = round(v_design / 1e6, 2) if v_design else None
+    if info["voltage_now_v"]:
+        name = info["name"]
+        _max_voltage[name] = max(_max_voltage.get(name, 0), info["voltage_now_v"])
+    info["voltage_max_v"] = _max_voltage.get(info["name"])
     v_calc = v_design or v_now
 
     full = r("charge_full")

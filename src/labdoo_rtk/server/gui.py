@@ -3,6 +3,7 @@
 import csv
 import json
 import os
+import subprocess
 
 from PySide6.QtCore import (
     QAbstractTableModel,
@@ -18,6 +19,7 @@ from PySide6.QtCore import (
 )
 from PySide6.QtGui import (
     QAction,
+    QActionGroup,
     QBrush,
     QColor,
     QDesktopServices,
@@ -67,10 +69,13 @@ from PySide6.QtWidgets import (
 )
 
 from .. import __version__
+from ..common import fmt
 from ..common import version as versions
 from ..common.discovery import local_ipv4_addresses
 from . import clientconfig, flash, present, stick
 from . import config as server_config
+from . import i18n
+from .i18n import _
 
 COLUMNS = [
     ("serial", "Serial"),
@@ -140,7 +145,9 @@ class DeviceModel(QAbstractTableModel):
         online = self.backend.online()
         self.rows = []
         for d in self.db.all():
-            s = present.summary(d, d["serial"] in online, self.backend.progress.get(d["serial"]))
+            s = present.summary(
+                d, d["serial"] in online, self.backend.progress.get(d["serial"]), getattr(self.backend, "eta", {}).get(d["serial"])
+            )
             s["problems"] = present.problems(d)
             self.rows.append(s)
         self.endResetModel()
@@ -153,7 +160,7 @@ class DeviceModel(QAbstractTableModel):
 
     def headerData(self, section, orientation, role=Qt.DisplayRole):
         if orientation == Qt.Horizontal and role == Qt.DisplayRole:
-            return COLUMNS[section][1]
+            return _(COLUMNS[section][1])
         return None
 
     def data(self, index, role=Qt.DisplayRole):
@@ -177,7 +184,7 @@ class DeviceModel(QAbstractTableModel):
             if key == "serial" and row["problems"]:
                 return QBrush(RED)
         if role == Qt.ToolTipRole:
-            tip = "online" if row["online"] else "offline"
+            tip = _("online") if row["online"] else _("offline")
             if row["problems"]:
                 tip += "\n" + "\n".join(row["problems"])
             return tip
@@ -188,6 +195,31 @@ class DeviceModel(QAbstractTableModel):
 
     def row_for(self, row):
         return self.rows[row] if 0 <= row < len(self.rows) else None
+
+
+DOOTRONIC_URL = "https://platform.labdoo.org/de/node/add/laptop"
+
+
+def extension_url(version=__version__):
+    from .flash import REPO
+
+    return f"https://github.com/{REPO}/releases/download/v{version}/labdoo-rtk-firefox-{version}.xpi"
+
+
+def find_firefox():
+    """Path of Firefox, or None."""
+    import shutil
+
+    for name in ("firefox", "firefox-esr"):
+        p = shutil.which(name)
+        if p:
+            return p
+    for base in (os.environ.get("ProgramFiles"), os.environ.get("ProgramFiles(x86)"), os.environ.get("LOCALAPPDATA")):
+        if base:
+            p = os.path.join(base, "Mozilla Firefox", "firefox.exe")
+            if os.path.isfile(p):
+                return p
+    return None
 
 
 class StatusDelegate(QStyledItemDelegate):
@@ -208,14 +240,14 @@ class StatusDelegate(QStyledItemDelegate):
         bar.rect = option.rect.adjusted(2, 3, -2, -3)
         bar.minimum = 0
         bar.textVisible = True
+        # the bar text is the whole status, so the test score stays visible
+        bar.text = row["status"]
         if row["progress"] is None:
             bar.maximum = 0  # busy indicator
             bar.progress = 0
-            bar.text = "Wiping"
         else:
             bar.maximum = 1000
             bar.progress = int(row["progress"] * 1000)
-            bar.text = f"Wiping {row['progress'] * 100:.0f} %"
         bar.state = QStyle.State_Enabled | QStyle.State_Horizontal
         QApplication.style().drawControl(QStyle.CE_ProgressBar, bar, painter)
 
@@ -229,7 +261,7 @@ class ValueLine(QWidget):
     copied = Signal(str)
     clicked = Signal()
 
-    def __init__(self, label, value, indent=0, mark=None, mark_color=None, bold=False, value_color=None):
+    def __init__(self, label, value, indent=0, mark=None, mark_color=None, bold=False, value_color=None, value_bold=False):
         super().__init__()
         self.value = value
         lay = QHBoxLayout(self)
@@ -260,12 +292,16 @@ class ValueLine(QWidget):
         self.val.setTextInteractionFlags(Qt.TextSelectableByMouse)
         if value_color is not None:
             self.val.setStyleSheet(f"color: {value_color.name()};")
+        if value_bold:
+            f = self.val.font()
+            f.setBold(True)
+            self.val.setFont(f)
         lay.addWidget(self.val, 1)
         self.copy = QToolButton()
-        self.copy.setText("Copy")
+        self.copy.setText(_("Copy"))
         self.copy.setAutoRaise(True)
         self.copy.setCursor(Qt.PointingHandCursor)
-        self.copy.setToolTip("Copy value")
+        self.copy.setToolTip(_("Copy value"))
         sp = self.copy.sizePolicy()
         sp.setRetainSizeWhenHidden(True)
         self.copy.setSizePolicy(sp)
@@ -280,8 +316,8 @@ class ValueLine(QWidget):
     def _copy(self):
         QGuiApplication.clipboard().setText(self.value)
         self.copied.emit(self.value)
-        self.copy.setText("Copied")
-        QTimer.singleShot(800, lambda: self.copy.setText("Copy"))
+        self.copy.setText(_("Copied"))
+        QTimer.singleShot(800, lambda: self.copy.setText(_("Copy")))
 
     def enterEvent(self, event):
         self.copy.show()
@@ -350,7 +386,7 @@ class DetailPanel(QWidget):
         super().__init__()
         outer = QVBoxLayout(self)
         outer.setContentsMargins(0, 0, 0, 0)
-        self.title = QLabel("No device selected")
+        self.title = QLabel(_("No device selected"))
         f = QFont()
         f.setPointSize(f.pointSize() + 3)
         f.setBold(True)
@@ -359,8 +395,8 @@ class DetailPanel(QWidget):
         outer.addWidget(self.title)
 
         btns = QHBoxLayout()
-        self.copy_all = QPushButton("Copy all")
-        self.copy_json = QPushButton("Copy JSON")
+        self.copy_all = QPushButton(_("Copy all"))
+        self.copy_json = QPushButton(_("Copy JSON"))
         btns.addWidget(self.copy_all)
         btns.addWidget(self.copy_json)
         btns.addStretch(1)
@@ -382,14 +418,14 @@ class DetailPanel(QWidget):
         self.tabs = QTabWidget()
         self.info_scroll, self.info_layout = self._scroll_page()
         self.tests_scroll, self.tests_layout = self._scroll_page()
-        self.tabs.addTab(self.info_scroll, "Information")
-        self.tabs.addTab(self.tests_scroll, "Tests")
+        self.tabs.addTab(self.info_scroll, _("Information"))
+        self.tabs.addTab(self.tests_scroll, _("Tests"))
         split.addWidget(self.tabs)
 
         logw = QWidget()
         ll = QVBoxLayout(logw)
         ll.setContentsMargins(0, 0, 0, 0)
-        ll.addWidget(QLabel("Command log"))
+        ll.addWidget(QLabel(_("Command log")))
         self.log = QPlainTextEdit()
         self.log.setReadOnly(True)
         self.log.setMaximumBlockCount(5000)
@@ -422,12 +458,12 @@ class DetailPanel(QWidget):
     def _copy_all(self):
         if self.dev:
             QGuiApplication.clipboard().setText(present.as_text(self.dev, self.online))
-            self.copied.emit("all details")
+            self.copied.emit(_("all details"))
 
     def _copy_json(self):
         if self.dev:
             QGuiApplication.clipboard().setText(json.dumps(self.dev.get("report"), indent=2))
-            self.copied.emit("JSON report")
+            self.copied.emit(_("JSON report"))
 
     @staticmethod
     def _clear(layout):
@@ -444,7 +480,7 @@ class DetailPanel(QWidget):
         w.copied.connect(self.copied)
         return w
 
-    def show_device(self, dev, online, progress=None):
+    def show_device(self, dev, online, progress=None, eta=None):
         self.dev = dev
         self.online = online
         if dev is None:
@@ -452,9 +488,9 @@ class DetailPanel(QWidget):
             self._clear(self.info_layout)
             self._clear(self.tests_layout)
             self.wipe_box.hide()
-            self.title.setText("No device selected")
+            self.title.setText(_("No device selected"))
             return
-        self._show_wipe(dev, online, progress)
+        self._show_wipe(dev, online, progress, eta)
         shredding = online and dev.get("stage") == "shredding"
         sig = json.dumps(
             [
@@ -473,7 +509,7 @@ class DetailPanel(QWidget):
             return  # only the progress changed, keep the widgets
         self.signature = sig
         model = ((dev.get("report") or {}).get("system") or {}).get("model")
-        self.title.setText(f"{model or 'Unknown model'}  ·  {dev['serial']}")
+        self.title.setText(f"{model or _('Unknown model')}  ·  {dev['serial']}")
         bars = (self.info_scroll.verticalScrollBar().value(), self.tests_scroll.verticalScrollBar().value())
 
         self._clear(self.info_layout)
@@ -487,7 +523,7 @@ class DetailPanel(QWidget):
             for r in rows:
                 key = f"info:{title}:{r['label']}"
                 head = self._line(r["label"], r["value"])
-                kids = [self._line(k, v, indent=16) for k, v in r["children"]]
+                kids = [self._line(k, v, indent=16, value_bold=bold) for k, v, bold in r["children"]]
                 er = ExpandableRow(key, head, kids, key in self.expanded)
                 er.toggled.connect(self._on_toggle)
                 bl.addWidget(er)
@@ -497,7 +533,10 @@ class DetailPanel(QWidget):
         self._clear(self.tests_layout)
         results = present.tests(dev, online)
         passed, counted, failed, running = present.test_counts(results)
-        head = QLabel(f"{passed} of {counted} tests passed" + (f", {running} running" if running else ""))
+        head = QLabel(
+            _("{passed} of {counted} tests passed", passed=passed, counted=counted)
+            + (_(", {n} running", n=running) if running else "")
+        )
         f = head.font()
         f.setBold(True)
         head.setFont(f)
@@ -514,7 +553,7 @@ class DetailPanel(QWidget):
                 bold=True,
                 value_color=color if t["state"] in (present.FAIL, present.WARN) else None,
             )
-            kids = [self._line(k, v, indent=40) for k, v in t["details"]]
+            kids = [self._line(k, v, indent=40, value_bold=bold) for k, v, bold in t["details"]]
             er = ExpandableRow(key, line, kids, key in self.expanded)
             er.toggled.connect(self._on_toggle)
             frame = QFrame()
@@ -526,7 +565,7 @@ class DetailPanel(QWidget):
             pos += 1
         incidents = (dev.get("report") or {}).get("incidents") or []
         if incidents:
-            box = QGroupBox("Events")
+            box = QGroupBox(_("Events"))
             bl = QVBoxLayout(box)
             for i in incidents:
                 bl.addWidget(self._line("", i))
@@ -535,17 +574,24 @@ class DetailPanel(QWidget):
         QTimer.singleShot(0, lambda: self.info_scroll.verticalScrollBar().setValue(bars[0]))
         QTimer.singleShot(0, lambda: self.tests_scroll.verticalScrollBar().setValue(bars[1]))
 
-    def _show_wipe(self, dev, online, progress):
+    def _show_wipe(self, dev, online, progress, eta=None):
         if online and dev.get("stage") == "shredding":
             self.wipe_box.show()
             if progress is None:
                 self.wipe_bar.setRange(0, 0)
-                self.wipe_bar.setFormat("Wiping")
+                self.wipe_bar.setFormat(_("Wiping"))
             else:
                 self.wipe_bar.setRange(0, 1000)
                 self.wipe_bar.setValue(int(progress * 1000))
-                self.wipe_bar.setFormat(f"Wiping {progress * 100:.1f} %")
-            self.wipe_label.setText(dev.get("stage_detail") or "")
+                self.wipe_bar.setFormat(_("Wiping {pct} %", pct=f"{progress * 100:.1f}"))
+            left = fmt.fmt_duration(eta)
+            self.wipe_label.setText(
+                " · ".join(
+                    x
+                    for x in (dev.get("stage_detail"), _("{t} left", t=left) if left else _("about to estimate the time left"))
+                    if x
+                )
+            )
         else:
             self.wipe_box.hide()
 
@@ -563,7 +609,7 @@ class DetailPanel(QWidget):
     def append_header(self, c):
         params = json.loads(c["params"]) if isinstance(c.get("params"), str) else (c.get("params") or {})
         if c["action"] == "shred":
-            extra = describe_shred(params) + (", then shut down" if params.get("shutdown") else "")
+            extra = describe_shred(params) + (_(", then shut down") if params.get("shutdown") else "")
         else:
             extra = params.get("cmd") or ""
         self.log.appendPlainText(f"\n=== {present.fmt_time(c['ts'])} {c['action']} {extra}".rstrip())
@@ -571,11 +617,11 @@ class DetailPanel(QWidget):
 
 def describe_shred(p):
     passes = p.get("passes", 2)
-    txt = f"{passes}x {'zeros' if p.get('pattern') == 'zeros' else 'random data'}"
+    txt = f"{passes}x " + (_("zeros") if p.get("pattern") == "zeros" else _("random data"))
     if p.get("zero_pass"):
-        txt += " + zero pass"
+        txt += _(" + zero pass")
     if p.get("secure_erase"):
-        txt += ", built-in erase on SSDs"
+        txt += _(", built-in erase on SSDs")
     return txt
 
 
@@ -585,9 +631,9 @@ def describe_shred(p):
 class ShredDialog(QDialog):
     def __init__(self, parent, targets):
         super().__init__(parent)
-        self.setWindowTitle("Wipe drives")
+        self.setWindowTitle(_("Wipe drives"))
         lay = QVBoxLayout(self)
-        txt = ["All drives except the boot USB stick will be wiped on:"]
+        txt = [_("All drives except the boot USB stick will be wiped on:")]
         for serial, model, disks in targets:
             txt.append(f"\n• {serial}  {model or ''}")
             for d in disks:
@@ -596,45 +642,47 @@ class ShredDialog(QDialog):
         info.setTextInteractionFlags(Qt.TextSelectableByMouse)
         lay.addWidget(info)
 
-        box = QGroupBox("Method")
+        box = QGroupBox(_("Method"))
         form = QFormLayout(box)
         self.passes = QSpinBox()
         self.passes.setRange(1, 35)
         self.passes.setValue(2)
-        form.addRow("Passes:", self.passes)
+        form.addRow(_("Passes:"), self.passes)
         self.pattern = QComboBox()
-        self.pattern.addItem("Random data", "random")
-        self.pattern.addItem("Zeros", "zeros")
-        form.addRow("Write:", self.pattern)
-        self.zero_pass = QCheckBox("Finish with a pass of zeros")
+        self.pattern.addItem(_("Random data"), "random")
+        self.pattern.addItem(_("Zeros"), "zeros")
+        form.addRow(_("Write:"), self.pattern)
+        self.zero_pass = QCheckBox(_("Finish with a pass of zeros"))
         form.addRow("", self.zero_pass)
         self.pattern.currentIndexChanged.connect(
             lambda _: self.zero_pass.setEnabled(self.pattern.currentData() == "random")
         )
-        self.secure = QCheckBox("Use the drive's built-in erase on SSDs")
-        self.secure.setToolTip("SATA SSDs: the laptop may suspend for a few seconds to unlock the drive.")
-        form.addRow("SSDs:", self.secure)
+        self.secure = QCheckBox(_("Use the drive's built-in erase on SSDs"))
+        self.secure.setToolTip(_("SATA SSDs: the laptop may suspend for a few seconds to unlock the drive."))
+        form.addRow(_("SSDs:"), self.secure)
         hint = QLabel(
-            "NVMe format, ATA Secure Erase or eMMC secure discard; also clears spare areas.\n"
-            "Falls back to overwriting. Hard disks are always overwritten."
+            _(
+                "NVMe format, ATA Secure Erase or eMMC secure discard; also clears spare areas.\n"
+                "Falls back to overwriting. Hard disks are always overwritten."
+            )
         )
         hint.setStyleSheet("color: palette(dark);")
         form.addRow("", hint)
         lay.addWidget(box)
 
-        warn = QLabel("This cannot be undone.")
+        warn = QLabel(_("This cannot be undone."))
         warn.setStyleSheet("color: #c62828; font-weight: bold;")
         lay.addWidget(warn)
-        self.shutdown = QCheckBox("Shut down after the wipe")
+        self.shutdown = QCheckBox(_("Shut down after the wipe"))
         self.shutdown.setChecked(True)
         lay.addWidget(self.shutdown)
         form = QFormLayout()
         self.confirm = QLineEdit()
         self.confirm.setPlaceholderText("SHRED")
-        form.addRow("Type SHRED to confirm:", self.confirm)
+        form.addRow(_("Type SHRED to confirm:"), self.confirm)
         lay.addLayout(form)
         self.buttons = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel)
-        self.buttons.button(QDialogButtonBox.Ok).setText("Wipe")
+        self.buttons.button(QDialogButtonBox.Ok).setText(_("Wipe"))
         self.buttons.button(QDialogButtonBox.Ok).setEnabled(False)
         self.buttons.accepted.connect(self.accept)
         self.buttons.rejected.connect(self.reject)
@@ -670,7 +718,7 @@ class Job(QThread):
             result = self.fn(lambda phase, f: self.progressed.emit(phase, -1.0 if f is None else float(f)), lambda: self.cancelled)
             self.finished_with.emit(result, "")
         except flash.Cancelled:
-            self.finished_with.emit(None, "Cancelled.")
+            self.finished_with.emit(None, _("Cancelled."))
         except Exception as exc:
             self.finished_with.emit(None, str(exc) or type(exc).__name__)
 
@@ -686,26 +734,26 @@ class UsbDialog(QDialog):
         self.targets = []
         self.disks = []
         self.job = None
-        self.setWindowTitle("USB stick")
+        self.setWindowTitle(_("Prepare USB Boot Device"))
         self.resize(760, 720)
         defaults = server_config.load_client_defaults(cfg)
         lay = QVBoxLayout(self)
         if first_start:
             lay.addWidget(
                 QLabel(
-                    "New access token created. Prepare a stick so the laptops can connect."
+                    _("New access token created. Prepare a stick so the laptops can connect.")
                 )
             )
 
         # ---- step 1
-        s1 = QGroupBox("1. Flash image")
+        s1 = QGroupBox(_("1. Flash image"))
         f1 = QFormLayout(s1)
-        self.src_release = QRadioButton(f"Download from GitHub (Labtix ISO for server {__version__})")
-        self.src_file = QRadioButton("ISO file:")
+        self.src_release = QRadioButton(_("Download from GitHub (Labtix ISO for server {v})", v=__version__))
+        self.src_file = QRadioButton(_("ISO file:"))
         self.src_release.setChecked(True)
         self.iso_path = QLineEdit()
         self.iso_path.setPlaceholderText("Labtix_…_labdoo-rtk-….iso")
-        browse = QPushButton("Browse…")
+        browse = QPushButton(_("Browse…"))
         file_row = QHBoxLayout()
         file_row.addWidget(self.src_file)
         file_row.addWidget(self.iso_path, 1)
@@ -713,9 +761,9 @@ class UsbDialog(QDialog):
         src = QVBoxLayout()
         src.addWidget(self.src_release)
         src.addLayout(file_row)
-        f1.addRow("Image:", src)
-        self.m_direct = QRadioButton("Write directly to the stick")
-        self.m_ventoy = QRadioButton("Ventoy (the stick can hold other ISOs too)")
+        f1.addRow(_("Image:"), src)
+        self.m_direct = QRadioButton(_("Write directly to the stick"))
+        self.m_ventoy = QRadioButton(_("Ventoy (the stick can hold other ISOs too)"))
         self.m_direct.setChecked(True)
         # all radio buttons share one parent, so they need explicit groups
         self.src_group = QButtonGroup(self)
@@ -728,57 +776,57 @@ class UsbDialog(QDialog):
         m.addWidget(self.m_direct)
         m.addWidget(self.m_ventoy)
         f1.addRow(self._separator())
-        f1.addRow("Method:", m)
+        f1.addRow(_("Method:"), m)
         f1.addRow(self._separator())
         disk_row = QHBoxLayout()
         self.disk_combo = QComboBox()
-        self.btn_disks = QPushButton("Refresh")
-        self.btn_eject = QPushButton("Eject")
-        self.btn_eject.setToolTip("Safely remove the selected USB stick")
+        self.btn_disks = QPushButton(_("Refresh"))
+        self.btn_eject = QPushButton(_("Eject"))
+        self.btn_eject.setToolTip(_("Safely remove the selected USB stick"))
         disk_row.addWidget(self.disk_combo, 1)
         disk_row.addWidget(self.btn_disks)
         disk_row.addWidget(self.btn_eject)
-        f1.addRow("USB stick:", disk_row)
+        f1.addRow(_("USB stick:"), disk_row)
         self.disk_hint = QLabel()
         self.disk_hint.setWordWrap(True)
         self.disk_hint.hide()
         f1.addRow("", self.disk_hint)
-        self.btn_flash = QPushButton("Flash…")
+        self.btn_flash = QPushButton(_("Flash…"))
         f1.addRow("", self.btn_flash)
         lay.addWidget(s1)
 
         # ---- step 2
-        s2 = QGroupBox("2. Configure client")
+        s2 = QGroupBox(_("2. Configure client"))
         l2 = QVBoxLayout(s2)
         form = QFormLayout()
         self.ssid = QLineEdit(defaults.get("ssid", ""))
-        self.ssid.setPlaceholderText("network name")
-        form.addRow("Wi-Fi name (SSID):", self.ssid)
+        self.ssid.setPlaceholderText(_("network name"))
+        form.addRow(_("Wi-Fi name (SSID):"), self.ssid)
         pw_row = QHBoxLayout()
         self.psk = QLineEdit(defaults.get("psk", ""))
         self.psk.setEchoMode(QLineEdit.Password)
-        self.psk.setPlaceholderText("leave empty for an open network")
-        show = QCheckBox("show")
+        self.psk.setPlaceholderText(_("leave empty for an open network"))
+        show = QCheckBox(_("show"))
         show.toggled.connect(lambda on: self.psk.setEchoMode(QLineEdit.Normal if on else QLineEdit.Password))
         pw_row.addWidget(self.psk, 1)
         pw_row.addWidget(show)
-        form.addRow("Wi-Fi password:", pw_row)
+        form.addRow(_("Wi-Fi password:"), pw_row)
         l2.addLayout(form)
-        l2.addWidget(QLabel("Sticks found:"))
+        l2.addWidget(QLabel(_("Sticks found:")))
         self.list = QListWidget()
         self.list.setMinimumHeight(70)
         l2.addWidget(self.list, 1)
         row = QHBoxLayout()
-        self.btn_write = QPushButton("Write configuration")
+        self.btn_write = QPushButton(_("Write configuration"))
         self.btn_write.setDefault(True)
-        self.btn_refresh = QPushButton("Refresh")
+        self.btn_refresh = QPushButton(_("Refresh"))
         row.addWidget(self.btn_write)
         row.addWidget(self.btn_refresh)
         row.addStretch(1)
         l2.addLayout(row)
 
         self.adv_toggle = QToolButton()
-        self.adv_toggle.setText("Advanced")
+        self.adv_toggle.setText(_("Advanced"))
         self.adv_toggle.setCheckable(True)
         self.adv_toggle.setToolButtonStyle(Qt.ToolButtonTextBesideIcon)
         self.adv_toggle.setArrowType(Qt.RightArrow)
@@ -795,24 +843,24 @@ class UsbDialog(QDialog):
         self.host.addItems(hosts)
         if defaults.get("host"):
             self.host.setCurrentText(defaults["host"])
-        self.host.setToolTip("Fallback address, used if the server is not found automatically")
-        fa.addRow("Server address:", self.host)
+        self.host.setToolTip(_("Fallback address, used if the server is not found automatically"))
+        fa.addRow(_("Server address:"), self.host)
         self.port = QSpinBox()
         self.port.setRange(1, 65535)
         self.port.setValue(cfg.port)
-        fa.addRow("Server port:", self.port)
+        fa.addRow(_("Server port:"), self.port)
         self.stress = QSpinBox()
         self.stress.setRange(0, 3600)
         self.stress.setValue(int(defaults.get("stress_seconds", 180)))
         self.stress.setSuffix(" s")
-        self.stress.setToolTip("0 disables the stress test")
-        fa.addRow("Stress test:", self.stress)
+        self.stress.setToolTip(_("0 disables the stress test"))
+        fa.addRow(_("Stress test:"), self.stress)
         token = QLineEdit(cfg.token)
         token.setReadOnly(True)
-        fa.addRow("Token:", token)
+        fa.addRow(_("Token:"), token)
         adv_btns = QHBoxLayout()
-        self.btn_browse = QPushButton("Configure an ISO file…")
-        self.btn_save = QPushButton("Save as labdoo-client.ini…")
+        self.btn_browse = QPushButton(_("Configure an ISO file…"))
+        self.btn_save = QPushButton(_("Save as labdoo-client.ini…"))
         adv_btns.addWidget(self.btn_browse)
         adv_btns.addWidget(self.btn_save)
         adv_btns.addStretch(1)
@@ -826,7 +874,7 @@ class UsbDialog(QDialog):
         self.bar = QProgressBar()
         self.bar.setRange(0, 1000)
         self.bar.hide()
-        self.btn_cancel = QPushButton("Cancel")
+        self.btn_cancel = QPushButton(_("Cancel"))
         self.btn_cancel.hide()
         prow.addWidget(self.bar, 1)
         prow.addWidget(self.btn_cancel)
@@ -836,11 +884,11 @@ class UsbDialog(QDialog):
         lay.addWidget(self.status)
 
         bottom = QHBoxLayout()
-        self.btn_admin = QPushButton("Restart as administrator")
+        self.btn_admin = QPushButton(_("Restart as administrator"))
         self.btn_admin.setVisible(False)
         bottom.addWidget(self.btn_admin)
         bottom.addStretch(1)
-        self.btn_close = QPushButton("Close")
+        self.btn_close = QPushButton(_("Close"))
         bottom.addWidget(self.btn_close)
         lay.addLayout(bottom)
 
@@ -889,9 +937,9 @@ class UsbDialog(QDialog):
         text, color = "", "#555"
         if d is not None and d.ventoy:
             if self.m_ventoy.isChecked():
-                text = "Ventoy found: the image is added next to the other ISOs, nothing is erased."
+                text = _("Ventoy found: the image is added next to the other ISOs, nothing is erased.")
             else:
-                text = "Ventoy found: writing directly erases it and all its ISOs."
+                text = _("Ventoy found: writing directly erases it and all its ISOs.")
                 color = "#c62828"
         self.disk_hint.setText(text)
         self.disk_hint.setStyleSheet(f"color: {color};")
@@ -969,13 +1017,13 @@ class UsbDialog(QDialog):
         for d in self.disks:
             self.disk_combo.addItem(d.describe())
         if not self.disks:
-            self.disk_combo.addItem("no USB stick found - plug one in and press Refresh")
+            self.disk_combo.addItem(_("no USB stick found - plug one in and press Refresh"))
         self._disk_changed()
         self._update_admin()
         self._update_buttons()
 
     def browse_flash_iso(self):
-        path, _ = QFileDialog.getOpenFileName(self, "Labtix ISO", "", "ISO image (*.iso)")
+        path, _filter = QFileDialog.getOpenFileName(self, "Labtix ISO", "", _("ISO image (*.iso)"))
         if path:
             self.iso_path.setText(path)
             self.src_file.setChecked(True)
@@ -989,15 +1037,15 @@ class UsbDialog(QDialog):
         if self.src_file.isChecked():
             iso = self.iso_path.text().strip()
             if not os.path.isfile(iso):
-                self._message("Select an ISO file first.", error=True)
+                self._message(_("Select an ISO file first."), error=True)
                 return
         ventoy = self.m_ventoy.isChecked()
         add_only = ventoy and disk.ventoy  # keep Ventoy and the ISOs on it
         if not stick.is_admin():
             self._message(
-                "Needs administrator rights. Use \"Restart as administrator\"."
+                _("Needs administrator rights. Use \"Restart as administrator\".")
                 if stick.IS_WINDOWS
-                else "Needs root. Start the server with sudo.",
+                else _("Needs root. Start the server with sudo."),
                 error=True,
             )
             self.btn_admin.setVisible(stick.IS_WINDOWS)
@@ -1005,32 +1053,30 @@ class UsbDialog(QDialog):
         if add_only:
             if QMessageBox.question(
                 self,
-                "Add to Ventoy stick",
-                f"Add the Labtix image to this Ventoy stick?\n\n    {disk.describe()}\n\n"
-                "Other ISOs stay.",
+                _("Add to Ventoy stick"),
+                _("Add the Labtix image to this Ventoy stick?\n\n    {disk}\n\nOther ISOs stay.", disk=disk.describe()),
                 QMessageBox.Ok | QMessageBox.Cancel,
             ) != QMessageBox.Ok:
                 return
         else:
-            text = (
-                f"Erase this device?\n\n    {disk.describe()}\n\n"
-                "All data on it is lost."
-            )
+            text = _("Erase this device?\n\n    {disk}\n\nAll data on it is lost.", disk=disk.describe())
             if disk.ventoy:
-                text += "\n\nThis includes Ventoy and its ISOs."
+                text += _("\n\nThis includes Ventoy and its ISOs.")
             if disk.looks_like_hdd:
-                text += "\n\nLarger than 256 GB: is this really not an external hard disk?"
-            box = QMessageBox(QMessageBox.Warning, "Erase USB stick", text, QMessageBox.Yes | QMessageBox.Cancel, self)
-            box.button(QMessageBox.Yes).setText("Erase and flash")
+                text += _("\n\nLarger than 256 GB: is this really not an external hard disk?")
+            box = QMessageBox(QMessageBox.Warning, _("Erase USB stick"), text, QMessageBox.Yes | QMessageBox.Cancel, self)
+            box.button(QMessageBox.Yes).setText(_("Erase and flash"))
             box.setDefaultButton(QMessageBox.Cancel)
             if box.exec() != QMessageBox.Yes:
                 return
         if ventoy and not add_only and not flash.ventoy_cached():
             if QMessageBox.question(
                 self,
-                "Download Ventoy",
-                "Download Ventoy from github.com/ventoy/Ventoy (about 20 MB)?\n"
-                f"It is kept in {os.path.join(server_config.config_dir(), 'ventoy')}",
+                _("Download Ventoy"),
+                _(
+                    "Download Ventoy from github.com/ventoy/Ventoy (about 20 MB)?\nIt is kept in {path}",
+                    path=os.path.join(server_config.config_dir(), "ventoy"),
+                ),
                 QMessageBox.Ok | QMessageBox.Cancel,
             ) != QMessageBox.Ok:
                 return
@@ -1038,16 +1084,16 @@ class UsbDialog(QDialog):
         def work(progress, cancel):
             path = iso
             if path is None:
-                path = flash.download_release_iso(lambda f: progress("downloading image", f), cancel)
+                path = flash.download_release_iso(lambda f: progress(_("downloading image"), f), cancel)
             if add_only:
                 return flash.ventoy_flash(None, path, disk, progress, cancel, install=False)
             if ventoy:
-                tool = flash.ventoy_cached() or flash.fetch_ventoy(lambda f: progress("downloading Ventoy", f), cancel)
+                tool = flash.ventoy_cached() or flash.fetch_ventoy(lambda f: progress(_("downloading Ventoy"), f), cancel)
                 return flash.ventoy_flash(tool, path, disk, progress, cancel)
             flash.write_image(path, disk, progress, cancel)
             return None
 
-        self._run(work, self._flash_done, f"Flashing {disk.describe()}")
+        self._run(work, self._flash_done, _("Flashing {disk}", disk=disk.describe()))
 
     def eject(self):
         disk = self._disk()
@@ -1055,28 +1101,28 @@ class UsbDialog(QDialog):
             return
 
         def work(progress, cancel):
-            progress("ejecting", -1)
+            progress(_("ejecting"), -1)
             flash.eject(disk)
 
         def done(result, error):
             if error:
-                self._message(f"Eject failed: {error}", error=True)
+                self._message(_("Eject failed: {error}", error=error), error=True)
                 return
             # ISOs on the stick are gone with it
             self.extra_isos = [p for p in self.extra_isos if os.path.exists(p)]
             self.refresh_all()
-            self._message(f"{disk.describe()} can be removed now.")
+            self._message(_("{disk} can be removed now.", disk=disk.describe()))
 
-        self._run(work, done, f"Ejecting {disk.describe()}")
+        self._run(work, done, _("Ejecting {disk}", disk=disk.describe()))
 
     def _flash_done(self, result, error):
         if error:
-            self._message(f"Flashing failed: {error}", error=True)
+            self._message(_("Flashing failed: {error}", error=error), error=True)
             return
         if result and not stick.IS_WINDOWS:
             self.extra_isos.append(result)
         self.refresh_all()
-        self._message("The stick is flashed. Now write the configuration (step 2).")
+        self._message(_("The stick is flashed. Now write the configuration (step 2)."))
 
     # -- jobs
 
@@ -1111,7 +1157,7 @@ class UsbDialog(QDialog):
     def cancel_job(self):
         if self.job is not None:
             self.job.cancelled = True
-            self.status.setText("Cancelling …")
+            self.status.setText(_("Cancelling …"))
 
     # -- step 2
 
@@ -1132,17 +1178,17 @@ class UsbDialog(QDialog):
             self.list.setCurrentRow(usable[0])
         self._update_admin()
         if not self.targets:
-            self.list.addItem("No Labtix stick found. Flash one in step 1 or plug one in.")
+            self.list.addItem(_("No Labtix stick found. Flash one in step 1 or plug one in."))
             self.list.item(0).setForeground(QBrush(GREY))
             self.list.item(0).setFlags(Qt.NoItemFlags)
         self._update_buttons()
 
     def browse(self):
-        path, _ = QFileDialog.getOpenFileName(self, "Labtix ISO", "", "ISO image (*.iso)")
+        path, _filter = QFileDialog.getOpenFileName(self, "Labtix ISO", "", _("ISO image (*.iso)"))
         if not path:
             return
         if stick.probe_iso(path) is None:
-            self._message("This ISO has no configuration slot. Use the Labtix ISO from the release.", error=True)
+            self._message(_("This ISO has no configuration slot. Use the Labtix ISO from the release."), error=True)
             return
         self.extra_isos.append(path)
         self.refresh()
@@ -1151,7 +1197,7 @@ class UsbDialog(QDialog):
         if stick.relaunch_as_admin():
             QGuiApplication.instance().quit()
         else:
-            self._message("Could not restart as administrator.", error=True)
+            self._message(_("Could not restart as administrator."), error=True)
 
     def write_selected(self):
         t = self._selected()
@@ -1163,43 +1209,151 @@ class UsbDialog(QDialog):
         try:
             stick.write(t, text)
         except Exception as exc:
-            self._message(f"Writing failed: {exc}", error=True)
+            self._message(_("Writing failed: {error}", error=exc), error=True)
             return
         row = self.list.currentRow()
         self.list.item(row).setText(t.describe())
-        self._message(f"Written to {t.label}. Eject the stick and boot the laptops from it.")
+        self._message(_("Written to {target}. Eject the stick and boot the laptops from it.", target=t.label))
 
     def save_file(self):
         text = self._ini_text()
         if text is None:
             return
-        path, _ = QFileDialog.getSaveFileName(self, "Save client config", "labdoo-client.ini", "Config (*.ini)")
+        path, _filter = QFileDialog.getSaveFileName(self, _("Save client config"), "labdoo-client.ini", "Config (*.ini)")
         if not path:
             return
         try:
             with open(path, "w", encoding="utf-8", newline="\n") as f:
                 f.write(text)
         except OSError as exc:
-            self._message(f"Could not write file: {exc}", error=True)
+            self._message(_("Could not write file: {error}", error=exc), error=True)
             return
-        self._message(f"Saved {path}")
+        self._message(_("Saved {path}", path=path))
+
+
+class IntroDialog(QDialog):
+    """The three steps of the work, shown at start until switched off."""
+
+    def __init__(self, parent, open_usb, get_extension):
+        super().__init__(parent)
+        self.setWindowTitle(_("Welcome to the Labdoo Remote Toolkit"))
+        self.setFixedWidth(660)
+        lay = QVBoxLayout(self)
+        lay.setSpacing(16)
+        lay.setContentsMargins(20, 18, 20, 16)
+        head = QLabel(_("Check, wipe and register donated laptops in three steps."))
+        f = head.font()
+        f.setPointSize(f.pointSize() + 3)
+        f.setBold(True)
+        head.setFont(f)
+        lay.addWidget(head)
+
+        def step(number, title, text, action=None):
+            box = QHBoxLayout()
+            badge = QLabel(str(number))
+            badge.setFixedSize(34, 34)
+            badge.setAlignment(Qt.AlignCenter)
+            badge.setStyleSheet(
+                "QLabel { background: #f14e00; color: white; border-radius: 17px; font-weight: bold; font-size: 15px; }"
+            )
+            box.addWidget(badge, 0, Qt.AlignTop)
+            col = QVBoxLayout()
+            col.setSpacing(4)
+            col.setContentsMargins(0, 0, 0, 0)
+            t = QLabel(title)
+            tf = t.font()
+            tf.setBold(True)
+            tf.setPointSize(tf.pointSize() + 1)
+            t.setFont(tf)
+            col.addWidget(t)
+            body = QLabel(text)
+            body.setWordWrap(True)
+            body.setFixedWidth(560)  # fixed width: correct height for the wrapped text
+            body.setTextFormat(Qt.RichText)
+            body.linkActivated.connect(self._link)
+            col.addWidget(body)
+            if action:
+                row = QHBoxLayout()
+                row.addWidget(action)
+                row.addStretch(1)
+                col.addLayout(row)
+            box.addLayout(col)
+            box.addStretch(1)
+            box.setSpacing(12)
+            lay.addLayout(box)
+
+        self._open_usb = open_usb
+        self._get_extension = get_extension
+        usb = QPushButton(_("Prepare USB Boot Device…"))
+        usb.clicked.connect(self._usb)
+        step(
+            1,
+            _("Flash and configure a USB stick with Labtix"),
+            _(
+                "Plug a USB stick into this computer and click the button. Labtix (the system the laptops start from) "
+                "and your Wi-Fi name and password are written to it. Everything on the stick is erased. "
+                "One stick is enough for any number of laptops."
+            ),
+            usb,
+        )
+        step(
+            2,
+            _("Collect laptop information and shred the data"),
+            _(
+                "Start a laptop from the stick: switch it on and press the boot menu key (often F12, F9 or Esc). "
+                "The laptop connects to this computer by itself and shows up in the list with its test results. "
+                "This computer and the laptops must be in the same Wi-Fi. "
+                "When the tests are done, select the laptop and click <b>Wipe drives…</b> to erase its disks."
+            ),
+        )
+        ext = QPushButton(_("Get browser extension…"))
+        ext.clicked.connect(get_extension)
+        step(
+            3,
+            _("Import laptop information to Labdoo.org"),
+            _(
+                "Install the Firefox extension. Then open <a href=\"{url}\">Create Dootronic</a> on platform.labdoo.org, "
+                "click the orange laptop symbol in the Firefox toolbar and pick the laptop. The form is filled in; "
+                "add a photo, check the values and save.",
+                url=DOOTRONIC_URL,
+            ),
+            ext,
+        )
+
+        bottom = QHBoxLayout()
+        self.dont_show = QCheckBox(_("Don't show this again"))
+        bottom.addWidget(self.dont_show)
+        bottom.addStretch(1)
+        start = QPushButton(_("Get started"))
+        start.setDefault(True)
+        start.clicked.connect(self.accept)
+        bottom.addWidget(start)
+        lay.addSpacing(6)
+        lay.addLayout(bottom)
+
+    def _link(self, url):
+        QDesktopServices.openUrl(QUrl(url))
+
+    def _usb(self):
+        self.accept()
+        QTimer.singleShot(0, self._open_usb)
 
 
 class CommandDialog(QDialog):
     def __init__(self, parent, count):
         super().__init__(parent)
-        self.setWindowTitle("Run command")
+        self.setWindowTitle(_("Run command"))
         lay = QFormLayout(self)
-        lay.addRow(QLabel(f"Runs as root via /bin/sh on {count} device(s)."))
+        lay.addRow(QLabel(_("Runs as root via /bin/sh on {n} device(s).", n=count)))
         self.cmd = QLineEdit()
         self.cmd.setMinimumWidth(420)
-        self.cmd.setPlaceholderText("e.g. lsusb; uptime")
-        lay.addRow("Command:", self.cmd)
+        self.cmd.setPlaceholderText(_("e.g. lsusb; uptime"))
+        lay.addRow(_("Command:"), self.cmd)
         self.timeout = QSpinBox()
         self.timeout.setRange(5, 86400)
         self.timeout.setValue(600)
         self.timeout.setSuffix(" s")
-        lay.addRow("Timeout:", self.timeout)
+        lay.addRow(_("Timeout:"), self.timeout)
         b = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel)
         b.accepted.connect(self.accept)
         b.rejected.connect(self.reject)
@@ -1243,7 +1397,7 @@ class MainWindow(QMainWindow):
         h.resizeSection(1, 260)
 
         self.filter = QLineEdit()
-        self.filter.setPlaceholderText("Filter (serial, model, status ...)")
+        self.filter.setPlaceholderText(_("Filter (serial, model, status ...)"))
         self.filter.textChanged.connect(self.proxy.setFilterFixedString)
 
         left = QWidget()
@@ -1251,23 +1405,23 @@ class MainWindow(QMainWindow):
         ll.setContentsMargins(0, 0, 0, 0)
         top = QHBoxLayout()
         top.addWidget(self.filter, 1)
-        self.btn_clientcfg = QPushButton("USB stick…")
+        self.btn_clientcfg = QPushButton(_("Prepare USB Boot Device…"))
         self.btn_clientcfg.clicked.connect(lambda: self.generate_client_config())
         top.addWidget(self.btn_clientcfg)
         ll.addLayout(top)
         ll.addWidget(self.table)
 
         actions = QHBoxLayout()
-        self.btn_shred = QPushButton("Wipe drives…")
+        self.btn_shred = QPushButton(_("Wipe drives…"))
         self.btn_shred.setStyleSheet("QPushButton { color: #c62828; font-weight: bold; }")
-        self.btn_stop = QPushButton("Stop wipe")
+        self.btn_stop = QPushButton(_("Stop wipe"))
         self.btn_stop.setStyleSheet("QPushButton { color: #c62828; font-weight: bold; }")
         self.btn_stop.setVisible(False)
-        self.btn_cmd = QPushButton("Run command…")
-        self.btn_recheck = QPushButton("Re-run checks")
-        self.btn_reboot = QPushButton("Reboot")
-        self.btn_shutdown = QPushButton("Shut down")
-        self.btn_delete = QPushButton("Delete record")
+        self.btn_cmd = QPushButton(_("Run command…"))
+        self.btn_recheck = QPushButton(_("Re-run checks"))
+        self.btn_reboot = QPushButton(_("Reboot"))
+        self.btn_shutdown = QPushButton(_("Shut down"))
+        self.btn_delete = QPushButton(_("Delete record"))
         for b in (self.btn_shred, self.btn_stop, self.btn_cmd, self.btn_recheck, self.btn_reboot, self.btn_shutdown):
             actions.addWidget(b)
         actions.addStretch(1)
@@ -1275,7 +1429,7 @@ class MainWindow(QMainWindow):
         ll.addLayout(actions)
 
         self.detail = DetailPanel()
-        self.detail.copied.connect(lambda t: self.statusBar().showMessage(f"Copied: {t[:80]}", 2500))
+        self.detail.copied.connect(lambda t: self.statusBar().showMessage(_("Copied: {text}", text=t[:80]), 2500))
 
         split = QSplitter()
         split.addWidget(left)
@@ -1297,9 +1451,9 @@ class MainWindow(QMainWindow):
         self.btn_shred.clicked.connect(self.do_shred)
         self.btn_stop.clicked.connect(self.do_stop_shred)
         self.btn_cmd.clicked.connect(self.do_command)
-        self.btn_recheck.clicked.connect(lambda: self._simple("recheck", "Re-run all checks"))
-        self.btn_reboot.clicked.connect(lambda: self._simple("reboot", "Reboot"))
-        self.btn_shutdown.clicked.connect(lambda: self._simple("shutdown", "Shut down"))
+        self.btn_recheck.clicked.connect(lambda: self._simple("recheck", _("Re-run all checks")))
+        self.btn_reboot.clicked.connect(lambda: self._simple("reboot", _("Reboot")))
+        self.btn_shutdown.clicked.connect(lambda: self._simple("shutdown", _("Shut down")))
         self.btn_delete.clicked.connect(self.do_delete)
 
         bridge.event.connect(self.on_event)
@@ -1307,40 +1461,94 @@ class MainWindow(QMainWindow):
         self.current = None
         self.reload()
         self._update_buttons()
-        if cfg.token_generated:
+        if getattr(cfg, "show_intro", False):
+            QTimer.singleShot(300, self.show_intro)
+        elif cfg.token_generated:
             QTimer.singleShot(300, lambda: self.generate_client_config(first_start=True))
 
     def _menu(self):
-        m = self.menuBar().addMenu("&File")
-        a = QAction("USB stick…", self)
+        m = self.menuBar().addMenu(_("&File"))
+        a = QAction(_("Prepare USB Boot Device…"), self)
         a.setShortcut(QKeySequence("Ctrl+G"))
         a.triggered.connect(self.generate_client_config)
         m.addAction(a)
-        a = QAction("Export CSV…", self)
+        a = QAction(_("Export CSV…"), self)
         a.setShortcut(QKeySequence("Ctrl+E"))
         a.triggered.connect(self.export_csv)
         m.addAction(a)
-        a = QAction("Open data folder", self)
+        a = QAction(_("Open data folder"), self)
         a.triggered.connect(lambda: QDesktopServices.openUrl(QUrl.fromLocalFile(os.path.dirname(self.cfg.path))))
         m.addAction(a)
         m.addSeparator()
-        a = QAction("Quit", self)
+        a = QAction(_("Quit"), self)
         a.setShortcut(QKeySequence.Quit)
         a.triggered.connect(self.close)
         m.addAction(a)
-        h = self.menuBar().addMenu("&Help")
-        a = QAction("About", self)
+        st = self.menuBar().addMenu(_("&Settings"))
+        lang_menu = st.addMenu(_("Language"))
+        group = QActionGroup(self)
+        current = getattr(self.cfg, "language", "") or ""
+        for code, name in [("", _("System language"))] + list(i18n.LANGUAGES.items()):
+            a = QAction(name, self, checkable=True)
+            a.setChecked(code == current)
+            a.triggered.connect(lambda _checked=False, c=code: self.set_language(c))
+            group.addAction(a)
+            lang_menu.addAction(a)
+        h = self.menuBar().addMenu(_("&Help"))
+        a = QAction(_("Introduction"), self)
+        a.triggered.connect(self.show_intro)
+        h.addAction(a)
+        a = QAction(_("Get browser extension…"), self)
+        a.triggered.connect(self.get_extension)
+        h.addAction(a)
+        a = QAction(_("About"), self)
         a.triggered.connect(
             lambda: QMessageBox.about(
                 self,
-                "About",
+                _("About"),
                 f"Labdoo Remote Toolkit Server {__version__}\n"
-                "Independent tool for Labdoo volunteers, not an official Labdoo product.\n\n"
-                f"Config: {self.cfg.path}\nDatabase: {self.cfg.db_path}\n\n"
-                "Icon based on the Labdoo logo, © Labdoo.org, CC BY-SA 3.0 (globe removed, redrawn).",
+                + _("Independent tool for Labdoo volunteers, not an official Labdoo product.")
+                + "\n\n"
+                + _("Config: {path}", path=self.cfg.path)
+                + "\n"
+                + _("Database: {path}", path=self.cfg.db_path)
+                + "\n\n"
+                + _("Icon based on the Labdoo logo, © Labdoo.org, CC BY-SA 3.0 (globe removed, redrawn)."),
             )
         )
         h.addAction(a)
+
+    def show_intro(self):
+        dlg = IntroDialog(self, lambda: self.generate_client_config(first_start=self.cfg.token_generated), self.get_extension)
+        dlg.dont_show.setChecked(not getattr(self.cfg, "show_intro", True))
+        dlg.exec()
+        show = not dlg.dont_show.isChecked()
+        if show != getattr(self.cfg, "show_intro", True):
+            server_config.set_value(self.cfg.path, "show_intro", "yes" if show else "no")
+            self.cfg.show_intro = show
+
+    def set_language(self, code):
+        """Store the language; it applies at the next start."""
+        if code == (getattr(self.cfg, "language", "") or ""):
+            return
+        server_config.set_value(self.cfg.path, "language", code)
+        self.cfg.language = code
+        QMessageBox.information(self, _("Language"), _("The language changes after a restart of the server."))
+
+    def get_extension(self):
+        """Open the Firefox extension of this server's release in Firefox,
+        which then offers to install it."""
+        url = extension_url()
+        ff = find_firefox()
+        if ff:
+            try:
+                subprocess.Popen([ff, url])
+                self.statusBar().showMessage(_("Opened the extension download in Firefox. Open the file there to install it."), 10000)
+                return
+            except OSError:
+                pass
+        QDesktopServices.openUrl(QUrl(url))
+        self.statusBar().showMessage(_("Download the extension and open it in Firefox to install it."), 10000)
 
     # ---------------------------------------------------------- data
 
@@ -1365,7 +1573,13 @@ class MainWindow(QMainWindow):
         online = len(self.backend.online())
         ips = ", ".join(local_ipv4_addresses()) or "?"
         self.server_label.setText(
-            f"Listening on {ips} port {self.cfg.port}  ·  {online} online / {len(self.model.rows)} devices"
+            _(
+                "Listening on {ips} port {port}  ·  {online} online / {total} devices",
+                ips=ips,
+                port=self.cfg.port,
+                online=online,
+                total=len(self.model.rows),
+            )
         )
         self._update_buttons()
 
@@ -1378,8 +1592,10 @@ class MainWindow(QMainWindow):
     def _check_client_version(self, serial, client_version):
         """Subtle hint when a client is newer than this server."""
         if versions.compare(client_version, __version__) == 1:
-            self.version_label.setText(f"⚠ {serial} runs client {client_version}, server {__version__} is outdated")
-            self.version_label.setToolTip("Download the matching server from the releases page.")
+            self.version_label.setText(
+                _("⚠ {serial} runs client {client}, server {server} is outdated", serial=serial, client=client_version, server=__version__)
+            )
+            self.version_label.setToolTip(_("Download the matching server from the releases page."))
             self.version_label.show()
 
     def _do_reload(self):
@@ -1436,7 +1652,9 @@ class MainWindow(QMainWindow):
             self.current = None
             self.detail.show_device(None, False)
             return
-        self.detail.show_device(dev, self.backend.is_online(serial), self.backend.progress.get(serial))
+        self.detail.show_device(
+            dev, self.backend.is_online(serial), self.backend.progress.get(serial), getattr(self.backend, "eta", {}).get(serial)
+        )
         if not keep_log:
             self.detail.show_log(self.db.commands(serial))
 
@@ -1457,7 +1675,7 @@ class MainWindow(QMainWindow):
         sel = self.selected_serials()
         online = [s for s in sel if self.backend.is_online(s)]
         if len(online) < len(sel):
-            self.statusBar().showMessage(f"{len(sel) - len(online)} selected device(s) are offline and are skipped", 5000)
+            self.statusBar().showMessage(_("{n} selected device(s) are offline and are skipped", n=len(sel) - len(online)), 5000)
         return online
 
     # ---------------------------------------------------------- actions
@@ -1465,14 +1683,15 @@ class MainWindow(QMainWindow):
     def _send(self, serials, action, **params):
         failed = [s for s in serials if self.backend.send_command(s, action, **params) is None]
         if failed:
-            QMessageBox.warning(self, "Not sent", "Could not send to:\n" + "\n".join(failed))
+            QMessageBox.warning(self, _("Not sent"), _("Could not send to:") + "\n" + "\n".join(failed))
 
     def _simple(self, action, label):
         serials = self._online_selected()
         if not serials:
             return
         if action != "recheck":
-            if QMessageBox.question(self, label, f"{label} {len(serials)} device(s)?\n\n" + "\n".join(serials)) != QMessageBox.Yes:
+            question = _("{action} {n} device(s)?", action=label, n=len(serials))
+            if QMessageBox.question(self, label, question + "\n\n" + "\n".join(serials)) != QMessageBox.Yes:
                 return
         self._send(serials, action)
 
@@ -1489,7 +1708,7 @@ class MainWindow(QMainWindow):
                 for d in (r.get("storage") or {}).get("disks") or []
                 if d.get("shred_target")
             ]
-            targets.append((s, (r.get("system") or {}).get("model"), disks or ["(drive list not reported yet)"]))
+            targets.append((s, (r.get("system") or {}).get("model"), disks or [_("(drive list not reported yet)")]))
         dlg = ShredDialog(self, targets)
         if dlg.exec() == QDialog.Accepted:
             self._send(serials, "shred", **dlg.params())
@@ -1500,13 +1719,16 @@ class MainWindow(QMainWindow):
             return
         box = QMessageBox(
             QMessageBox.Warning,
-            "Stop wipe",
-            f"Stop the wipe on {len(serials)} device(s)?\n\n" + "\n".join(serials) + "\n\n"
-            "The drives are left partly wiped. A running built-in SSD erase finishes first.",
+            _("Stop wipe"),
+            _("Stop the wipe on {n} device(s)?", n=len(serials))
+            + "\n\n"
+            + "\n".join(serials)
+            + "\n\n"
+            + _("The drives are left partly wiped. A running built-in SSD erase finishes first."),
             QMessageBox.Yes | QMessageBox.Cancel,
             self,
         )
-        box.button(QMessageBox.Yes).setText("Stop wipe")
+        box.button(QMessageBox.Yes).setText(_("Stop wipe"))
         box.setDefaultButton(QMessageBox.Cancel)
         if box.exec() == QMessageBox.Yes:
             self._send(serials, "stop_shred")
@@ -1524,7 +1746,7 @@ class MainWindow(QMainWindow):
         if not serials:
             return
         if QMessageBox.question(
-            self, "Delete", f"Delete the stored records of {len(serials)} device(s)?\n\n" + "\n".join(serials)
+            self, _("Delete"), _("Delete the stored records of {n} device(s)?", n=len(serials)) + "\n\n" + "\n".join(serials)
         ) != QMessageBox.Yes:
             return
         for s in serials:
@@ -1538,7 +1760,7 @@ class MainWindow(QMainWindow):
         dlg.exec()
 
     def export_csv(self):
-        path, _ = QFileDialog.getSaveFileName(self, "Export CSV", "labdoo-devices.csv", "CSV (*.csv)")
+        path, _filter = QFileDialog.getSaveFileName(self, _("Export CSV"), "labdoo-devices.csv", "CSV (*.csv)")
         if not path:
             return
         try:
@@ -1548,6 +1770,6 @@ class MainWindow(QMainWindow):
                 for d in self.db.all():
                     w.writerow(present.csv_row(d))
         except OSError as exc:
-            QMessageBox.warning(self, "Export CSV", f"Could not write {path}:\n{exc}")
+            QMessageBox.warning(self, _("Export CSV"), _("Could not write {path}:", path=path) + f"\n{exc}")
             return
-        self.statusBar().showMessage(f"Exported to {path}", 5000)
+        self.statusBar().showMessage(_("Exported to {path}", path=path), 5000)

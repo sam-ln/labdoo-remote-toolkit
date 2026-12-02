@@ -37,8 +37,9 @@ if grep -Eq '^token *= *[^ ]' "$HERE/labdoo-client.ini"; then
     echo "Installed generated config to $CONF_DIR/labdoo-client.ini"
 elif [ ! -f "$CONF_DIR/labdoo-client.ini" ]; then
     install -m 0600 "$HERE/labdoo-client.ini" "$CONF_DIR/labdoo-client.ini"
-    echo "No token in labdoo-client.ini yet. Generate one in the server"
-    echo "(File > Generate client config) and copy it to the root of the stick."
+    echo "No token in labdoo-client.ini yet. In the server, save one with"
+    echo "Prepare USB Boot Device > Advanced > Save as labdoo-client.ini, put it"
+    echo "next to install.sh and run install.sh again."
 fi
 
 # Wrapper that restarts the client if it ever exits

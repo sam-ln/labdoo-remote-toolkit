@@ -1,4 +1,4 @@
-/* global browser */
+/* global browser, lrtkT, lrtkLoadLang, lrtkApplyI18n, LRTK_LANG */
 const HOST = "labdoo_rtk";
 const FORM_URL = "https://platform.labdoo.org/de/node/add/laptop";
 const $ = (id) => document.getElementById(id);
@@ -48,14 +48,14 @@ function versionHint(server) {
   const own = browser.runtime.getManifest().version;
   const c = compareVersions(own, server);
   const v = $("version");
-  v.textContent = `server ${server || "?"}`;
+  v.textContent = lrtkT("server {v}", { v: server || "?" });
   if (c === -1) {
-    v.textContent = `⚠ extension ${own} is outdated (server ${server})`;
-    v.title = "Install the extension from the server's release.";
+    v.textContent = lrtkT("⚠ extension {own} is outdated (server {server})", { own, server });
+    v.title = lrtkT("Install the extension from the server's release.");
     v.classList.add("warn");
   } else if (c === 1) {
-    v.textContent = `⚠ server ${server} is older than the extension`;
-    v.title = "Some fields may stay empty. Update the server.";
+    v.textContent = lrtkT("⚠ server {server} is older than the extension", { server });
+    v.title = lrtkT("Some fields may stay empty. Update the server.");
     v.classList.add("warn");
   }
 }
@@ -76,7 +76,7 @@ async function probe() {
   };
   let found = await ask();
   if (found !== null) return found;
-  for (const file of ["/fields.js", "/fill.js"]) {
+  for (const file of ["/i18n.js", "/fields.js", "/fill.js"]) {
     try {
       await browser.tabs.executeScript(tabId, { file });
     } catch (e) {
@@ -99,13 +99,13 @@ function render() {
     li.tabIndex = 0;
     const r1 = document.createElement("div");
     r1.className = "row1";
-    r1.append(text("span", "model", d.model || "unknown model"));
-    if (d.wiped === true) r1.append(text("span", "tag good", "wiped"));
-    else if (d.wiped === false) r1.append(text("span", "tag bad", d.wipe_stopped ? "wipe stopped" : "wipe failed"));
+    r1.append(text("span", "model", d.model || lrtkT("unknown model")));
+    if (d.wiped === true) r1.append(text("span", "tag good", lrtkT("wiped")));
+    else if (d.wiped === false) r1.append(text("span", "tag bad", lrtkT(d.wipe_stopped ? "wipe stopped" : "wipe failed")));
     const r2 = document.createElement("div");
     r2.className = "row2";
     r2.append(text("span", "", d.serial));
-    r2.append(text("span", "", [d.tests && `${d.tests} passed`, d.added].filter(Boolean).join(" · ")));
+    r2.append(text("span", "", [d.tests && lrtkT("{tests} passed", { tests: d.tests }), d.added].filter(Boolean).join(" · ")));
     li.append(r1, r2);
     if (!onForm) li.classList.add("busy");
     li.onclick = () => fill(d, li);
@@ -113,8 +113,8 @@ function render() {
     list.append(li);
   }
   if (!onForm) return;
-  if (!devices.length) message("No laptops in the database yet.");
-  else if (!shown.length) message("No match.");
+  if (!devices.length) message(lrtkT("No laptops in the database yet."));
+  else if (!shown.length) message(lrtkT("No match."));
   else message("");
 }
 
@@ -123,22 +123,30 @@ async function fill(device, li) {
   for (const x of document.querySelectorAll("#list li")) x.classList.add("busy");
   const res = $("results");
   res.hidden = false;
-  res.textContent = `Filling in ${device.serial}…`;
+  res.textContent = lrtkT("Filling in {serial}…", { serial: device.serial });
   const { defaults = {} } = await browser.storage.local.get("defaults");
   let r;
   try {
-    r = await browser.tabs.sendMessage(tabId, { cmd: "fill", device, defaults });
+    r = await browser.tabs.sendMessage(tabId, { cmd: "fill", device, defaults, lang: LRTK_LANG });
   } catch (e) {
     r = { ok: false, error: String(e) };
   }
   for (const x of document.querySelectorAll("#list li")) x.classList.remove("busy");
   res.textContent = "";
   if (!r || !r.ok) {
-    res.append(text("div", "bad", (r && r.error) || "Filling failed."));
+    res.append(text("div", "bad", (r && r.error) || lrtkT("Filling failed.")));
     return;
   }
   const bad = r.results.filter((x) => x.state === "fail");
-  res.append(text("div", bad.length ? "bad" : "good", bad.length ? `${device.serial}: check ${bad.length} field(s)` : `${device.serial}: form filled`));
+  res.append(
+    text(
+      "div",
+      bad.length ? "bad" : "good",
+      bad.length
+        ? lrtkT("{serial}: check {n} field(s)", { serial: device.serial, n: bad.length })
+        : lrtkT("{serial}: form filled", { serial: device.serial })
+    )
+  );
   for (const x of r.results) {
     if (x.state === "skip") continue;
     const line = text("div", x.state === "fail" ? "bad" : "", `${x.state === "fail" ? "✘" : "✔"} ${x.label}: ${x.msg}`);
@@ -156,13 +164,15 @@ async function saveDefaults() {
     const values = await browser.tabs.sendMessage(tabId, { cmd: "read" });
     const { defaults = {} } = await browser.storage.local.get("defaults");
     await browser.storage.local.set({ defaults: { ...defaults, ...values } });
-    res.append(text("div", "good", "Saved as defaults."));
+    res.append(text("div", "good", lrtkT("Saved as defaults.")));
   } catch (e) {
-    res.append(text("div", "bad", `Could not read the form: ${e.message || e}`));
+    res.append(text("div", "bad", lrtkT("Could not read the form: {error}", { error: e.message || e })));
   }
 }
 
 async function init() {
+  await lrtkLoadLang();
+  lrtkApplyI18n();
   $("defaults").onclick = () => browser.runtime.openOptionsPage().then(() => window.close());
   $("save").onclick = saveDefaults;
   $("search").oninput = render;
@@ -170,7 +180,7 @@ async function init() {
   onForm = await probe();
   $("save").disabled = !onForm;
   if (!onForm) {
-    message("Open the ", ["“Dootronic erstellen” page", FORM_URL], " first.");
+    message(lrtkT("Open the "), [lrtkT("“Create Dootronic” page"), FORM_URL], lrtkT(" first."));
   }
 
   let r;
@@ -178,13 +188,13 @@ async function init() {
     r = await browser.runtime.sendNativeMessage(HOST, { cmd: "list" });
   } catch (e) {
     message(
-      "No laptop data. Start the Labdoo RTK server once on this computer, then restart Firefox.",
+      lrtkT("No laptop data. Start the Labdoo RTK server once on this computer, then restart Firefox."),
       [String(e.message || e), null, "muted"]
     );
     return;
   }
   if (!r || !r.ok) {
-    message([String((r && r.error) || "The helper gave no answer."), null, "bad"]);
+    message([String((r && r.error) || lrtkT("The helper gave no answer.")), null, "bad"]);
     return;
   }
   versionHint(r.version);

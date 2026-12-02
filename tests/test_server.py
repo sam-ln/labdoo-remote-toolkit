@@ -38,18 +38,18 @@ def test_present_info_and_tests():
     device = secs["Device"]
     assert "Keyboard layout" not in device and "Hostname" not in device
     assert device["Manufacturing year"]["value"] == "2017"
-    assert "Date added" in device
+    assert "Date added" in {k for k, *_r in device["Details"]["children"]} and "IP address" not in device
     hw = secs["Hardware"]
-    assert hw["CPU"]["value"] == "2 cores, 3.1 GHz"
-    assert dict(hw["CPU"]["children"])["Threads"] == "4"
+    assert hw["CPU"]["value"] == "Intel Core i5-7200U (7th gen), 2 cores, 3.1 GHz"
+    assert {k: v for k, v, *_b in hw["CPU"]["children"]}["Threads"] == "4"
     assert hw["RAM"]["value"] == "8192 MB"
     assert hw["GPU"]["value"] == "integrated"
     assert hw["Storage"]["value"] == "256.1 GB"
-    assert "sdb" not in dict(hw["Storage"]["children"])  # boot device hidden
+    assert "sdb" not in {k for k, *_r in hw["Storage"]["children"]}  # boot device hidden
 
     results = {t["key"]: t for t in present.tests(dev, True)}
     assert results["drives"]["state"] == present.PASS
-    assert ("nvme0n1 SMART", "OK") in results["drives"]["details"]
+    assert ("nvme0n1 SMART", "OK", False) in results["drives"]["details"]
     assert results["battery"]["state"] == present.PASS
     assert present.test_counts(list(results.values())) == (5, 5, 0, 0)
     s = present.summary(dev, True)
@@ -86,8 +86,8 @@ def test_status_running_and_wiping():
     assert st["state"] == present.RUNNING and st["text"].startswith("testing: drives and SMART")
     dev["stage"] = "shredding"
     st = present.status(dev, True, 0.42)
-    assert st["shredding"] and st["progress"] == 0.42 and st["text"] == "Wiping 42 %"
-    assert present.status(dev, True, None)["text"] == "Wiping"
+    assert st["shredding"] and st["progress"] == 0.42 and st["text"].startswith("Wiping 42 % · ") and "passed" in st["text"]
+    assert present.status(dev, True, None)["text"].startswith("Wiping · ")
 
 
 def test_present_empty_report():
@@ -108,3 +108,43 @@ def test_report_after_delete_recreates_device(tmp_path):
     db.delete("X1")
     db.update_report("X1", {"cpu": {"cores": 2}})
     assert db.get("X1")["report"]["cpu"]["cores"] == 2
+
+
+def test_cpu_name_and_generation():
+    from labdoo_rtk.server.present import cpu_name
+
+    assert cpu_name("Intel(R) Core(TM) i5-5200U CPU @ 2.20GHz") == "Intel Core i5-5200U (5th gen)"
+    assert cpu_name("11th Gen Intel(R) Core(TM) i5-1135G7 @ 2.40GHz") == "Intel Core i5-1135G7 (11th gen)"
+    assert cpu_name("Intel(R) Core(TM) i7-10510U CPU @ 1.80GHz") == "Intel Core i7-10510U (10th gen)"
+    assert cpu_name("Intel(R) Core(TM) i5 CPU       M 520  @ 2.40GHz") == "Intel Core i5 M 520 (1st gen)"
+    assert cpu_name("Intel(R) Core(TM) i3-2310M CPU @ 2.10GHz") == "Intel Core i3-2310M (2nd gen)"
+    assert cpu_name("AMD Ryzen 5 3500U with Radeon Vega Mobile Gfx") == "AMD Ryzen 5 3500U"
+    assert cpu_name(None) is None
+
+
+def test_wipe_time_estimate():
+    from labdoo_rtk.client.shred import estimate_left
+    from labdoo_rtk.common.fmt import fmt_duration
+
+    # sda half done after 10 min, sdb a quarter: sdb decides, 30 min left
+    assert estimate_left({"sda": 0.5, "sdb": 0.25}, {"sda": 0, "sdb": 0}, 600) == 1800
+    assert estimate_left({"sda": 0.5, "sdb": None}, {"sda": 0}, 600) is None  # sdb unknown
+    assert estimate_left({"sda": 0.001}, {"sda": 0}, 600) is None  # too early
+    assert estimate_left({"sda": 1.0, "sdb": 0.5}, {"sda": 0, "sdb": 0}, 600) == 600
+    assert fmt_duration(30) == "<1 min" and fmt_duration(300) == "~5 min" and fmt_duration(4800) == "~1 h 20 min"
+    dev = {"serial": "S", "stage": "shredding", "report": {}}
+    assert "~1 h 20 min left" in present.status(dev, True, 0.4, 4800)["text"]
+
+
+def test_checks_do_not_replace_the_wipe_stage(tmp_path):
+    from labdoo_rtk.server.backend import Backend
+
+    db = Database(str(tmp_path / "d.sqlite3"))
+    db.touch("S")
+    be = Backend(type("C", (), {"advertise": False})(), db, lambda *a: None)
+    be._dispatch("S", {"type": "stage", "stage": "shredding", "detail": "sda 10%", "progress": 0.1, "eta": 3600})
+    be._dispatch("S", {"type": "stage", "stage": "collecting", "detail": "drives and SMART"})
+    assert be.stages["S"] == "shredding" and be.progress["S"] == 0.1 and be.eta["S"] == 3600
+    assert db.get("S")["stage"] == "shredding"
+    be._dispatch("S", {"type": "stage", "stage": "shred_done", "detail": "all drives wiped"})
+    assert be.stages["S"] == "shred_done" and "S" not in be.eta

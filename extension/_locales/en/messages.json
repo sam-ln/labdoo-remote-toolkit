@@ -1,0 +1,8 @@
+{
+  "description": {
+    "message": "Fills the Labdoo laptop form with the data collected by the Labdoo Remote Toolkit server. Not an official Labdoo product."
+  },
+  "title": {
+    "message": "Fill the Labdoo form"
+  }
+}

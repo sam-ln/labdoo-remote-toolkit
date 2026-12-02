@@ -98,7 +98,8 @@ def form_values(dev):
         "ram_mb": _num(mem.get("installed_mb")),
         "hdd_gb": _num(disk_bytes / 1e9) if disk_bytes else "",
         "battery_minutes": "0" if bat_defect else _num(runtime_h * 60) if runtime_h else "",
-        "volts": _num(bat.get("voltage_design_v") or bat.get("voltage_now_v"), 1),
+        # the higher of the battery's design and highest measured voltage
+        "volts": _num(present.labdoo_volts(r), 1),
         "amp_hours": "0" if bat_defect else _num(bat.get("full_mah")),
         "os": "none" if wiped else "",
         "technical_note": WIPED_NOTE if wiped else "",
@@ -110,7 +111,7 @@ def entry(dev):
     r = dev.get("report") or {}
     shred = r.get("shred")
     results = present.tests(dev, False)
-    passed, counted, _, _ = present.test_counts(results)
+    passed, counted, _failed, _running = present.test_counts(results)
     return {
         "serial": dev["serial"],
         "model": (r.get("system") or {}).get("model") or "",

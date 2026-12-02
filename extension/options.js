@@ -1,4 +1,4 @@
-/* global browser, LRTK_DEFAULT_FIELDS, LRTK_CHOICES */
+/* global browser, LRTK_DEFAULT_FIELDS, LRTK_CHOICES, LRTK_CHOICES_DE, LRTK_LANG, lrtkT, lrtkLabel, lrtkLoadLang, lrtkApplyI18n */
 const form = document.getElementById("form");
 const state = document.getElementById("state");
 
@@ -6,11 +6,12 @@ function control(f) {
   let el;
   if (f.choices) {
     el = document.createElement("select");
-    el.append(new Option("(leave as is)", ""));
-    for (const [value, label] of LRTK_CHOICES[f.choices]) el.append(new Option(label, value));
+    el.append(new Option(lrtkT("(leave as is)"), ""));
+    const choices = LRTK_LANG === "de" ? LRTK_CHOICES_DE : LRTK_CHOICES;
+    for (const [value, label] of choices[f.choices]) el.append(new Option(label, value));
   } else if (f.type === "checkbox") {
     el = document.createElement("select");
-    el.append(new Option("(leave as is)", ""), new Option("yes", "yes"), new Option("no", "no"));
+    el.append(new Option(lrtkT("(leave as is)"), ""), new Option(lrtkT("yes"), "yes"), new Option(lrtkT("no"), "no"));
   } else if (f.type === "textarea" || f.multi) {
     el = document.createElement("textarea");
   } else {
@@ -23,10 +24,10 @@ function control(f) {
 }
 
 function hint(f) {
-  if (f.type === "ac") return f.multi ? "Search field, one entry per line" : "Search field";
-  if (f.multi) return "One per line";
-  if (f.key === "province") return "Code or name, e.g. “BW” or “Baden-Württemberg”";
-  if (f.key === "technical_notes") return "“Data has been securely wiped.” is added for wiped laptops";
+  if (f.type === "ac") return lrtkT(f.multi ? "Search field, one entry per line" : "Search field");
+  if (f.multi) return lrtkT("One per line");
+  if (f.key === "province") return lrtkT("Code or name, e.g. “BW” or “Baden-Württemberg”");
+  if (f.key === "technical_notes") return lrtkT("“Data has been securely wiped.” is added for wiped laptops");
   return "";
 }
 
@@ -37,7 +38,7 @@ function build(values) {
     row.className = "field";
     const label = document.createElement("label");
     label.htmlFor = "f-" + f.key;
-    label.textContent = f.label;
+    label.textContent = lrtkLabel(f);
     const cell = document.createElement("div");
     const el = control(f);
     const v = values[f.key] || "";
@@ -56,21 +57,37 @@ function build(values) {
   }
 }
 
+function current() {
+  const values = {};
+  for (const f of LRTK_DEFAULT_FIELDS) values[f.key] = form.elements[f.key] ? form.elements[f.key].value.trim() : "";
+  return values;
+}
+
 async function load() {
-  const { defaults = {} } = await browser.storage.local.get("defaults");
+  await lrtkLoadLang();
+  lrtkApplyI18n();
+  const { defaults = {}, language = "" } = await browser.storage.local.get(["defaults", "language"]);
+  document.getElementById("language").value = language;
   build(defaults);
 }
 
+// The language applies at once; values typed but not saved stay
+document.getElementById("language").onchange = async (e) => {
+  const values = current();
+  await browser.storage.local.set({ language: e.target.value });
+  await lrtkLoadLang();
+  lrtkApplyI18n();
+  build(values);
+};
+
 document.getElementById("store").onclick = async () => {
-  const values = {};
-  for (const f of LRTK_DEFAULT_FIELDS) values[f.key] = form.elements[f.key].value.trim();
-  await browser.storage.local.set({ defaults: values });
-  state.textContent = "Saved.";
+  await browser.storage.local.set({ defaults: current() });
+  state.textContent = lrtkT("Saved.");
   setTimeout(() => (state.textContent = ""), 2000);
 };
 
 document.getElementById("clear").onclick = () => {
-  if (confirm("Clear all default values?")) build({});
+  if (confirm(lrtkT("Clear all default values?"))) build({});
 };
 
 browser.storage.onChanged.addListener((changes) => {

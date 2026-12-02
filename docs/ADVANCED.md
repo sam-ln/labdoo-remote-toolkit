@@ -1,0 +1,80 @@
+# Advanced
+
+## Release files
+
+- `labdoo-rtk-server-*-windows-x64.exe`, `labdoo-rtk-server-*-linux-x86_64`: server
+- `Labtix_*_labdoo-rtk-*.iso`: Labtix with the client, boots to RAM (the server downloads and flashes it)
+- `labdoo-rtk-firefox-*.xpi`: Firefox extension, signed by Mozilla
+- `labdoo-rtk-client-*-linux-x86_64.tar.gz`, `…-linux-i686.tar.gz`: client for existing antiX systems
+- `labdoo-rtk-client-*-windows-x64.exe`: client for Windows (limited checks, no wipe)
+
+## Client on an existing antiX system
+
+On antiX with persistence the client can be installed without the ISO. Save a configuration from the server (Prepare USB Boot Device → Advanced → "Save as labdoo-client.ini…"), unpack the client and replace the `labdoo-client.ini` in it with yours, then:
+
+```
+tar xzf labdoo-rtk-client-*-linux-*.tar.gz
+cd labdoo-rtk-client-*
+cp /path/to/your/labdoo-client.ini .
+sudo ./install.sh
+```
+
+The client then starts at boot as a service. Its log is `/tmp/labdoo-rtk-client.log`; every command it runs is in `/tmp/labdoo-rtk-client-debug.log`. To test only the Wi-Fi step:
+
+```
+sudo /opt/labdoo-rtk-client/labdoo-rtk-client -v --wifi-test
+```
+
+The client uses connman for Wi-Fi. With `exclude_usb = no` under `[shred]` it also wipes USB drives.
+
+## Client configuration
+
+The ISO contains a fixed-size file `/boot/labdoo-rtk/client.ini`. The server overwrites it in place inside the ISO file or on the stick, without rebuilding the image. The client reads, in this order:
+
+1. that file (`/live/to-ram/boot/labdoo-rtk/client.ini` after booting to RAM)
+2. `labdoo-client.ini` on the Ventoy or FAT partition of the stick
+3. `/etc/labdoo-rtk/labdoo-client.ini`
+
+Invalid values fall back to the defaults with a warning in the log.
+
+## Server data
+
+Settings (`labdoo-server.ini`), the database (`devices.sqlite3`, WAL mode, readable while the server runs), downloaded images, Ventoy and the Firefox helper live in `%APPDATA%\LabdooRTK\` (Linux: `~/.config/labdoo-rtk/`). A `labdoo-server.ini` next to the exe is used instead if present (portable mode). `language` (`en`, `de` or empty for the system language) and `show_intro` are set from the menus.
+
+## Network
+
+The client finds the server via mDNS and a UDP broadcast beacon, then falls back to the address in its configuration. The server announces only connected physical adapters, not virtual ones (Hyper-V/WSL, VirtualBox, VMware, Docker), VPN tunnels or adapters without a DHCP address (169.254.x.x). The client tries every address it found (its own subnet first) and then the configured one, until a server accepts its token; a server that is unreachable, does not answer or rejects the token (for example another toolkit server in the same network) only moves it on to the next address. WebSocket on TCP 47810, broadcast on UDP 47811.
+
+## Running from source
+
+```
+pip install ".[client]"      # client
+pip install ".[server]"      # server
+labdoo-rtk-client --report   # run the checks once and print JSON
+labdoo-rtk-server
+pytest
+```
+
+Python 3.9 or newer. The client needs root for the serial number, SMART and wiping.
+
+## Labtix ISO
+
+`packaging/labtix/build-iso.sh` takes the Labtix ISO from https://ftp.labdoo.org/download/install-disk/Labtix/ and adds the client, bluez, nvme-cli, the Atheros/Qualcomm firmware, an empty configuration slot and a default boot entry that loads everything to RAM.
+
+```
+sudo packaging/labtix/build-iso.sh Labtix_3.01.iso labdoo-rtk-client-*-linux-x86_64.tar.gz Labtix_labdoo-rtk.iso [labdoo-client.ini]
+```
+
+Only redistributable Debian packages go into the image. Broadcom's `wl` driver is not shipped as a built module: the image has its source and the kernel headers, and the client builds it with DKMS on a laptop with a Broadcom card.
+
+The base root filesystem (about 5 minutes) is cached with `BASE_CACHE` and only rebuilt when the Labtix ISO or the packaging scripts change. The client binary goes into `/antiX/xtra.tgz`, so a client change only repacks the ISO.
+
+## Build and release
+
+GitHub Actions (`.github/workflows/build.yml`) runs the tests and builds the binaries on every push; the ISO is built on `main`, on tags and on manual runs. A `v*` tag creates a draft release with all files. When the version in `src/labdoo_rtk/__init__.py` changes on `main`, `.github/workflows/tag.yml` creates the tag and starts the release build. With the `AMO_JWT_ISSUER` and `AMO_JWT_SECRET` secrets (an addons.mozilla.org API key) the extension is signed as an unlisted add-on.
+
+The extension ID is `labdoo-remote-toolkit@sam-ln`. Server, client and extension tolerate each other's missing or extra fields, so different versions keep working together.
+
+## Screenshots
+
+The screenshots in `docs/` and `docs/manual/` use made-up laptops (`docs/mock_server.py`). `docs/server_screenshot.py`, `docs/usb_screenshot.py` and `docs/manual_screenshots.py` make the server pictures (Qt, offscreen, `QT_SCALE_FACTOR=1.5`); `docs/extension_screenshot.js` and `docs/laptop_screenshot.js` make the extension and laptop pictures (Playwright).

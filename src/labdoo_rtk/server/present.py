@@ -3,11 +3,13 @@ the information rows, the test results and the CSV export."""
 
 import functools
 import logging
+import re
 import time
 
 from .. import __version__
-from ..common import batteryeval
+from ..common import batteryeval, fmt
 from ..common import version as versions
+from .i18n import _, language
 
 log = logging.getLogger(__name__)
 UNREADABLE = "data not readable (different version?)"
@@ -46,7 +48,7 @@ def _v(x, suffix=""):
 def _yn(x):
     if x is None:
         return None
-    return "yes" if x else "no"
+    return _("yes") if x else _("no")
 
 
 def _join(*parts, sep=" "):
@@ -59,10 +61,21 @@ def fmt_time(ts):
     return time.strftime("%Y-%m-%d %H:%M", time.localtime(ts))
 
 
+def _pairs(items):
+    """(label, value) or (label, value, {"bold": True}) -> (label, text, bold)."""
+    out = []
+    for item in items or []:
+        k, v = item[0], item[1]
+        if v not in (None, ""):
+            out.append((k, str(v), bool(len(item) > 2 and item[2].get("bold"))))
+    return out
+
+
 def row(label, value, children=None):
     """One line in the information tab. children are (label, value) pairs
-    shown when the row is expanded."""
-    kids = [(k, str(v)) for k, v in (children or []) if v not in (None, "")]
+    shown when the row is expanded; a third element {"bold": True}
+    highlights the value."""
+    kids = _pairs(children)
     return {"label": label, "value": None if value in (None, "") else str(value), "children": kids}
 
 
@@ -88,7 +101,7 @@ def _test(key, name, state, summary, details=()):
         "name": name,
         "state": state,
         "summary": summary,
-        "details": [(k, str(v)) for k, v in details if v not in (None, "")],
+        "details": _pairs(details),
     }
 
 
@@ -96,46 +109,46 @@ def _lost_during(dev, stage):
     return any(f"lost during {stage}" in i for i in (dev.get("report") or {}).get("incidents") or [])
 
 
-def _missing(dev, online, name, waiting="waiting"):
+def _missing(dev, online, name, waiting=None):
     if online and (dev.get("stage") or "connected") in RUNNING_STAGES:
-        return RUNNING, waiting
-    return MISSING, "not run"
+        return RUNNING, waiting or _("waiting")
+    return MISSING, _("not run")
 
 
 def _drives_test(dev, online):
     r = dev.get("report") or {}
-    name = "Drives"
+    name = _("Drives")
     st = r.get("storage")
     if not st or "error" in st and not st.get("disks"):
         state, text = _missing(dev, online, name)
         if st and st.get("error"):
-            return _test("drives", name, WARN, "check failed: " + st["error"])
+            return _test("drives", name, WARN, _("check failed: ") + st["error"])
         return _test("drives", name, state, text)
     disks = internal_disks(r)
     if not disks:
-        return _test("drives", name, FAIL, "no internal drive found")
+        return _test("drives", name, FAIL, _("no internal drive found"))
     details = []
     worst = PASS
     bad = []
     for d in disks:
         s = d.get("smart") or {}
         v = s.get("verdict") or "unavailable"
-        n = d.get("name") or "disk"
+        n = d.get("name") or _("disk")
         details += [
             (n, _join(d.get("size"), d.get("type"), d.get("model"))),
             (f"{n} SMART", v),
-            (f"{n} serial", d.get("serial")),
-            (f"{n} power-on hours", s.get("power_on_hours")),
-            (f"{n} power cycles", s.get("power_cycles")),
-            (f"{n} temperature", _v(s.get("temperature_c"), " °C")),
-            (f"{n} reallocated sectors", s.get("reallocated_sectors")),
-            (f"{n} pending sectors", s.get("pending_sectors")),
-            (f"{n} uncorrectable", s.get("offline_uncorrectable") or s.get("reported_uncorrectable")),
-            (f"{n} media errors", s.get("media_errors")),
-            (f"{n} wear used", _v(s.get("percentage_used"), " %")),
-            (f"{n} spare left", _v(s.get("available_spare"), " %")),
-            (f"{n} warnings", "; ".join(s.get("warnings") or []) or None),
-            (f"{n} notes", s.get("error") or "; ".join(s.get("messages") or []) or None),
+            (_("{n} serial", n=n), d.get("serial")),
+            (_("{n} power-on hours", n=n), s.get("power_on_hours")),
+            (_("{n} power cycles", n=n), s.get("power_cycles")),
+            (_("{n} temperature", n=n), _v(s.get("temperature_c"), " °C")),
+            (_("{n} reallocated sectors", n=n), s.get("reallocated_sectors")),
+            (_("{n} pending sectors", n=n), s.get("pending_sectors")),
+            (_("{n} uncorrectable", n=n), s.get("offline_uncorrectable") or s.get("reported_uncorrectable")),
+            (_("{n} media errors", n=n), s.get("media_errors")),
+            (_("{n} wear used", n=n), _v(s.get("percentage_used"), " %")),
+            (_("{n} spare left", n=n), _v(s.get("available_spare"), " %")),
+            (_("{n} warnings", n=n), "; ".join(s.get("warnings") or []) or None),
+            (_("{n} notes", n=n), s.get("error") or "; ".join(s.get("messages") or []) or None),
         ]
         if v == "FAILED":
             worst = FAIL
@@ -143,9 +156,46 @@ def _drives_test(dev, online):
         elif v != "OK":
             worst = WARN if worst != FAIL else worst
             bad.append(f"{n} SMART {v}")
-    count = f"{len(disks)} drive" + ("s" if len(disks) > 1 else "")
-    summary = f"{count} OK" if worst == PASS else ", ".join(bad)
+    count = _("{n} drives OK", n=len(disks)) if len(disks) > 1 else _("1 drive OK")
+    summary = count if worst == PASS else ", ".join(bad)
     return _test("drives", name, worst, summary, details)
+
+
+def battery_voltages(b):
+    """(design, highest measured) voltage of a battery, None where unknown.
+    Older clients report only the current voltage."""
+    return b.get("voltage_design_v"), b.get("voltage_max_v") or b.get("voltage_now_v")
+
+
+def labdoo_volts(report):
+    """The battery voltage for the Labdoo form: the higher of design and
+    highest measured voltage, or None."""
+    b = primary_battery(report) or {}
+    values = [v for v in battery_voltages(b) if isinstance(v, (int, float)) and v > 0]
+    return max(values) if values else None
+
+
+def _voltage_rows(b, prefix=""):
+    """Design and highest measured voltage; the higher one is highlighted."""
+    design, measured = battery_voltages(b)
+    higher = max((v for v in (design, measured) if v), default=None)
+    out = []
+    for label, v in ((_("Design voltage"), design), (_("Highest measured voltage"), measured)):
+        if v:
+            out.append((prefix + label, f"{v:g} V", {"bold": v == higher and design != measured}))
+    return out
+
+
+def battery_reason(text):
+    """Translated reason from batteryeval (texts with values via patterns)."""
+    for pattern, template in (
+        (r"very low capacity \((.+) Wh\)", "very low capacity ({v} Wh)"),
+        (r"does not charge \(no increase in (.+) min on AC\)", "does not charge (no increase in {v} min on AC)"),
+    ):
+        m = re.fullmatch(pattern, text)
+        if m:
+            return _(template, v=m.group(1))
+    return _(text)
 
 
 def battery_verdict(b):
@@ -154,47 +204,49 @@ def battery_verdict(b):
 
 def _battery_test(dev, online):
     r = dev.get("report") or {}
-    name = "Battery"
+    name = _("Battery")
     info = r.get("battery")
     if not info:
         state, text = _missing(dev, online, name)
         return _test("battery", name, state, text)
     if info.get("error"):
-        return _test("battery", name, WARN, "check failed: " + info["error"])
+        return _test("battery", name, WARN, _("check failed: ") + info["error"])
     bats = present_batteries(r)
     if not bats:
         if info.get("installed") is None:
-            return _test("battery", name, NA, "not checked on this system")
-        return _test("battery", name, FAIL, "no battery installed")
+            return _test("battery", name, NA, _("not checked on this system"))
+        return _test("battery", name, FAIL, _("no battery installed"))
     state, summaries, details = PASS, [], []
     for b in bats:
         verdict, reasons = battery_verdict(b)
         p = (b.get("name") or "battery") + " " if len(bats) > 1 else ""
+        reasons = [battery_reason(x) for x in reasons]
         if verdict != "ok":
             state = FAIL
-            summaries.append(p + verdict + ": " + "; ".join(reasons))
+            summaries.append(p + _(verdict) + ": " + "; ".join(reasons))
         else:
-            summaries.append(p + _join(_v(b.get("full_mah"), " mAh"), _v(b.get("health_percent"), " % health"), sep=", ") or "OK")
+            summaries.append(p + (_join(_v(b.get("full_mah"), " mAh"), _v(b.get("health_percent"), _(" % health")), sep=", ") or "OK"))
         trend = b.get("charge_trend") or {}
         details += [
-            (p + "Note", "; ".join(reasons) if verdict == "ok" and reasons else None),
-            (p + "Capacity now (full)", _v(b.get("full_mah"), " mAh")),
-            (p + "Design capacity", _v(b.get("design_mah"), " mAh")),
-            (p + "Health", _v(b.get("health_percent"), " %")),
-            (p + "Energy full", _v(b.get("full_wh"), " Wh")),
-            (p + "Est. runtime", _v(b.get("runtime_estimate_h"), " h")),
-            (p + "Charge", _v(b.get("charge_percent"), " %")),
-            (p + "Status", b.get("status")),
-            (p + "Cycles", b.get("cycle_count")),
+            (p + _("Note"), "; ".join(reasons) if verdict == "ok" and reasons else None),
+            (p + _("Capacity now (full)"), _v(b.get("full_mah"), " mAh")),
+            (p + _("Design capacity"), _v(b.get("design_mah"), " mAh")),
+            (p + _("Health"), _v(b.get("health_percent"), " %")),
+            (p + _("Energy full"), _v(b.get("full_wh"), " Wh")),
+            (p + _("Est. runtime"), _v(b.get("runtime_estimate_h"), " h")),
+            (p + _("Charge"), _v(b.get("charge_percent"), " %")),
+            (p + _("Status"), b.get("status")),
+            (p + _("Cycles"), b.get("cycle_count")),
             (
-                p + "Charge on AC",
-                f"{trend['delta_percent']:+} % in {trend.get('minutes') or 0:g} min"
+                p + _("Charge on AC"),
+                _("{delta} % in {minutes} min", delta=f"{trend['delta_percent']:+}", minutes=f"{trend.get('minutes') or 0:g}")
                 if isinstance(trend.get("delta_percent"), (int, float))
                 else None,
             ),
-            (p + "Firmware health", b.get("health")),
+            (p + _("Firmware health"), b.get("health")),
         ]
-    details.append(("AC connected", _yn(info.get("ac_online"))))
+        details += _voltage_rows(b, p)
+    details.append((_("AC connected"), _yn(info.get("ac_online"))))
     return _test("battery", name, state, "; ".join(summaries), details)
 
 
@@ -206,18 +258,18 @@ def _wifi_test(dev, online):
         return _test("wifi", "Wi-Fi", state, text)
     ifaces = w.get("interfaces") or []
     details = [
-        ("Result", w.get("detail")),
-        ("Interface", ", ".join(i.get("interface") or "?" for i in ifaces) or None),
-        ("Driver", ", ".join(i.get("driver") or "?" for i in ifaces) or None),
-        ("Connected to", w.get("connected_ssid")),
-        ("Networks seen", w.get("networks_seen")),
-        ("Hardware without driver", "; ".join(w.get("hardware_without_driver") or []) or None),
-        ("Error", w.get("error")),
+        (_("Result"), w.get("detail")),
+        (_("Interface"), ", ".join(i.get("interface") or "?" for i in ifaces) or None),
+        (_("Driver"), ", ".join(i.get("driver") or "?" for i in ifaces) or None),
+        (_("Connected to"), w.get("connected_ssid")),
+        (_("Networks seen"), w.get("networks_seen")),
+        (_("Hardware without driver"), "; ".join(w.get("hardware_without_driver") or []) or None),
+        (_("Error"), w.get("error")),
     ]
     if w.get("working") is None and not w.get("error"):
-        return _test("wifi", "Wi-Fi", NA, "not checked on this system", details)
+        return _test("wifi", "Wi-Fi", NA, _("not checked on this system"), details)
     state = PASS if w.get("working") else FAIL
-    return _test("wifi", "Wi-Fi", state, w.get("detail") or ("works" if state == PASS else "not working"), details)
+    return _test("wifi", "Wi-Fi", state, w.get("detail") or (_("works") if state == PASS else _("not working")), details)
 
 
 def _bluetooth_test(dev, online):
@@ -227,44 +279,44 @@ def _bluetooth_test(dev, online):
         state, text = _missing(dev, online, "Bluetooth")
         return _test("bluetooth", "Bluetooth", state, text)
     details = [
-        ("Result", bt.get("detail")),
-        ("Adapter", ", ".join(bt.get("adapters") or []) or None),
-        ("Address", bt.get("address")),
-        ("Devices seen", bt.get("devices_seen")),
-        ("USB hardware", "; ".join(bt.get("usb_devices") or []) or None),
-        ("Kernel log", " / ".join(bt.get("kernel_errors") or []) or None),
-        ("Error", bt.get("error")),
+        (_("Result"), bt.get("detail")),
+        (_("Adapter"), ", ".join(bt.get("adapters") or []) or None),
+        (_("Address"), bt.get("address")),
+        (_("Devices seen"), bt.get("devices_seen")),
+        (_("USB hardware"), "; ".join(bt.get("usb_devices") or []) or None),
+        (_("Kernel log"), " / ".join(bt.get("kernel_errors") or []) or None),
+        (_("Error"), bt.get("error")),
     ]
     if bt.get("working") is None and not bt.get("error"):
-        return _test("bluetooth", "Bluetooth", NA, "not checked on this system", details)
+        return _test("bluetooth", "Bluetooth", NA, _("not checked on this system"), details)
     found = bt.get("usb_devices") or bt.get("kernel_errors") or bt.get("hard_blocked")
     if bt.get("adapter_present") is False and not found:
-        return _test("bluetooth", "Bluetooth", NA, "no Bluetooth adapter", details)
+        return _test("bluetooth", "Bluetooth", NA, _("no Bluetooth adapter"), details)
     state = PASS if bt.get("working") else FAIL
     return _test("bluetooth", "Bluetooth", state, bt.get("detail") or "", details)
 
 
 def _stress_test(dev, online):
     r = dev.get("report") or {}
-    name = "Stress test"
+    name = _("Stress test")
     s = r.get("stress")
     if not s:
         if _lost_during(dev, "stress_test") and not (online and dev.get("stage") == "stress_test"):
-            return _test("stress", name, FAIL, "connection lost during the stress test (crash or overheating?)")
+            return _test("stress", name, FAIL, _("connection lost during the stress test (crash or overheating?)"))
         if online and dev.get("stage") == "stress_test":
-            return _test("stress", name, RUNNING, f"running {dev.get('stage_detail') or ''}".strip())
+            return _test("stress", name, RUNNING, (_("running") + " " + (dev.get("stage_detail") or "")).strip())
         state, text = _missing(dev, online, name)
         return _test("stress", name, state, text)
     details = [
-        ("Result", s.get("verdict") or s.get("error")),
-        ("Duration", _v(s.get("duration_s"), " s")),
-        ("CPU temp idle", _v(s.get("idle_temp_c"), " °C")),
-        ("CPU temp max", _v(s.get("max_temp_c"), " °C")),
-        ("CPU temp average under load", _v(s.get("avg_load_temp_c"), " °C")),
-        ("Average clock under load", _v(s.get("avg_freq_mhz"), " MHz")),
-        ("Lowest clock under load", _v(s.get("min_freq_mhz"), " MHz")),
-        ("Throttle events", s.get("throttle_events")),
-        ("Worker processes", s.get("workers")),
+        (_("Result"), s.get("verdict") or s.get("error")),
+        (_("Duration"), _v(s.get("duration_s"), " s")),
+        (_("CPU temp idle"), _v(s.get("idle_temp_c"), " °C")),
+        (_("CPU temp max"), _v(s.get("max_temp_c"), " °C")),
+        (_("CPU temp average under load"), _v(s.get("avg_load_temp_c"), " °C")),
+        (_("Average clock under load"), _v(s.get("avg_freq_mhz"), " MHz")),
+        (_("Lowest clock under load"), _v(s.get("min_freq_mhz"), " MHz")),
+        (_("Throttle events"), s.get("throttle_events")),
+        (_("Worker processes"), s.get("workers")),
     ]
     verdict = s.get("verdict") or ""
     if s.get("error") or s.get("passed") is False:
@@ -275,7 +327,7 @@ def _stress_test(dev, online):
         state = PASS
     summary = verdict or s.get("error") or ""
     if state == PASS and s.get("max_temp_c") is not None:
-        summary = f"OK, max {s['max_temp_c']:g} °C"
+        summary = _("OK, max {t} °C", t=f"{s['max_temp_c']:g}")
     return _test("stress", name, state, summary, details)
 
 
@@ -304,12 +356,12 @@ def test_counts(results):
 def wipe_text(shred, upper=False):
     """"wiped", "wipe stopped" or "wipe failed" for a shred record."""
     if shred.get("ok"):
-        return "wiped"
-    text = "wipe stopped" if shred.get("stopped") else "wipe failed"
+        return _("wiped")
+    text = _("wipe stopped") if shred.get("stopped") else _("wipe failed")
     return text.upper() if upper else text
 
 
-@_safe(lambda dev, *a, **k: [UNREADABLE])
+@_safe(lambda dev, *a, **k: [_(UNREADABLE)])
 def problems(dev):
     """Short list of failed tests, for tooltips and highlighting."""
     out = [f"{t['name']}: {t['summary']}" for t in tests(dev, False) if t["state"] in (FAIL, WARN)]
@@ -333,27 +385,31 @@ STAGE_TEXT = {
 }
 
 
-def status(dev, online, progress=None):
+def status(dev, online, progress=None, eta=None):
     """Values for the status column: text, overall state, shred progress."""
     results = tests(dev, online)
     passed, counted, failed, running = test_counts(results)
-    score = f"{passed}/{counted} passed"
+    score = _("{passed}/{counted} passed", passed=passed, counted=counted)
     stage = dev.get("stage") or ""
     shred = (dev.get("report") or {}).get("shred")
     shredding = online and stage == "shredding"
     if shredding:
         pct = progress if isinstance(progress, (int, float)) else None
-        text = "Wiping" + (f" {pct * 100:.0f} %" if pct is not None else "")
+        text = _("Wiping {pct} %", pct=f"{pct * 100:.0f}") if pct is not None else _("Wiping")
+        left = fmt.fmt_duration(eta)
+        if left:
+            text += " · " + _("{t} left", t=left)
+        text += f" · {score}"
     elif not online:
-        text = "offline"
+        text = _("offline")
         if dev.get("lost_during"):
-            text = f"OFFLINE, lost during {STAGE_TEXT.get(dev['lost_during'], dev['lost_during'])}"
+            text = _("OFFLINE, lost during {stage}", stage=_(STAGE_TEXT.get(dev["lost_during"], dev["lost_during"])))
         text += f" · {score}"
     elif stage in ("collecting", "stress_test"):
         detail = dev.get("stage_detail") or ""
-        text = f"{STAGE_TEXT[stage]}{': ' + detail if detail else ''} · {score}"
+        text = f"{_(STAGE_TEXT[stage])}{': ' + detail if detail else ''} · {score}"
     elif stage == "shutting_down":
-        text = "shutting down"
+        text = _("shutting down")
     else:
         text = score
     if shred and not shredding:
@@ -376,20 +432,20 @@ def status(dev, online, progress=None):
     }
 
 
-@_safe(lambda dev, online, progress=None: {
+@_safe(lambda dev, online, progress=None, eta=None: {
         "online": online,
         "serial": dev["serial"],
         "model": "",
-        "status": UNREADABLE,
+        "status": _(UNREADABLE),
         "state": WARN,
         "shredding": False,
         "progress": None,
         "added": dev.get("first_seen") or 0,
     })
-def summary(dev, online, progress=None):
+def summary(dev, online, progress=None, eta=None):
     """Values for the device list."""
     r = dev.get("report") or {}
-    st = status(dev, online, progress)
+    st = status(dev, online, progress, eta)
     return {
         "online": online,
         "serial": dev["serial"],
@@ -398,6 +454,7 @@ def summary(dev, online, progress=None):
         "state": st["state"],
         "shredding": st["shredding"],
         "progress": st["progress"],
+        "eta": eta if st["shredding"] else None,
         "added": dev.get("first_seen") or 0,
     }
 
@@ -408,20 +465,53 @@ def summary(dev, online, progress=None):
 def _gpu_text(gpu):
     dedicated = [a.get("name") or a.get("vendor") for a in gpu.get("adapters") or [] if a.get("dedicated")]
     if dedicated:
-        return ", ".join(x for x in dedicated if x) or "dedicated"
+        return ", ".join(x for x in dedicated if x) or _("dedicated")
     if gpu.get("adapters"):
-        return "integrated"
+        return _("integrated")
     return None
+
+
+def _intel_generation(number):
+    """Core i generation from the model number: 520 -> 1, 5200 -> 5, 1135 -> 11, 10510 -> 10."""
+    if len(number) == 3:
+        return 1
+    if len(number) == 4:
+        return int(number[:2]) if number[0] == "1" else int(number[0])
+    if len(number) == 5:
+        return int(number[:2])
+    return None
+
+
+def cpu_name(model):
+    """Short CPU name with the generation, e.g. "Intel Core i5-5200U (5th gen)"."""
+    if not model:
+        return None
+    name = re.sub(r"\((R|TM|tm|r)\)|\bCPU\b|@\s*[\d.]+\s*GHz|\b\d+(th|st|nd|rd) Gen\b|with Radeon.*$", " ", model)
+    name = re.sub(r"\s+", " ", name).strip(" -")
+    # i5-5200U, or the first generation's "i5 M 520"
+    m = re.search(r"\bi[3579]-(\d{3,5})", name) or re.search(r"\bi[3579] [A-Z]{1,2} ?(\d{3})\b", name)
+    if m:
+        gen = _intel_generation(m.group(1))
+        if gen:
+            suffix = {1: "st", 2: "nd", 3: "rd"}.get(gen if gen < 20 and gen not in (11, 12, 13) else 0, "th")
+            name += " " + (_("({gen}th gen)", gen=gen) if language() == "de" else f"({gen}{suffix} gen)")
+    return name
 
 
 def client_version_text(v):
     if not v:
         return None
-    n = versions.note(v, __version__)
-    return f"{v} ({n})" if n else str(v)
+    c = versions.compare(v, __version__)
+    if c is None or c == 0:
+        return str(v)
+    if c < 0:
+        n = _("client outdated, server is {v}", v=__version__)
+    else:
+        n = _("newer than this server ({v}), update the server", v=__version__)
+    return f"{v} ({n})"
 
 
-@_safe(lambda dev, *a, **k: [("Device", [row("Serial number", dev["serial"]), row("Note", UNREADABLE)])])
+@_safe(lambda dev, *a, **k: [(_("Device"), [row(_("Serial number"), dev["serial"]), row(_("Note"), _(UNREADABLE))])])
 def info_sections(dev, online, progress=None):
     """List of (title, [row]) for the information tab."""
     r = dev.get("report") or {}
@@ -432,40 +522,47 @@ def info_sections(dev, online, progress=None):
     year = r.get("manufacture_year") or {}
 
     device = [
-        row("Serial number", dev["serial"]),
+        row(_("Serial number"), dev["serial"]),
         row(
-            "Model",
+            _("Model"),
             system.get("model"),
             [
-                ("Manufacturer", system.get("vendor")),
-                ("Product name", system.get("product_name")),
-                ("Product version", system.get("product_version")),
+                (_("Manufacturer"), system.get("vendor")),
+                (_("Product name"), system.get("product_name")),
+                (_("Product version"), system.get("product_version")),
                 ("SKU", system.get("sku")),
                 ("BIOS", _join(system.get("bios_version"), system.get("bios_date"))),
             ],
         ),
-        row("Manufacturing year", year.get("estimate")),
-        row("Status", status(dev, online, progress)["text"]),
-        row("IP address", dev.get("ip")),
-        row("Date added", fmt_time(dev.get("first_seen"))),
-        row("Client version", client_version_text(r.get("client_version"))),
+        row(_("Manufacturing year"), year.get("estimate")),
+        row(_("Status"), status(dev, online, progress)["text"]),
     ]
+    more = [
+        (_("IP address"), dev.get("ip")),
+        (_("Date added"), fmt_time(dev.get("first_seen"))),
+        (_("Client version"), client_version_text(r.get("client_version"))),
+    ]
+    if any(v for _k, v in more):
+        device.append(row(_("Details"), ", ".join(k for k, v in more if v), more))
 
-    cpu_txt = None
-    if cpu.get("cores") or cpu.get("max_ghz"):
-        cpu_txt = _join(_v(cpu.get("cores"), " cores"), _v(cpu.get("max_ghz"), " GHz"), sep=", ")
+    cpu_txt = _join(
+        cpu_name(cpu.get("model")),
+        _v(cpu.get("cores"), _(" cores")),
+        _v(cpu.get("max_ghz"), " GHz"),
+        sep=", ",
+    )
     hardware = [
         row(
             "CPU",
             cpu_txt,
-            [("Name", cpu.get("model")), ("Threads", cpu.get("threads")), ("64-bit", _yn(cpu.get("flags_64bit")))],
+            [(_("Full name"), cpu.get("model")), (_("Threads"), cpu.get("threads")), ("64-bit", _yn(cpu.get("flags_64bit")))],
         ),
         row(
             "RAM",
             _v(mem.get("installed_mb"), " MB"),
             [
                 (
-                    f"Module {i + 1}",
+                    _("Module {n}", n=i + 1),
                     _join(_v(m.get("size_mb"), " MB"), m.get("type"), m.get("speed"), f"({m['slot']})" if m.get("slot") else None),
                 )
                 for i, m in enumerate(mem.get("modules") or [])
@@ -477,57 +574,58 @@ def info_sections(dev, online, progress=None):
     batinfo = r.get("battery") or {}
     bats = present_batteries(r)
     for b in bats:
-        label = "Battery" + (f" {b.get('name') or ''}" if len(bats) > 1 else "")
+        label = _("Battery") + (f" {b.get('name') or ''}" if len(bats) > 1 else "")
         hardware.append(
             row(
                 label,
                 _join(
                     _v(b.get("full_mah"), " mAh"),
-                    _v(b.get("health_percent"), " % health"),
+                    _v(b.get("health_percent"), _(" % health")),
                     f"~{b['runtime_estimate_h']:g} h" if b.get("runtime_estimate_h") else None,
                     sep=", ",
                 ),
                 [
-                    ("Design capacity", _v(b.get("design_mah"), " mAh")),
-                    ("Energy full", _v(b.get("full_wh"), " Wh")),
-                    ("Voltage now", _v(b.get("voltage_now_v"), " V")),
-                    ("Design voltage", _v(b.get("voltage_design_v"), " V")),
-                    ("Power draw", _v(b.get("power_now_w"), " W")),
-                    ("Charge", _v(b.get("charge_percent"), " %")),
-                    ("Status", b.get("status")),
-                    ("Cycles", b.get("cycle_count")),
-                    ("AC connected", _yn(batinfo.get("ac_online"))),
-                    ("Model", _join(b.get("manufacturer"), b.get("model"), b.get("technology"))),
+                    (_("Design capacity"), _v(b.get("design_mah"), " mAh")),
+                    (_("Energy full"), _v(b.get("full_wh"), " Wh")),
+                ]
+                + _voltage_rows(b)
+                + [
+                    (_("Power draw"), _v(b.get("power_now_w"), " W")),
+                    (_("Charge"), _v(b.get("charge_percent"), " %")),
+                    (_("Status"), b.get("status")),
+                    (_("Cycles"), b.get("cycle_count")),
+                    (_("AC connected"), _yn(batinfo.get("ac_online"))),
+                    (_("Model"), _join(b.get("manufacturer"), b.get("model"), b.get("technology"))),
                 ],
             )
         )
     if "battery" in r and not bats and batinfo.get("installed") is False:
-        hardware.append(row("Battery", "none"))
+        hardware.append(row(_("Battery"), _("none")))
 
     st = r.get("storage") or {}
     if st:
         hardware.append(
             row(
-                "Storage",
-                st.get("internal_total") or ("none" if st.get("disks") is not None else None),
-                [(d.get("name") or "disk", _join(d.get("size"), d.get("type"), f"({d['model']})" if d.get("model") else None)) for d in internal_disks(r)],
+                _("Storage"),
+                st.get("internal_total") or (_("none") if st.get("disks") is not None else None),
+                [(d.get("name") or _("disk"), _join(d.get("size"), d.get("type"), f"({d['model']})" if d.get("model") else None)) for d in internal_disks(r)],
             )
         )
 
-    out = [("Device", device), ("Hardware", hardware)]
+    out = [(_("Device"), device), (_("Hardware"), hardware)]
 
     shred = r.get("shred")
     if shred:
         out.append(
             (
-                "Wipe",
+                _("Wipe"),
                 [
                     row(
-                        "Result",
-                        _join("OK" if shred.get("ok") else "STOPPED" if shred.get("stopped") else "FAILED", shred.get("finished_at"), sep=", "),
-                        [("Method", shred.get("method"))]
+                        _("Result"),
+                        _join("OK" if shred.get("ok") else _("STOPPED") if shred.get("stopped") else _("FAILED"), shred.get("finished_at"), sep=", "),
+                        [(_("Method"), shred.get("method"))]
                         + [
-                            (d.get("disk") or "disk", _join("OK" if d.get("ok") else "stopped" if d.get("stopped") else "FAILED", d.get("method"), sep=" - "))
+                            (d.get("disk") or _("disk"), _join("OK" if d.get("ok") else _("stopped") if d.get("stopped") else _("FAILED"), d.get("method"), sep=" - "))
                             for d in shred.get("disks") or []
                         ],
                     )
@@ -541,7 +639,7 @@ def info_sections(dev, online, progress=None):
 STATE_MARK = {PASS: "OK", FAIL: "FAILED", WARN: "WARNING", RUNNING: "running", MISSING: "not run", NA: "n/a"}
 
 
-@_safe(lambda dev, *a, **k: f"{dev['serial']}: {UNREADABLE}")
+@_safe(lambda dev, *a, **k: f"{dev['serial']}: {_(UNREADABLE)}")
 def as_text(dev, online):
     lines = []
     for title, rows in info_sections(dev, online):
@@ -550,18 +648,18 @@ def as_text(dev, online):
         lines.append(f"[{title}]")
         for x in rows:
             lines.append(f"{x['label']}: {x['value']}")
-            for k, v in x["children"]:
+            for k, v, *_bold in x["children"]:
                 lines.append(f"  {k}: {v}")
         lines.append("")
-    lines.append("[Tests]")
+    lines.append("[" + _("Tests") + "]")
     for t in tests(dev, online):
-        lines.append(f"{t['name']}: {STATE_MARK[t['state']]} - {t['summary']}")
-        for k, v in t["details"]:
+        lines.append(f"{t['name']}: {_(STATE_MARK[t['state']])} - {t['summary']}")
+        for k, v, *_bold in t["details"]:
             lines.append(f"  {k}: {v}")
     incidents = (dev.get("report") or {}).get("incidents") or []
     if incidents:
         lines.append("")
-        lines.append("[Events]")
+        lines.append("[" + _("Events") + "]")
         lines += incidents
     return "\n".join(lines) + "\n"
 
@@ -604,11 +702,11 @@ def csv_row(dev):
     bat = primary_battery(r) or {}
     shred = r.get("shred")
     results = {t["key"]: t for t in tests(dev, False)}
-    passed, counted, _, _ = test_counts(list(results.values()))
+    passed, counted, _failed, _running = test_counts(list(results.values()))
 
     def t(key):
         x = results[key]
-        return f"{STATE_MARK[x['state']]}: {x['summary']}" if x["state"] in (FAIL, WARN) else STATE_MARK[x["state"]]
+        return f"{_(STATE_MARK[x['state']])}: {x['summary']}" if x["state"] in (FAIL, WARN) else _(STATE_MARK[x["state"]])
 
     return {
         "serial": dev["serial"],
@@ -632,6 +730,6 @@ def csv_row(dev):
         "wifi": t("wifi"),
         "bluetooth": t("bluetooth"),
         "stress": t("stress"),
-        "wiped": (("OK " if shred.get("ok") else "STOPPED " if shred.get("stopped") else "FAILED ") + (shred.get("finished_at") or "")) if shred else None,
+        "wiped": (("OK" if shred.get("ok") else _("STOPPED") if shred.get("stopped") else _("FAILED")) + " " + (shred.get("finished_at") or "")) if shred else None,
         "date_added": fmt_time(dev.get("first_seen")),
     }

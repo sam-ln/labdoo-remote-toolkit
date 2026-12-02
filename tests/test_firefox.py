@@ -34,7 +34,7 @@ def test_form_values():
         "ram_mb": "8192",
         "hdd_gb": "256",
         "battery_minutes": "324",
-        "volts": "15.3",
+        "volts": "16.2",
         "amp_hours": "3510",
         "os": "",
         "technical_note": "",
@@ -144,9 +144,26 @@ def test_defect_battery_gives_zero():
     b["full_wh"] = 4.2  # strong sign: very low capacity
     v = firefox.form_values({"serial": "X", "report": r})
     assert v["battery_minutes"] == "0" and v["amp_hours"] == "0"
-    assert v["volts"] == "15.3"  # voltage stays
+    assert v["volts"] == "16.2"  # voltage stays
 
     r = copy.deepcopy(SAMPLE)
     r["battery"]["batteries"][0].update(reported_defect=True, defect_reasons=["health below 30 %"])
     v = firefox.form_values({"serial": "X", "report": r})
     assert v["battery_minutes"] == "0" and v["amp_hours"] == "0"
+
+
+def test_volts_is_the_higher_battery_voltage():
+    from labdoo_rtk.server import present
+
+    def report(design, now, highest=None):
+        return {"battery": {"batteries": [{"present": True, "voltage_design_v": design, "voltage_now_v": now, "voltage_max_v": highest}]}}
+
+    assert present.labdoo_volts(report(14.4, 12.1, 16.6)) == 16.6  # measured while charging
+    assert present.labdoo_volts(report(14.4, 12.1, 13.0)) == 14.4  # design is higher
+    assert present.labdoo_volts(report(None, 11.9)) == 11.9  # older client: current voltage
+    assert present.labdoo_volts({"battery": {"batteries": []}}) is None
+    assert firefox.form_values({"serial": "X", "report": report(14.4, 12.1, 16.6)})["volts"] == "16.6"
+
+    # both shown, the higher one highlighted
+    rows = {k: (v, bold) for k, v, bold in present._battery_test({"report": report(14.4, 12.1, 16.6)}, True)["details"]}
+    assert rows["Design voltage"] == ("14.4 V", False) and rows["Highest measured voltage"] == ("16.6 V", True)

@@ -12,15 +12,30 @@ def test_rank_prefers_own_subnet_and_drops_link_local_to_the_end():
     assert got == ["192.168.0.20", "10.0.0.7", "169.254.14.52"]
 
 
-def test_link_local_not_advertised(monkeypatch):
+def test_only_reachable_adapters_advertised(monkeypatch):
     import socket
     import types
 
     import psutil
 
-    e = lambda a: types.SimpleNamespace(family=socket.AF_INET, address=a, netmask="255.255.0.0")  # noqa: E731
-    monkeypatch.setattr(psutil, "net_if_addrs", lambda: {"eth0": [e("169.254.14.52")], "wlan0": [e("192.168.0.5")], "lo": [e("127.0.0.1")]})
-    assert discovery.local_ipv4_addresses() == ["192.168.0.5"]
+    e = lambda a, m="255.255.255.0": types.SimpleNamespace(family=socket.AF_INET, address=a, netmask=m)  # noqa: E731
+    up = types.SimpleNamespace(isup=True)
+    addrs = {
+        "Ethernet": [e("169.254.14.52", "255.255.0.0")],  # unplugged, no DHCP
+        "WLAN": [e("192.168.0.35")],
+        "vEthernet (WSL)": [e("172.20.80.1", "255.255.240.0")],
+        "VirtualBox Host-Only Network": [e("192.168.56.1")],
+        "Tailscale": [e("100.101.1.2", "255.192.0.0")],
+        "Ethernet 3": [e("10.0.5.4")],
+        "lo": [e("127.0.0.1", "255.0.0.0")],
+    }
+    stats = {n: up for n in addrs}
+    stats["Ethernet 3"] = types.SimpleNamespace(isup=False)
+    monkeypatch.setattr(psutil, "net_if_addrs", lambda: addrs)
+    monkeypatch.setattr(psutil, "net_if_stats", lambda: stats)
+    monkeypatch.setattr(discovery, "_default_route_address", lambda: "192.168.0.35")
+    assert discovery.local_ipv4_addresses() == ["192.168.0.35"]
+    assert discovery.broadcast_address("10.1.2.3", "255.255.0.0") == "10.1.255.255"
 
 
 def test_client_tries_next_address(tmp_path, monkeypatch):
@@ -47,3 +62,35 @@ def test_client_tries_next_address(tmp_path, monkeypatch):
         time.sleep(0.1)
     assert be.is_online("DISCOTEST")
     be.stop()
+
+
+def test_rejected_by_discovered_server_falls_back_to_configured(tmp_path, monkeypatch):
+    """Another server in the network (different token) answers first; the
+    laptop goes on to the configured address and registers there."""
+    from labdoo_rtk.client import config, main as cmain
+    from labdoo_rtk.server.backend import Backend
+    from labdoo_rtk.server.db import Database
+
+    def server(port, token, name):
+        cfg = type("C", (), {"bind": "127.0.0.1", "port": port, "token": token, "advertise": False})
+        b = Backend(cfg, Database(str(tmp_path / f"{name}.sqlite3")), lambda *a: None)
+        b.start()
+        return b
+
+    other = server(47994, "someone-else", "other")
+    ours = server(47995, "tok", "ours")
+    cfg = config.load(str(tmp_path / "none.ini"))
+    cfg.host, cfg.port, cfg.token, cfg.discovery, cfg.wifi_ssid, cfg.retry_interval = "127.0.0.1", 47995, "tok", True, None, 1
+    monkeypatch.setattr(discovery, "discover_all", lambda t: [("127.0.0.1", 47994)])  # only the other one is announced
+    monkeypatch.setattr(cmain, "wait_for_network", lambda t: None)
+    monkeypatch.setattr(cmain.Client, "start_checks", lambda self: True)
+    c = cmain.Client(cfg)
+    c.serial = "FALLBACK1"
+    assert c.resolve_server() == [("127.0.0.1", 47994), ("127.0.0.1", 47995)]
+    threading.Thread(target=lambda: asyncio.run(c.run()), daemon=True).start()
+    end = time.monotonic() + 20
+    while time.monotonic() < end and not ours.is_online("FALLBACK1"):
+        time.sleep(0.1)
+    assert ours.is_online("FALLBACK1") and not other.is_online("FALLBACK1")
+    other.stop()
+    ours.stop()
