@@ -1,8 +1,12 @@
 # Labdoo Remote Toolkit
 
-Check, wipe and register laptops donated to [Labdoo](https://www.labdoo.org): boot each laptop from a USB stick, see its hardware and test results on one computer, wipe its drives from there, and copy its data into the Labdoo form with one click.
+The Labdoo Remote Toolkit helps you check, wipe and register several laptops donated to [Labdoo](https://www.labdoo.org) at the same time.
 
-An independent tool for Labdoo volunteers, not an official Labdoo product.
+You run the server on your own computer. Each laptop starts from a USB stick with a modified version of Labtix, connects to the server on its own and reports its model, serial number, hardware and test results. From the server you wipe the laptops' drives remotely and follow the progress. A Firefox extension then copies each laptop's data into the Labdoo form.
+
+The server also prepares the USB stick. The stick is only needed to start a laptop: once it is running, pull the stick and start the next one, so one stick is enough for many laptops at once.
+
+An independent tool by and for Labdoo volunteers, not officially endorsed by Labdoo.
 
 ## Components
 
