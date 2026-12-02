@@ -20,7 +20,7 @@ def main(exe):
         struct.pack("=I", len(m)) + m for m in (json.dumps({"cmd": c}).encode() for c in ("ping", "list"))
     )
     env = dict(os.environ, LABDOO_RTK_HOST_SETTINGS=settings)
-    p = subprocess.run([exe, "manifest.json", "labdoo-rtk@labdoo-remote-toolkit"], input=data, capture_output=True, env=env, timeout=120)
+    p = subprocess.run([exe, "manifest.json", "labdoo-remote-toolkit@sam-ln"], input=data, capture_output=True, env=env, timeout=120)
     assert p.returncode == 0, p.stderr
     out = p.stdout
     answers = []

@@ -21,7 +21,7 @@ from .. import __version__
 from . import config, present
 
 HOST_NAME = "labdoo_rtk"
-EXTENSION_ID = "labdoo-rtk@labdoo-remote-toolkit"
+EXTENSION_ID = "labdoo-remote-toolkit@sam-ln"
 HOST_EXE = "labdoo-rtk-firefox-host" + (".exe" if sys.platform == "win32" else "")
 SETTINGS_NAME = "native-host.json"
 WIPED_NOTE = "Data has been securely wiped."
