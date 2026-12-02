@@ -6,6 +6,8 @@ An independent tool for Labdoo volunteers, not an official Labdoo product.
 
 The client runs on an antiX USB stick. It joins the Wi-Fi, finds the server, checks the hardware and reports to the server. The server shows all laptops, their details, and can send commands to the ones that are still connected.
 
+![Server window: laptops with their test results, one being wiped, details of the selected laptop](docs/server.png)
+
 ## What the client reports
 
 - serial number, model, manufacturing year (estimate)
@@ -93,6 +95,8 @@ Everything the laptops report is kept in `devices.sqlite3` in the app data folde
 ### Firefox extension
 
 The extension copies a laptop's data into the "Create Dootronic" form on platform.labdoo.org. Open the form, click the toolbar button and pick the laptop from the list.
+
+<img src="docs/extension.png" width="420" alt="Extension popup: the list of laptops and the fields it filled in">
 
 It fills Model, Serial number, Device type, CPU speed, Number of cores, Memory, Hard drive, Battery duration (the server's runtime estimate), Volts (the power adapter's voltage: read from USB-C chargers, otherwise the usual value for the brand, e.g. 19.5 V for HP, so check the adapter label) and Amp hours. A battery the server marks as defect or likely defect is entered with 0 minutes and 0 mAh. For a wiped laptop, Current operating system is set to `none` and "Data has been securely wiped." is added to the Technical notes; otherwise Current operating system stays empty.
 
