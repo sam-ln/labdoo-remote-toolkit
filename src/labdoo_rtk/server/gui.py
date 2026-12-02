@@ -1510,9 +1510,13 @@ class MainWindow(QMainWindow):
         path, _ = QFileDialog.getSaveFileName(self, "Export CSV", "labdoo-devices.csv", "CSV (*.csv)")
         if not path:
             return
-        with open(path, "w", newline="", encoding="utf-8-sig") as f:
-            w = csv.DictWriter(f, fieldnames=present.CSV_COLUMNS, delimiter=";")
-            w.writeheader()
-            for d in self.db.all():
-                w.writerow(present.csv_row(d))
+        try:
+            with open(path, "w", newline="", encoding="utf-8-sig") as f:
+                w = csv.DictWriter(f, fieldnames=present.CSV_COLUMNS, delimiter=";", extrasaction="ignore")
+                w.writeheader()
+                for d in self.db.all():
+                    w.writerow(present.csv_row(d))
+        except OSError as exc:
+            QMessageBox.warning(self, "Export CSV", f"Could not write {path}:\n{exc}")
+            return
         self.statusBar().showMessage(f"Exported to {path}", 5000)

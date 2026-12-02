@@ -42,3 +42,21 @@ def test_validate_wifi():
     assert clientconfig.validate("net", "") is None
     assert clientconfig.validate("net", "longenough") is None
     assert clientconfig.validate("net", " padded pw ") is not None
+
+
+def test_invalid_values_fall_back_to_defaults(tmp_path):
+    from labdoo_rtk.client import config
+
+    p = tmp_path / "c.ini"
+    p.write_text("[server]\nport = abc\ntoken = t\n[checks]\nstress_seconds = 3m\n[shred]\nexclude_usb = maybe\n")
+    c = config.load(str(p))
+    assert c.token == "t" and c.port == int(config.DEFAULTS["server"]["port"])
+    assert c.stress_seconds == int(config.DEFAULTS["checks"]["stress_seconds"]) and c.shred_exclude_usb is True
+
+
+def test_broken_file_does_not_crash(tmp_path):
+    from labdoo_rtk.client import config
+
+    p = tmp_path / "c.ini"
+    p.write_text("port = 1\n[server\n")
+    assert config.load(str(p)).port == int(config.DEFAULTS["server"]["port"])

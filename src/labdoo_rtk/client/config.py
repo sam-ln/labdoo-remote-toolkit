@@ -6,11 +6,14 @@ anything missing, so the client also works without a config file.
 """
 
 import configparser
+import logging
 import os
 import sys
 from dataclasses import dataclass
 
 from ..common.protocol import DEFAULT_PORT
+
+log = logging.getLogger(__name__)
 
 # Hard-coded defaults. Edit these before building if you do not want to ship
 # a config file.
@@ -172,31 +175,44 @@ def load(path=None):
                 fat = None
             if fat:
                 paths.insert(0, fat)
-    if slot is not None:
-        cp.read_string(slot[0], source=slot[1])
-        source = slot[1] + " (ISO config slot)"
-    else:
-        for p in paths:
-            if p and os.path.isfile(p):
-                cp.read(p, encoding="utf-8")
-                source = p
-                break
-    s, w, c = cp["server"], cp["wifi"], cp["checks"]
+    try:
+        if slot is not None:
+            cp.read_string(slot[0], source=slot[1])
+            source = slot[1] + " (ISO config slot)"
+        else:
+            for p in paths:
+                if p and os.path.isfile(p):
+                    cp.read(p, encoding="utf-8")
+                    source = p
+                    break
+    except (configparser.Error, UnicodeDecodeError) as exc:
+        log.error("config not readable, using what could be read: %s", exc)
+
+    def get(section, key, kind="str"):
+        """Value from the config; the built-in default when it is not valid."""
+        sec = cp[section]
+        try:
+            return {"str": sec.get, "int": sec.getint, "float": sec.getfloat, "bool": sec.getboolean}[kind](key)
+        except ValueError:
+            default = DEFAULTS[section][key]
+            log.warning("invalid %s.%s = %r, using %s", section, key, sec.get(key), default)
+            return {"str": str, "int": int, "float": float, "bool": lambda v: v.lower() in ("1", "yes", "true", "on")}[kind](default)
+
     return ClientConfig(
-        host=s.get("host"),
-        port=s.getint("port"),
-        token=s.get("token"),
-        discovery=s.getboolean("discovery"),
-        discovery_timeout=s.getfloat("discovery_timeout"),
-        retry_interval=s.getfloat("retry_interval"),
-        wifi_ssid=w.get("ssid"),
-        wifi_psk=w.get("psk"),
-        wifi_interface=w.get("interface"),
-        stress_seconds=c.getint("stress_seconds"),
-        bluetooth_scan_seconds=c.getint("bluetooth_scan_seconds"),
-        assumed_load_watts=c.getfloat("assumed_load_watts"),
-        battery_update_interval=c.getint("battery_update_interval"),
-        critical_temp_c=c.getfloat("critical_temp_c"),
-        shred_exclude_usb=cp["shred"].getboolean("exclude_usb"),
+        host=get("server", "host"),
+        port=get("server", "port", "int"),
+        token=get("server", "token"),
+        discovery=get("server", "discovery", "bool"),
+        discovery_timeout=get("server", "discovery_timeout", "float"),
+        retry_interval=get("server", "retry_interval", "float"),
+        wifi_ssid=get("wifi", "ssid"),
+        wifi_psk=get("wifi", "psk"),
+        wifi_interface=get("wifi", "interface"),
+        stress_seconds=get("checks", "stress_seconds", "int"),
+        bluetooth_scan_seconds=get("checks", "bluetooth_scan_seconds", "int"),
+        assumed_load_watts=get("checks", "assumed_load_watts", "float"),
+        battery_update_interval=get("checks", "battery_update_interval", "int"),
+        critical_temp_c=get("checks", "critical_temp_c", "float"),
+        shred_exclude_usb=get("shred", "exclude_usb", "bool"),
         source=source,
     )

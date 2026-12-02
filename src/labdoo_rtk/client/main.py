@@ -158,7 +158,13 @@ class Client:
             errors="replace",
             bufsize=1,
         )
-        timer = threading.Timer(timeout, p.kill)
+        timed_out = threading.Event()
+
+        def kill():
+            timed_out.set()
+            p.kill()
+
+        timer = threading.Timer(timeout, kill)
         timer.start()
         buf = []
         last = time.monotonic()
@@ -173,7 +179,7 @@ class Client:
             timer.cancel()
         if buf:
             out("".join(buf))
-        err = "timeout" if p.returncode in (-9, 137) else None
+        err = f"timeout after {timeout:g} s" if timed_out.is_set() else None
         self.send("cmd_done", id=cid, rc=p.returncode, error=err)
 
     def _cmd_shred(self, msg):

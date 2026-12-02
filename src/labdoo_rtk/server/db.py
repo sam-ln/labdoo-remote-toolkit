@@ -101,6 +101,9 @@ class Database:
     def update_report(self, serial, part, replace=False):
         with self.lock:
             row = self.conn.execute("SELECT report FROM devices WHERE serial=?", (serial,)).fetchone()
+            if row is None:  # deleted while connected
+                now = time.time()
+                self.conn.execute("INSERT INTO devices(serial, first_seen, last_seen) VALUES(?,?,?)", (serial, now, now))
             current = json.loads(row["report"]) if row and row["report"] else {}
             new = dict(part) if replace else merge(current, part)
             # server-side records survive a full resend from the client

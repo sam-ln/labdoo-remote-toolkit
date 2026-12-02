@@ -98,3 +98,13 @@ def test_present_empty_report():
     present.as_text(dev, False)
     assert present.problems(dev) == []
 
+
+
+def test_report_after_delete_recreates_device(tmp_path):
+    from labdoo_rtk.server.db import Database
+
+    db = Database(str(tmp_path / "d.sqlite3"))
+    db.touch("X1")
+    db.delete("X1")
+    db.update_report("X1", {"cpu": {"cores": 2}})
+    assert db.get("X1")["report"]["cpu"]["cores"] == 2
