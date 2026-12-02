@@ -8,22 +8,34 @@ The client runs on an antiX USB stick. It joins the Wi-Fi, finds the server, che
 
 - serial number, model, manufacturing year (estimate)
 - CPU speed and cores, RAM
-- dedicated GPU yes/no
+- GPU: integrated or the name of the dedicated one
 - drives: size, SSD/HDD/NVMe, SMART status (boot stick excluded)
-- battery: installed, defect, capacity in mAh, voltage, runtime estimate
+- battery: capacity in mAh and Wh, health, cycles, voltage, runtime estimate, whether it charges
 - Wi-Fi and Bluetooth function
 - 3 minute CPU load test with temperature and throttling
-- keyboard layout (QWERTY/QWERTZ), only when the firmware contains a region code (HP, Lenovo)
 
 Nothing is stored on the stick. The same stick can be used on any number of laptops.
 
+## Server
+
+The list shows serial, model and status. The status says how many tests passed (`4/5 passed`), what the laptop is doing, and shows a progress bar while it is wiped.
+
+Clicking a laptop shows two tabs:
+
+- Information: device and hardware. Rows with an arrow expand on click (CPU name and threads, RAM modules, battery details, the single drives). Hovering a value shows a copy button.
+- Tests: drives (SMART), battery, Wi-Fi, Bluetooth, stress test, each with a check mark or a red X. Click a test for its details. Bluetooth does not count when the laptop has no adapter.
+
+The battery fails when the firmware reports it defect, or when it is likely defect: less than 10 Wh full capacity, or no charge increase after 5 minutes on AC, or two of these: 100 % health, health not reported, 0 cycles, charging at 0 %. All laptops are used, so a battery that reports itself as new is suspicious.
+
 ## Server commands
 
-- shred all drives except the boot stick, optionally shut down afterwards
+- wipe all drives except the boot stick, optionally shut down afterwards
 - run any shell command
 - re-run checks, reboot, shut down
 
-Shredding: NVMe drives get `nvme format --ses=1`, SSDs `blkdiscard --secure`, everything else (and any fallback) `shred -n 1 -z`. The client refuses to shred if it cannot tell which drive it booted from. USB drives are never shredded unless `exclude_usb = no`.
+Wiping overwrites every drive with `shred`, by default 2 passes of random data. Number of passes, random data or zeros, and a final zero pass can be set in the dialog. For SSDs the drive's built-in erase can be used instead: `nvme format` (crypto erase if supported) for NVMe, ATA Secure Erase via `hdparm` for SATA SSDs, `blkdiscard --secure` for eMMC. Many BIOSes freeze ATA security at boot; the client then suspends the laptop for 5 seconds to lift it. Drives without support are overwritten. Hard disks are always overwritten.
+
+The client refuses to wipe if it cannot tell which drive it booted from. USB drives are never wiped unless `exclude_usb = no`.
 
 ## Downloads
 
@@ -80,10 +92,10 @@ The client uses connman for Wi-Fi and never starts its own wpa_supplicant.
 `packaging/labtix/build-iso.sh` takes the Labtix ISO from the Labdoo FTP (https://ftp.labdoo.org/download/install-disk/Labtix/), adds the client, bluez and nvme-cli, the empty configuration file, and a default boot entry that boots with `toram` after 5 seconds.
 
 ```
-sudo packaging/labtix/build-iso.sh Labtix_3.01.iso labdoo-rtk-client-0.3.0-linux-x86_64.tar.gz Labtix_3.01_labdoo-rtk.iso [labdoo-client.ini]
+sudo packaging/labtix/build-iso.sh Labtix_3.01.iso labdoo-rtk-client-0.4.0-linux-x86_64.tar.gz Labtix_3.01_labdoo-rtk.iso [labdoo-client.ini]
 ```
 
-CI downloads the newest Labtix from the FTP on every push, builds the ISO and attaches it to the release on `v*` tags.
+CI downloads the newest Labtix from the FTP, builds the ISO and attaches it to the release on `v*` tags.
 
 The build has two stages. The base root filesystem (Labtix, extra packages, Broadcom `wl` driver, client service) takes about 5 minutes and is cached (`BASE_CACHE`, and the GitHub Actions cache in CI); it is only rebuilt when the Labtix ISO or the packaging scripts change. The client binary goes into `/antiX/xtra.tgz`, which antiX unpacks over the root filesystem at boot, so a client change only repacks the ISO (seconds).
 
@@ -110,7 +122,9 @@ Python 3.9 or newer. The client needs root for serial number, SMART and shred.
 
 ## Build
 
-GitHub Actions builds all binaries on every push (`.github/workflows/build.yml`). Pushing a `v*` tag creates a draft release with the binaries and the Labtix ISO attached. The Linux client is built in a Debian 11 container so it runs on antiX 21 and newer.
+GitHub Actions (`.github/workflows/build.yml`) runs the tests and builds the client and server binaries on every push. The Labtix ISO is built on `main`, on tags and on manual runs. Pushing a `v*` tag creates a draft release with the binaries and the Labtix ISO attached. The Linux client is built in a Debian 11 container so it runs on antiX 21 and newer.
+
+A manual run (Actions, build, Run workflow) can also write the ISO to a virtual disk on Windows and configure it through the raw device like the server does (`stick_test`).
 
 ## License
 

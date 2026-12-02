@@ -33,7 +33,7 @@ class Client:
         self.queue = None
         self.serial_info = system.serial_number()
         self.serial = self.serial_info[0]
-        self.stage = ("connected", "")
+        self.stage = ("connected", "", None)
         self.report = {}
         self.wifi_iface = None
         self.lock = threading.Lock()
@@ -55,10 +55,11 @@ class Client:
         if self.ws is not None:
             self.queue.put_nowait(data)
 
-    def set_stage(self, stage, detail=""):
-        self.stage = (stage, detail)
-        log.info("stage: %s %s", stage, detail)
-        self.send("stage", stage=stage, detail=detail)
+    def set_stage(self, stage, detail="", progress=None, quiet=False):
+        self.stage = (stage, detail, progress)
+        if not quiet:
+            log.info("stage: %s %s", stage, detail)
+        self.send("stage", stage=stage, detail=detail, progress=progress)
 
     def send_report(self, part):
         with self.lock:
@@ -95,7 +96,17 @@ class Client:
             except Exception:
                 continue
             key = json.dumps(
-                [(x.get("status"), x.get("runtime_estimate_h"), x.get("charge_percent")) for x in b["batteries"]]
+                [
+                    (
+                        x.get("status"),
+                        x.get("runtime_estimate_h"),
+                        x.get("charge_percent"),
+                        # resend every 5 minutes on AC so the server sees a
+                        # battery that does not charge
+                        int((x.get("charge_trend") or {}).get("minutes", 0) // 5),
+                    )
+                    for x in b["batteries"]
+                ]
                 + [b.get("ac_online")]
             )
             if key != last:
@@ -176,10 +187,31 @@ class Client:
             except shred.ShredRefused as exc:
                 self.send("cmd_done", id=cid, rc=None, error=f"refused: {exc}")
                 return
-            self.set_stage("shredding", ", ".join(t["name"] for t in targets))
-            results = shred.shred_all(self.cfg.shred_exclude_usb, out)
+            opts = shred.options(msg)
+            self.set_stage("shredding", ", ".join(t["name"] for t in targets), 0.0)
+            last = [0.0, None]
+
+            def on_progress(fraction, detail):
+                # at most one update every 2 s, but always the first and 100 %
+                now = time.monotonic()
+                if now - last[0] < 2 and fraction != 1.0 and last[1] is not None:
+                    return
+                last[0], last[1] = now, fraction
+                self.set_stage("shredding", detail, None if fraction is None else round(fraction, 4), quiet=True)
+
+            results = shred.shred_all(self.cfg.shred_exclude_usb, out, opts, on_progress)
             ok = all(r["ok"] for r in results)
-            self.send_report({"shred": {"finished_at": time.strftime("%Y-%m-%d %H:%M:%S"), "ok": ok, "disks": results}})
+            self.send_report(
+                {
+                    "shred": {
+                        "finished_at": time.strftime("%Y-%m-%d %H:%M:%S"),
+                        "ok": ok,
+                        "options": opts,
+                        "method": shred.describe(opts),
+                        "disks": results,
+                    }
+                }
+            )
             self.set_stage("shred_done", "all drives wiped" if ok else "errors, see log")
             self.send("cmd_done", id=cid, rc=0 if ok else 1, error=None if ok else "one or more drives failed")
             if msg.get("shutdown"):
@@ -264,7 +296,7 @@ class Client:
                         snapshot = dict(self.report)
                     if snapshot:
                         await ws.send(protocol.encode("report", data=snapshot, full=True))
-                    await ws.send(protocol.encode("stage", stage=self.stage[0], detail=self.stage[1]))
+                    await ws.send(protocol.encode("stage", stage=self.stage[0], detail=self.stage[1], progress=self.stage[2]))
                     if not started:
                         started = True
                         step("Hardware checks")

@@ -5,7 +5,8 @@ All messages are JSON objects sent over a WebSocket. Every message has a
 
 client -> server
     hello           {serial, hostname, version, token}
-    stage           {stage, detail}                 progress of the checks
+    stage           {stage, detail, progress}       progress of the checks;
+                                                    progress 0..1 while shredding
     report          {data}                          full or partial hardware report
     cmd_output      {id, text}                      streamed command output
     cmd_done        {id, rc, error}                 command finished
@@ -15,7 +16,9 @@ server -> client
     reject          {reason}
     command         {id, action, ...}
         action = "exec"      cmd, timeout
-        action = "shred"     shutdown (bool)
+        action = "shred"     shutdown (bool), passes (int), pattern
+                             ("random" | "zeros"), zero_pass (bool),
+                             secure_erase (bool, SSDs only)
         action = "shutdown"
         action = "reboot"
         action = "recheck"   run the hardware checks again

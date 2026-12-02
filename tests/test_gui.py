@@ -1,0 +1,92 @@
+"""Smoke test of the server window, rendered offscreen."""
+
+import copy
+import os
+
+import pytest
+
+os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+QtWidgets = pytest.importorskip("PySide6.QtWidgets")
+
+from labdoo_rtk.server import gui  # noqa: E402
+from labdoo_rtk.server.db import Database  # noqa: E402
+
+from sample_report import SAMPLE  # noqa: E402
+
+
+class FakeBackend:
+    def __init__(self):
+        self.progress = {"WIPING": 0.42}
+        self.sent = []
+
+    def online(self):
+        return {"WIPING", "PF0ABCDE"}
+
+    def is_online(self, s):
+        return s in self.online()
+
+    def send_command(self, serial, action, **params):
+        self.sent.append((serial, action, params))
+        return "id"
+
+
+class Cfg:
+    token_generated = False
+    port = 47810
+    path = "x.ini"
+    db_path = ""
+    token = "t"
+
+
+@pytest.fixture(scope="module")
+def app():
+    return QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
+
+
+def test_main_window(app, tmp_path):
+    db = Database(str(tmp_path / "d.sqlite3"))
+    db.touch("PF0ABCDE", "h", "10.0.0.5")
+    db.update_report("PF0ABCDE", copy.deepcopy(SAMPLE))
+    db.set_stage("PF0ABCDE", "done", "")
+    db.touch("WIPING")
+    db.update_report("WIPING", copy.deepcopy(SAMPLE))
+    db.set_stage("WIPING", "shredding", "nvme0n1 42%")
+    backend = FakeBackend()
+    w = gui.MainWindow(Cfg(), db, backend, gui.Bridge())
+    w.show()
+    assert w.model.rowCount() == 2
+    statuses = {r["serial"]: r for r in w.model.rows}
+    assert statuses["WIPING"]["shredding"] and statuses["WIPING"]["progress"] == 0.42
+    assert statuses["PF0ABCDE"]["status"] == "5/5 passed"
+
+    for row in range(2):
+        w.table.selectRow(row)
+        app.processEvents()
+        assert w.current is not None
+        w.grab()
+    w.show_detail("WIPING")
+    assert w.detail.wipe_box.isVisible()
+    w.show_detail("PF0ABCDE")
+    assert not w.detail.wipe_box.isVisible()
+
+    rows = w.detail.findChildren(gui.ExpandableRow)
+    cpu = next(r for r in rows if r.key == "info:Hardware:CPU")
+    assert not cpu.box.isVisibleTo(cpu)
+    cpu.toggle()
+    assert cpu.box.isVisibleTo(cpu) and "info:Hardware:CPU" in w.detail.expanded
+    # a rebuild keeps the row expanded
+    w.detail.signature = None
+    w.show_detail("PF0ABCDE")
+    cpu = next(r for r in w.detail.findChildren(gui.ExpandableRow) if r.key == "info:Hardware:CPU" and r.isVisibleTo(w))
+    assert cpu.box.isVisibleTo(cpu)
+    assert any(r.key == "test:drives" for r in w.detail.findChildren(gui.ExpandableRow))
+
+
+def test_shred_dialog(app):
+    dlg = gui.ShredDialog(None, [("S", "Model", ["sda: 500 GB HDD"])])
+    assert dlg.params() == {"passes": 2, "pattern": "random", "zero_pass": False, "secure_erase": False, "shutdown": True}
+    dlg.pattern.setCurrentIndex(1)
+    dlg.zero_pass.setChecked(True)
+    dlg.secure.setChecked(True)
+    p = dlg.params()
+    assert p["pattern"] == "zeros" and p["zero_pass"] is False and p["secure_erase"] is True

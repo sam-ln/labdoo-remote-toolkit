@@ -1,15 +1,24 @@
 """Wipe all internal drives except the boot device.
 
-Method per drive type:
-  NVMe      nvme format --ses=1 (user data erase), fallback shred
-  SSD/eMMC  blkdiscard --secure, fallback shred -n 1 -z, then blkdiscard
-  HDD       shred -n 1 -z (one random pass, then zeros)
+Default: overwrite every drive with random data, 2 passes (shred). The
+server can change the number of passes, write zeros instead of random
+data, add a final zero pass, and ask for the drive's built-in erase on
+SSDs:
+
+  NVMe      nvme format (crypto erase if supported, else user data erase)
+  SATA SSD  ATA Secure Erase (hdparm), enhanced if supported
+  eMMC      blkdiscard --secure
+
+If the built-in erase is not available or fails, the drive is overwritten.
 """
 
+import concurrent.futures
+import json
 import logging
 import os
 import re
 import subprocess
+import threading
 import time
 
 from .collectors import storage
@@ -17,9 +26,36 @@ from .util import IS_LINUX, clean_env, run, which
 
 log = logging.getLogger(__name__)
 
+DEFAULTS = {"passes": 2, "pattern": "random", "zero_pass": False, "secure_erase": False}
+ATA_PASSWORD = "labdoo"
+
 
 class ShredRefused(Exception):
     pass
+
+
+def options(msg=None):
+    """Shred options from a server command, with defaults for old servers."""
+    msg = msg or {}
+    o = dict(DEFAULTS)
+    try:
+        o["passes"] = max(1, min(35, int(msg.get("passes", o["passes"]))))
+    except (TypeError, ValueError):
+        pass
+    if msg.get("pattern") in ("random", "zeros"):
+        o["pattern"] = msg["pattern"]
+    o["zero_pass"] = bool(msg.get("zero_pass", False)) and o["pattern"] == "random"
+    o["secure_erase"] = bool(msg.get("secure_erase", False))
+    return o
+
+
+def describe(o):
+    txt = f"{o['passes']}x {'random data' if o['pattern'] == 'random' else 'zeros'}"
+    if o["zero_pass"]:
+        txt += " + zero pass"
+    if o["secure_erase"]:
+        txt += ", built-in erase on SSDs"
+    return txt
 
 
 def plan(exclude_usb=True):
@@ -63,8 +99,10 @@ def _release(disk, emit):
                 run(["umount", "-l", m[1]])
 
 
-def _stream(cmd, emit, throttle=10.0):
-    """Run cmd, forward output lines to emit (rate limited). Return rc."""
+def _stream(cmd, emit, on_line=None, estimate_s=None, on_time=None, throttle=10.0):
+    """Run cmd, forward output lines to emit (rate limited) and to on_line.
+    With estimate_s, on_time(elapsed/estimate) is called every 2 s while
+    the command runs (for commands that print no progress). Return rc."""
     emit("$ " + " ".join(cmd))
     try:
         p = subprocess.Popen(
@@ -78,12 +116,23 @@ def _stream(cmd, emit, throttle=10.0):
     except OSError as exc:
         emit(f"failed to start: {exc}")
         return 126
+    stop = threading.Event()
+    if estimate_s and on_time:
+        start = time.monotonic()
+
+        def tick():
+            while not stop.wait(2):
+                on_time(min(0.99, (time.monotonic() - start) / estimate_s))
+
+        threading.Thread(target=tick, daemon=True).start()
     last = 0.0
     pending = None
     for line in p.stdout:
         line = line.rstrip()
         if not line:
             continue
+        if on_line:
+            on_line(line)
         now = time.monotonic()
         if now - last >= throttle or not re.search(r"\d+%|pass \d", line):
             emit(line)
@@ -92,13 +141,164 @@ def _stream(cmd, emit, throttle=10.0):
         else:
             pending = line
     p.wait()
+    stop.set()
     if pending:
         emit(pending)
     return p.returncode
 
 
-def _shred(disk, emit):
-    return _stream(["shred", "-v", "-n", "1", "-z", disk["path"]], emit)
+PASS_RE = re.compile(r"pass (\d+)/(\d+)")
+PCT_RE = re.compile(r"(\d+)%\s*$")
+
+
+def shred_progress(line):
+    """Fraction done from a `shred -v` line, e.g.
+    'shred: /dev/sda: pass 2/3 (random)...4.0GiB/10GiB 40%'."""
+    m = PASS_RE.search(line)
+    if not m:
+        return None
+    done, total = int(m.group(1)) - 1, int(m.group(2))
+    pct = PCT_RE.search(line)
+    frac = int(pct.group(1)) / 100 if pct else 0.0
+    return min(1.0, (done + frac) / total) if total else None
+
+
+def overwrite(disk, o, say, progress):
+    """Overwrite the whole disk as configured. Returns (rc, method)."""
+    path = disk["path"]
+    if o["pattern"] == "zeros":
+        for i in range(o["passes"]):
+            n = o["passes"]
+            rc = _stream(
+                ["shred", "-v", "-n", "0", "-z", path],
+                say,
+                on_line=lambda ln, i=i: _set(progress, shred_progress(ln), lambda f: (i + f) / n),
+            )
+            if rc != 0:
+                return rc, None
+        return 0, f"overwrite {o['passes']}x zeros"
+    cmd = ["shred", "-v", "-n", str(o["passes"])] + (["-z"] if o["zero_pass"] else []) + [path]
+    rc = _stream(cmd, say, on_line=lambda ln: _set(progress, shred_progress(ln)))
+    method = f"overwrite {o['passes']}x random" + (" + zeros" if o["zero_pass"] else "")
+    return rc, (method if rc == 0 else None)
+
+
+def _set(progress, frac, scale=None):
+    if frac is not None:
+        progress(scale(frac) if scale else frac)
+
+
+# ------------------------------------------------------------ built-in erase
+
+
+def ata_security(path):
+    """Parse the security section of `hdparm -I`."""
+    rc, out, _ = run(["hdparm", "-I", path], timeout=30)
+    if rc != 0 or "Security:" not in out:
+        return None
+    sec = out.split("Security:", 1)[1]
+    sec = sec.split("Logical Unit WWN", 1)[0].split("Checksum", 1)[0]
+    info = {
+        "supported": bool(re.search(r"^\s*supported\s*$", sec, re.M)),
+        "enabled": bool(re.search(r"^\s*enabled\s*$", sec, re.M)),
+        "frozen": bool(re.search(r"^\s*frozen\s*$", sec, re.M)),
+        "locked": bool(re.search(r"^\s*locked\s*$", sec, re.M)),
+        "enhanced": bool(re.search(r"^\s*supported: enhanced erase", sec, re.M)),
+    }
+    m = re.search(r"(\d+)min for SECURITY ERASE UNIT", sec)
+    info["minutes"] = int(m.group(1)) if m else None
+    m = re.search(r"(\d+)min for ENHANCED SECURITY ERASE UNIT", sec)
+    info["enhanced_minutes"] = int(m.group(1)) if m else None
+    return info
+
+
+def _ata_erase(disk, say, progress):
+    if not which("hdparm"):
+        say("hdparm not installed")
+        return 1, None
+    path = disk["path"]
+    sec = ata_security(path)
+    if not sec or not sec["supported"]:
+        say("ATA Secure Erase not supported")
+        return 1, None
+    if sec["frozen"]:
+        say("drive security is frozen by the BIOS, cannot use ATA Secure Erase")
+        return 1, None
+    if sec["locked"]:
+        say("drive is locked with an unknown password")
+        return 1, None
+    enhanced = sec["enhanced"]
+    minutes = (sec["enhanced_minutes"] if enhanced else sec["minutes"]) or 2
+    rc = _stream(["hdparm", "--user-master", "u", "--security-set-pass", ATA_PASSWORD, path], say)
+    if rc != 0:
+        return rc, None
+    flag = "--security-erase-enhanced" if enhanced else "--security-erase"
+    rc = _stream(
+        ["hdparm", "--user-master", "u", flag, ATA_PASSWORD, path],
+        say,
+        estimate_s=minutes * 60,
+        on_time=progress,
+    )
+    if rc != 0:
+        # never leave the drive locked with our password
+        _stream(["hdparm", "--user-master", "u", "--security-disable", ATA_PASSWORD, path], say)
+        return rc, None
+    return 0, "ATA Secure Erase" + (" (enhanced)" if enhanced else "")
+
+
+def _nvme_erase(disk, say, progress):
+    if not which("nvme"):
+        say("nvme-cli not installed")
+        return 1, None
+    ses = 1
+    rc, out, _ = run(["nvme", "id-ctrl", "-o", "json", disk["path"]], timeout=30)
+    try:
+        if json.loads(out).get("fna", 0) & 0x4:
+            ses = 2  # cryptographic erase supported
+    except ValueError:
+        pass
+    progress(None)
+    rc = _stream(["nvme", "format", disk["path"], f"--ses={ses}", "--force"], say)
+    if rc != 0:
+        rc = _stream(["nvme", "format", disk["path"], f"--ses={ses}"], say)
+    if rc != 0 and ses == 2:
+        ses = 1
+        rc = _stream(["nvme", "format", disk["path"], "--ses=1", "--force"], say)
+    return rc, ("nvme format (" + ("crypto erase" if ses == 2 else "user data erase") + ")") if rc == 0 else None
+
+
+def _emmc_erase(disk, say, progress):
+    if not which("blkdiscard"):
+        return 1, None
+    progress(None)
+    rc = _stream(["blkdiscard", "-s", disk["path"]], say)
+    return rc, ("blkdiscard --secure" if rc == 0 else None)
+
+
+def secure_erase(disk, say, progress):
+    t = disk["type"]
+    if t.startswith("NVMe"):
+        return _nvme_erase(disk, say, progress)
+    if t == "eMMC":
+        return _emmc_erase(disk, say, progress)
+    if t == "SSD":
+        return _ata_erase(disk, say, progress)
+    return 1, None
+
+
+def unfreeze(targets, emit):
+    """BIOSes freeze ATA security at boot; a short suspend usually lifts
+    it. Done once, only if a SATA SSD is frozen."""
+    frozen = [d for d in targets if d["type"] == "SSD" and (ata_security(d["path"]) or {}).get("frozen")]
+    if not frozen or not which("rtcwake"):
+        return
+    emit("ATA security frozen on " + ", ".join(d["name"] for d in frozen) + ": suspending for 5 s to unfreeze")
+    run(["sync"])
+    run(["rtcwake", "-m", "mem", "-s", "5"], timeout=120)
+    time.sleep(5)
+
+
+# ------------------------------------------------------------ main
 
 
 def _is_zero_start(path):
@@ -110,31 +310,21 @@ def _is_zero_start(path):
         return None
 
 
-def wipe_disk(disk, emit):
+def wipe_disk(disk, o, emit, progress=lambda f: None):
     name = disk["name"]
     say = lambda s: emit(f"[{name}] {s}")  # noqa: E731
     say(f"start: {disk['type']} {disk.get('model') or ''} {disk['size']}")
     _release(disk, say)
-    method = None
-    rc = 1
-    if disk["type"].startswith("NVMe") and which("nvme"):
-        rc = _stream(["nvme", "format", disk["path"], "--ses=1", "--force"], say)
+    rc, method = 1, None
+    if o["secure_erase"] and disk["type"] != "HDD":
+        rc, method = secure_erase(disk, say, progress)
         if rc != 0:
-            rc = _stream(["nvme", "format", disk["path"], "--ses=1"], say)
-        if rc == 0:
-            method = "nvme format (user data erase)"
-    if rc != 0 and disk["type"] in ("SSD", "eMMC", "NVMe SSD") and which("blkdiscard"):
-        rc = _stream(["blkdiscard", "-s", disk["path"]], say)
-        if rc == 0:
-            method = "blkdiscard --secure"
+            say("built-in erase not possible, overwriting instead")
     if rc != 0:
-        rc = _shred(disk, say)
-        if rc == 0:
-            method = "shred 1 random pass + zero pass"
-            if disk["type"] != "HDD" and which("blkdiscard"):
-                run(["blkdiscard", disk["path"]], timeout=3600)
+        progress(0.0)
+        rc, method = overwrite(disk, o, say, progress)
     run(["sync"])
-    zero = _is_zero_start(disk["path"]) if rc == 0 else None
+    zero_last = o["pattern"] == "zeros" or o["zero_pass"]
     result = {
         "disk": name,
         "path": disk["path"],
@@ -143,20 +333,43 @@ def wipe_disk(disk, emit):
         "serial": disk.get("serial"),
         "ok": rc == 0,
         "method": method,
-        "first_mb_zero": zero,
+        "first_mb_zero": _is_zero_start(disk["path"]) if rc == 0 and zero_last else None,
     }
+    if rc == 0:
+        progress(1.0)
     say("done: " + (method if rc == 0 else f"FAILED rc={rc}"))
     return result
 
 
-def shred_all(exclude_usb, emit):
-    """Wipe all target disks in parallel. Returns list of results."""
-    import concurrent.futures
-
+def shred_all(exclude_usb, emit, o=None, on_progress=None):
+    """Wipe all target disks in parallel. on_progress(fraction, detail) is
+    called on every change (fraction None while unknown). Returns the
+    list of results."""
+    o = o or options()
     targets = plan(exclude_usb)
     emit("targets: " + ", ".join(f"{d['name']} ({d['type']}, {d['size']})" for d in targets))
+    emit("method: " + describe(o))
+    if o["secure_erase"]:
+        unfreeze(targets, emit)
+    state = {d["name"]: 0.0 for d in targets}
+    sizes = {d["name"]: d["size_bytes"] or 1 for d in targets}
+    lock = threading.Lock()
+
+    def progress_for(name):
+        def set_(frac):
+            with lock:
+                state[name] = frac
+                known = [n for n, f in state.items() if f is not None]
+                total = sum(sizes[n] for n in known)
+                overall = sum(sizes[n] * state[n] for n in known) / total if known else None
+                detail = ", ".join(f"{n} {'…' if f is None else f'{f * 100:.0f}%'}" for n, f in state.items())
+            if on_progress:
+                on_progress(overall, detail)
+
+        return set_
+
     with concurrent.futures.ThreadPoolExecutor(max_workers=len(targets)) as ex:
-        results = list(ex.map(lambda d: wipe_disk(d, emit), targets))
+        results = list(ex.map(lambda d: wipe_disk(d, o, emit, progress_for(d["name"])), targets))
     return results
 
 

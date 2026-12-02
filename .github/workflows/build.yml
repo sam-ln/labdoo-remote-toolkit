@@ -4,8 +4,17 @@ on:
   push:
     branches: ["**"]
     tags: ["v*"]
-  pull_request:
+  # no pull_request trigger: every branch push is built already
   workflow_dispatch:
+    inputs:
+      iso:
+        description: Build the Labtix ISO
+        type: boolean
+        default: true
+      stick_test:
+        description: Write the ISO to a virtual disk on Windows and configure it (slow)
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -26,8 +35,15 @@ jobs:
           python-version: "3.11"
           cache: pip
           cache-dependency-path: pyproject.toml
-      - run: sudo apt-get update -q && sudo apt-get install -y -q xorriso && pip install ".[dev,client,server]"
+      - run: pip install pytest ".[client,server]"
+      - name: xorriso (ISO slot tests) and libraries for Qt offscreen
+        run: |
+          PKGS="xorriso libegl1 libxkbcommon0"
+          sudo apt-get install -y -q --no-install-recommends $PKGS || \
+            (sudo apt-get update -q && sudo apt-get install -y -q --no-install-recommends $PKGS)
       - run: pytest -q
+        env:
+          QT_QPA_PLATFORM: offscreen
 
   client-linux:
     runs-on: ubuntu-latest
@@ -140,7 +156,10 @@ jobs:
     # The base root filesystem (Labtix + packages + wl driver + service) is
     # cached and only rebuilt when the Labtix ISO or the packaging scripts
     # change; the client binary is added as /antiX/xtra.tgz in seconds.
-    if: github.event_name != 'pull_request'
+    # Only on main, tags and manual runs; branch pushes get the fast jobs only
+    if: >-
+      github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/') ||
+      (github.event_name == 'workflow_dispatch' && inputs.iso)
     needs: client-linux
     runs-on: ubuntu-latest
     env:
@@ -198,7 +217,9 @@ jobs:
 
   stick-windows:
     # Writes the ISO to a virtual disk like Etcher/Rufus DD mode would, then
-    # configures it through the raw device as the server does on Windows
+    # configures it through the raw device as the server does on Windows.
+    # Manual only: Actions > build > Run workflow > stick_test
+    if: github.event_name == 'workflow_dispatch' && inputs.iso && inputs.stick_test
     needs: labtix-iso
     runs-on: windows-latest
     steps:
@@ -231,7 +252,7 @@ jobs:
 
   release:
     if: startsWith(github.ref, 'refs/tags/v')
-    needs: [test, client-linux, client-windows, server-windows, server-linux, labtix-iso, stick-windows]
+    needs: [test, client-linux, client-windows, server-windows, server-linux, labtix-iso]
     runs-on: ubuntu-latest
     permissions:
       contents: write

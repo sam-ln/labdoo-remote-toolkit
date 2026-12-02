@@ -6,6 +6,7 @@ current_* in uA, power_* in uW.
 
 import glob
 import os
+import time
 
 from ..util import IS_LINUX, read_file, read_int
 
@@ -136,9 +137,38 @@ def _judge(info):
     return bool(reasons), reasons
 
 
+# battery name -> first sample taken while on AC: (time, percent, mAh)
+_ac_start = {}
+
+
+def _charge_trend(b, on_ac, now=None):
+    """How the charge changed since AC was connected (or the client
+    started). Lets the server spot batteries that do not charge."""
+    now = time.monotonic() if now is None else now
+    name = b["name"]
+    if not on_ac or b.get("charge_percent") is None:
+        _ac_start.pop(name, None)
+        return None
+    if name not in _ac_start:
+        _ac_start[name] = (now, b.get("charge_percent"), b.get("now_mah"))
+    t0, p0, m0 = _ac_start[name]
+    trend = {
+        "minutes": round((now - t0) / 60, 1),
+        "start_percent": p0,
+        "delta_percent": b["charge_percent"] - p0,
+    }
+    if m0 is not None and b.get("now_mah") is not None:
+        trend["delta_mah"] = b["now_mah"] - m0
+    return trend
+
+
 def collect(assumed_load_watts=10.0):
     if not IS_LINUX:
         return {"installed": None, "batteries": [], "ac_online": None}
     bats = [read_battery(p, assumed_load_watts) for p in _batteries()]
     installed = any(b["present"] for b in bats)
-    return {"installed": installed, "ac_online": ac_online(), "batteries": bats}
+    ac = ac_online()
+    for b in bats:
+        if b["present"]:
+            b["charge_trend"] = _charge_trend(b, ac)
+    return {"installed": installed, "ac_online": ac, "batteries": bats}

@@ -32,30 +32,68 @@ def test_db_merge_and_full_resend(tmp_path):
     assert db.get("S1") is None
 
 
-def test_present_sections():
-    dev = {"serial": "PF0ABCDE", "report": copy.deepcopy(SAMPLE), "stage": "done", "last_seen": 0}
-    secs = dict(present.sections(dev, True))
-    device = dict(secs["Device"])
-    assert device["Keyboard layout"] == "QWERTZ"
-    assert device["Manufacturing year"] == "2017"
-    bat = dict(secs["Battery"])
-    assert bat["Capacity now (full)"] == "3510 mAh"
-    drives = dict(secs["Drives"])
-    assert "sdb" not in drives  # boot device hidden
-    assert drives["nvme0n1 SMART"] == "OK"
+def test_present_info_and_tests():
+    dev = {"serial": "PF0ABCDE", "report": copy.deepcopy(SAMPLE), "stage": "done", "first_seen": 1, "last_seen": 0}
+    secs = {title: {r["label"]: r for r in rows} for title, rows in present.info_sections(dev, True)}
+    device = secs["Device"]
+    assert "Keyboard layout" not in device and "Hostname" not in device
+    assert device["Manufacturing year"]["value"] == "2017"
+    assert "Date added" in device
+    hw = secs["Hardware"]
+    assert hw["CPU"]["value"] == "2 cores, 3.1 GHz"
+    assert dict(hw["CPU"]["children"])["Threads"] == "4"
+    assert hw["RAM"]["value"] == "8192 MB"
+    assert hw["GPU"]["value"] == "integrated"
+    assert hw["Storage"]["value"] == "256.1 GB"
+    assert "sdb" not in dict(hw["Storage"]["children"])  # boot device hidden
+
+    results = {t["key"]: t for t in present.tests(dev, True)}
+    assert results["drives"]["state"] == present.PASS
+    assert ("nvme0n1 SMART", "OK") in results["drives"]["details"]
+    assert results["battery"]["state"] == present.PASS
+    assert present.test_counts(list(results.values())) == (5, 5, 0, 0)
     s = present.summary(dev, True)
-    assert s["storage"] == "256.1 GB NVMe SSD"
-    assert s["battery"] == "3510 mAh"
+    assert s["status"] == "5/5 passed" and s["state"] == present.PASS
     row = present.csv_row(dev)
-    assert row["ram_mb"] == 8192
+    assert row["ram_mb"] == 8192 and row["tests_passed"] == "5/5"
     assert set(row) == set(present.CSV_COLUMNS)
     assert "PF0ABCDE" in present.as_text(dev, True)
     json.dumps(row)
 
 
+def test_present_dedicated_gpu_and_failures():
+    r = copy.deepcopy(SAMPLE)
+    r["gpu"]["adapters"].append({"name": "NVIDIA GeForce GTX 970M", "dedicated": True})
+    r["storage"]["disks"][0]["smart"]["verdict"] = "FAILED"
+    r["bluetooth"] = {"working": False, "adapter_present": False, "detail": "no bluetooth adapter"}
+    del r["stress"]
+    dev = {"serial": "X", "report": r, "stage": "done", "lost_during": "stress_test"}
+    dev["report"]["incidents"] = ["2026-12-02 10:00:00 connection lost during stress_test"]
+    hw = {x["label"]: x for x in dict(present.info_sections(dev, False))["Hardware"]}
+    assert hw["GPU"]["value"] == "NVIDIA GeForce GTX 970M"
+    results = {t["key"]: t for t in present.tests(dev, False)}
+    assert results["drives"]["state"] == present.FAIL
+    assert results["bluetooth"]["state"] == present.NA
+    assert results["stress"]["state"] == present.FAIL
+    st = present.status(dev, False)
+    assert st["text"].startswith("OFFLINE, lost during stress test") and "2/4 passed" in st["text"]
+    assert st["state"] == present.FAIL
+
+
+def test_status_running_and_wiping():
+    dev = {"serial": "X", "report": {"system": {"model": "M"}}, "stage": "collecting", "stage_detail": "drives and SMART"}
+    st = present.status(dev, True)
+    assert st["state"] == present.RUNNING and st["text"].startswith("testing: drives and SMART")
+    dev["stage"] = "shredding"
+    st = present.status(dev, True, 0.42)
+    assert st["shredding"] and st["progress"] == 0.42 and st["text"] == "Wiping 42 %"
+    assert present.status(dev, True, None)["text"] == "Wiping"
+
+
 def test_present_empty_report():
     dev = {"serial": "X", "report": {}}
-    present.sections(dev, False)
+    present.info_sections(dev, False)
     present.summary(dev, False)
     present.csv_row(dev)
+    present.as_text(dev, False)
     assert present.problems(dev) == []
