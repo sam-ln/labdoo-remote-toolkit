@@ -43,7 +43,7 @@ def build():
     laptop("PF0KX3LM", "LENOVO", "20HD0001GE", "ThinkPad T470", "ThinkPad T470 (20HD0001GE)", "Intel(R) Core(TM) i5-7300U CPU @ 2.60GHz", 3.5, 2, 8192, 256, 3720, 4080, 91.2, "192.168.0.121",
            shred={"ok": True, "finished_at": "2026-12-02 10:41:55", "method": "2x random data", "disks": [{"disk": "nvme0n1", "ok": True, "method": "overwrite 2x random"}]})
     laptop("5CG7231ZQX", "HP", "HP EliteBook 840 G3", None, "HP EliteBook 840 G3", i5, 3.0, 2, 8192, 256, 2950, 3720, 79.3, "192.168.0.122", stage="shredding")
-    r = laptop("CN0X7K2D", "Dell Inc.", "Latitude E7470", None, "Dell Latitude E7470", i5, 3.0, 2, 8192, 128, 410, 3600, 11.4, "192.168.0.123")
+    laptop("CN0X7K2D", "Dell Inc.", "Latitude E7470", None, "Dell Latitude E7470", i5, 3.0, 2, 8192, 128, 410, 3600, 11.4, "192.168.0.123")
     laptop("NXMV9EV0075", "Acer", "Aspire E5-573G", "V1.25", "Acer Aspire E5-573G", "Intel(R) Core(TM) i5-5200U CPU @ 2.20GHz", 2.7, 2, 8192, 500, 2100, 2500, 84.0, "192.168.0.124",
            stage="collecting")
     laptop("54321087C", "Sony Corporation", "SVF1521A1EW", "C60AWRS3", "Sony VAIO SVF1521A1EW", "Intel(R) Core(TM) i3-3227U CPU @ 1.90GHz", 1.9, 2, 4096, 500, 2300, 2500, 92.0, "192.168.0.125",
