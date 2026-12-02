@@ -1,0 +1,46 @@
+# Creates the tag v<version> when the version on main changes, then starts
+# the release build for it. A version bump merged into main is therefore a
+# release; tags can still be pushed by hand as well.
+#
+# A tag pushed with the workflow token does not start other workflows, so
+# the build is started explicitly on the new tag.
+name: tag
+
+on:
+  push:
+    branches: [main]
+    paths: [src/labdoo_rtk/__init__.py]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  actions: write
+
+concurrency:
+  group: tag
+  cancel-in-progress: false
+
+jobs:
+  tag:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Tag the new version
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          VERSION=$(sed -n 's/^__version__ = "\(.*\)"/\1/p' src/labdoo_rtk/__init__.py)
+          TAG="v$VERSION"
+          echo "version $VERSION"
+          if git rev-parse -q --verify "refs/tags/$TAG" >/dev/null; then
+            echo "$TAG exists already, nothing to do"
+            exit 0
+          fi
+          grep -q "\"version\": \"$VERSION\"" extension/manifest.json \
+            || { echo "::error::extension/manifest.json does not have version $VERSION"; exit 1; }
+          git tag "$TAG" "$GITHUB_SHA"
+          git push origin "$TAG"
+          gh workflow run build.yml --ref "$TAG"
+          echo "::notice title=Release started::Tagged $TAG and started the build"

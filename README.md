@@ -151,7 +151,7 @@ Python 3.9 or newer. The client needs root for serial number, SMART and shred.
 
 ## Build
 
-GitHub Actions (`.github/workflows/build.yml`) runs the tests and builds the client and server binaries on every push. The Labtix ISO is built on `main`, on tags and on manual runs. Pushing a `v*` tag creates a draft release with the binaries, the Firefox extension and the Labtix ISO attached. The Linux client is built in a Debian 11 container so it runs on antiX 21 and newer.
+GitHub Actions (`.github/workflows/build.yml`) runs the tests and builds the client and server binaries on every push. The Labtix ISO is built on `main`, on tags and on manual runs. Pushing a `v*` tag creates a draft release with the binaries, the Firefox extension and the Labtix ISO attached. When the version in `src/labdoo_rtk/__init__.py` changes on `main`, `.github/workflows/tag.yml` creates the tag `v<version>` and starts that release build; it can also be started by hand (Actions, tag, Run workflow) to tag the current version. The Linux client is built in a Debian 11 container so it runs on antiX 21 and newer.
 
 A manual run (Actions, build, Run workflow) can also write the ISO to a virtual disk on Windows and configure it through the raw device like the server does (`stick_test`).
 
