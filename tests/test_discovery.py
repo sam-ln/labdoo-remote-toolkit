@@ -6,6 +6,31 @@ import time
 from labdoo_rtk.common import discovery
 
 
+def start_client(c):
+    """Run the client in a thread; returns a function that stops it."""
+    loop = asyncio.new_event_loop()
+    task = loop.create_task(c.run())
+
+    def run():
+        try:
+            loop.run_until_complete(task)
+        except asyncio.CancelledError:
+            pass
+        finally:
+            loop.run_until_complete(loop.shutdown_asyncgens())
+            loop.run_until_complete(loop.shutdown_default_executor())
+            loop.close()
+
+    t = threading.Thread(target=run, daemon=True)
+    t.start()
+
+    def stop():
+        loop.call_soon_threadsafe(task.cancel)
+        t.join(10)
+
+    return stop
+
+
 def test_rank_prefers_own_subnet_and_drops_link_local_to_the_end():
     nets = [ipaddress.IPv4Network("192.168.0.0/24")]
     got = discovery.rank(["169.254.14.52", "10.0.0.7", "192.168.0.20", "192.168.0.20"], nets)
@@ -56,12 +81,14 @@ def test_client_tries_next_address(tmp_path, monkeypatch):
     monkeypatch.setattr(cmain.Client, "start_checks", lambda self: True)
     c = cmain.Client(cfg)
     c.serial = "DISCOTEST"
-    threading.Thread(target=lambda: asyncio.run(c.run()), daemon=True).start()
+    stop = start_client(c)
     end = time.monotonic() + 20
     while time.monotonic() < end and not be.is_online("DISCOTEST"):
         time.sleep(0.1)
-    assert be.is_online("DISCOTEST")
+    online = be.is_online("DISCOTEST")
+    stop()
     be.stop()
+    assert online
 
 
 def test_rejected_by_discovered_server_falls_back_to_configured(tmp_path, monkeypatch):
@@ -87,10 +114,12 @@ def test_rejected_by_discovered_server_falls_back_to_configured(tmp_path, monkey
     c = cmain.Client(cfg)
     c.serial = "FALLBACK1"
     assert c.resolve_server() == [("127.0.0.1", 47994), ("127.0.0.1", 47995)]
-    threading.Thread(target=lambda: asyncio.run(c.run()), daemon=True).start()
+    stop = start_client(c)
     end = time.monotonic() + 20
     while time.monotonic() < end and not ours.is_online("FALLBACK1"):
         time.sleep(0.1)
-    assert ours.is_online("FALLBACK1") and not other.is_online("FALLBACK1")
+    ok = ours.is_online("FALLBACK1") and not other.is_online("FALLBACK1")
+    stop()
     other.stop()
     ours.stop()
+    assert ok

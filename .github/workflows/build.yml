@@ -171,11 +171,18 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: "22"
+          cache: npm
+          cache-dependency-path: ci/web-ext/package-lock.json
+      # web-ext and all its dependencies are pinned by ci/web-ext/package-lock.json;
+      # "npx web-ext@8" resolved the newest versions at build time and broke
+      # when one of them was not downloadable
+      - name: Install web-ext
+        run: npm ci --prefix ci/web-ext --no-audit --no-fund
       - name: Lint and pack
         run: |
           VERSION=$(sed -n 's/^__version__ = "\(.*\)"/\1/p' src/labdoo_rtk/__init__.py)
           grep -q "\"version\": \"$VERSION\"" extension/manifest.json
-          npx --yes web-ext@8 lint --source-dir extension --warnings-as-errors
+          ci/web-ext/node_modules/.bin/web-ext lint --source-dir extension --warnings-as-errors
           mkdir -p out
           (cd extension && zip -q -r -X "../out/labdoo-rtk-firefox-$VERSION.xpi" .)
           echo "VERSION=$VERSION" >> "$GITHUB_ENV"
@@ -188,7 +195,7 @@ jobs:
           # web-ext gives up on the first network error while it waits for
           # Mozilla's validation, so try again a few times
           for attempt in 1 2 3 4; do
-            if npx --yes web-ext@8 sign --channel unlisted --source-dir extension --artifacts-dir signed \
+            if ci/web-ext/node_modules/.bin/web-ext sign --channel unlisted --source-dir extension --artifacts-dir signed \
                 --api-key "$AMO_JWT_ISSUER" --api-secret "$AMO_JWT_SECRET" --timeout 900000 --verbose \
                 > sign.log 2>&1; then
               grep -vE "Authorization|JWT" sign.log | tail -20
