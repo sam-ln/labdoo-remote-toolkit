@@ -197,6 +197,9 @@ class DeviceModel(QAbstractTableModel):
         return self.rows[row] if 0 <= row < len(self.rows) else None
 
 
+DOOTRONIC_URL = "https://platform.labdoo.org/de/node/add/laptop"
+
+
 def extension_url(version=__version__):
     from .flash import REPO
 
@@ -1224,6 +1227,114 @@ class UsbDialog(QDialog):
         self._message(_("Saved {path}", path=path))
 
 
+class IntroDialog(QDialog):
+    """The three steps of the work, shown at start until switched off."""
+
+    def __init__(self, parent, open_usb, get_extension):
+        super().__init__(parent)
+        self.setWindowTitle(_("Welcome to the Labdoo Remote Toolkit"))
+        self.setFixedWidth(660)
+        lay = QVBoxLayout(self)
+        lay.setSpacing(16)
+        lay.setContentsMargins(20, 18, 20, 16)
+        head = QLabel(_("Check, wipe and register donated laptops in three steps."))
+        f = head.font()
+        f.setPointSize(f.pointSize() + 3)
+        f.setBold(True)
+        head.setFont(f)
+        lay.addWidget(head)
+
+        def step(number, title, text, action=None):
+            box = QHBoxLayout()
+            badge = QLabel(str(number))
+            badge.setFixedSize(34, 34)
+            badge.setAlignment(Qt.AlignCenter)
+            badge.setStyleSheet(
+                "QLabel { background: #f14e00; color: white; border-radius: 17px; font-weight: bold; font-size: 15px; }"
+            )
+            box.addWidget(badge, 0, Qt.AlignTop)
+            col = QVBoxLayout()
+            col.setSpacing(4)
+            col.setContentsMargins(0, 0, 0, 0)
+            t = QLabel(title)
+            tf = t.font()
+            tf.setBold(True)
+            tf.setPointSize(tf.pointSize() + 1)
+            t.setFont(tf)
+            col.addWidget(t)
+            body = QLabel(text)
+            body.setWordWrap(True)
+            body.setFixedWidth(560)  # fixed width: correct height for the wrapped text
+            body.setTextFormat(Qt.RichText)
+            body.linkActivated.connect(self._link)
+            col.addWidget(body)
+            if action:
+                row = QHBoxLayout()
+                row.addWidget(action)
+                row.addStretch(1)
+                col.addLayout(row)
+            box.addLayout(col)
+            box.addStretch(1)
+            box.setSpacing(12)
+            lay.addLayout(box)
+
+        self._open_usb = open_usb
+        self._get_extension = get_extension
+        usb = QPushButton(_("Prepare USB Boot Device…"))
+        usb.clicked.connect(self._usb)
+        step(
+            1,
+            _("Flash and configure a USB stick with Labtix"),
+            _(
+                "Plug a USB stick into this computer and click the button. Labtix (the system the laptops start from) "
+                "and your Wi-Fi name and password are written to it. Everything on the stick is erased. "
+                "One stick is enough for any number of laptops."
+            ),
+            usb,
+        )
+        step(
+            2,
+            _("Collect laptop information and shred the data"),
+            _(
+                "Start a laptop from the stick: switch it on and press the boot menu key (often F12, F9 or Esc). "
+                "The laptop connects to this computer by itself and shows up in the list with its test results. "
+                "This computer and the laptops must be in the same Wi-Fi. "
+                "When the tests are done, select the laptop and click <b>Wipe drives…</b> to erase its disks."
+            ),
+        )
+        ext = QPushButton(_("Get browser extension…"))
+        ext.clicked.connect(get_extension)
+        step(
+            3,
+            _("Import laptop information to Labdoo.org"),
+            _(
+                "Install the Firefox extension. Then open <a href=\"{url}\">Create Dootronic</a> on platform.labdoo.org, "
+                "click the orange laptop symbol in the Firefox toolbar and pick the laptop. The form is filled in; "
+                "add a photo, check the values and save.",
+                url=DOOTRONIC_URL,
+            ),
+            ext,
+        )
+
+        bottom = QHBoxLayout()
+        self.dont_show = QCheckBox(_("Don't show this again"))
+        bottom.addWidget(self.dont_show)
+        bottom.addStretch(1)
+        start = QPushButton(_("Get started"))
+        start.setDefault(True)
+        start.clicked.connect(self.accept)
+        bottom.addWidget(start)
+        lay.addSpacing(6)
+        lay.addLayout(bottom)
+
+    def _link(self, url):
+        QDesktopServices.openUrl(QUrl(url))
+
+    def _usb(self):
+        self.accept()
+        QTimer.singleShot(0, self._open_usb)
+
+
 class CommandDialog(QDialog):
     def __init__(self, parent, count):
         super().__init__(parent)
@@ -1346,7 +1457,9 @@ class MainWindow(QMainWindow):
         self.current = None
         self.reload()
         self._update_buttons()
-        if cfg.token_generated:
+        if getattr(cfg, "show_intro", False):
+            QTimer.singleShot(300, self.show_intro)
+        elif cfg.token_generated:
             QTimer.singleShot(300, lambda: self.generate_client_config(first_start=True))
 
     def _menu(self):
@@ -1378,6 +1491,9 @@ class MainWindow(QMainWindow):
             group.addAction(a)
             lang_menu.addAction(a)
         h = self.menuBar().addMenu(_("&Help"))
+        a = QAction(_("Introduction"), self)
+        a.triggered.connect(self.show_intro)
+        h.addAction(a)
         a = QAction(_("Get browser extension…"), self)
         a.triggered.connect(self.get_extension)
         h.addAction(a)
@@ -1397,6 +1513,15 @@ class MainWindow(QMainWindow):
             )
         )
         h.addAction(a)
+
+    def show_intro(self):
+        dlg = IntroDialog(self, lambda: self.generate_client_config(first_start=self.cfg.token_generated), self.get_extension)
+        dlg.dont_show.setChecked(not getattr(self.cfg, "show_intro", True))
+        dlg.exec()
+        show = not dlg.dont_show.isChecked()
+        if show != getattr(self.cfg, "show_intro", True):
+            server_config.set_value(self.cfg.path, "show_intro", "yes" if show else "no")
+            self.cfg.show_intro = show
 
     def set_language(self, code):
         """Store the language; it applies at the next start."""

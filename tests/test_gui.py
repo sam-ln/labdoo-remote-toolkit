@@ -153,3 +153,27 @@ def test_extension_link():
     assert gui.extension_url("0.8.0") == (
         "https://github.com/sam-ln/labdoo-remote-toolkit/releases/download/v0.8.0/labdoo-rtk-firefox-0.8.0.xpi"
     )
+
+
+def test_intro_dont_show_again(app, tmp_path, monkeypatch):
+    from labdoo_rtk.server import config
+
+    path = tmp_path / "labdoo-server.ini"
+    cfg = config.load(str(path))
+    assert cfg.show_intro
+    opened = []
+    dlg = gui.IntroDialog(None, lambda: opened.append("usb"), lambda: opened.append("ext"))
+    assert "three steps" in dlg.findChildren(QtWidgets.QLabel)[0].text()
+
+    w = QtWidgets.QWidget()
+    w.cfg = cfg
+    w.generate_client_config = lambda first_start=False: opened.append("usb")
+    w.get_extension = lambda: opened.append("ext")
+
+    def fake_exec(self):
+        self.dont_show.setChecked(True)
+        return 1
+
+    monkeypatch.setattr(gui.IntroDialog, "exec", fake_exec)
+    gui.MainWindow.show_intro(w)
+    assert config.load(str(path)).show_intro is False

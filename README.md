@@ -38,6 +38,8 @@ The battery fails when the firmware reports it defect, or when it is likely defe
 - run any shell command
 - re-run checks, reboot, shut down
 
+At start an introduction explains the three steps (prepare a USB stick, check and wipe the laptops, import them to Labdoo.org) with buttons for the USB stick and the extension. "Don't show this again" turns it off; Help → Introduction opens it again.
+
 Help → "Get browser extension…" opens the Firefox extension of the same release in Firefox (or the default browser).
 
 The server and the Firefox extension are in English and German. They follow the system (browser) language; Settings → Language in the server and the language choice on the extension's options page override it. The server applies a change after a restart. The client on the laptops is English only.

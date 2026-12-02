@@ -349,4 +349,36 @@ DE = {
     "none": "keins",
     "yes": "ja",
     "no": "nein",
+    # introduction
+    "Welcome to the Labdoo Remote Toolkit": "Willkommen beim Labdoo Remote Toolkit",
+    "Check, wipe and register donated laptops in three steps.": "Gespendete Laptops in drei Schritten prüfen, löschen und erfassen.",
+    "Flash and configure a USB stick with Labtix": "USB-Stick mit Labtix beschreiben und einrichten",
+    "Plug a USB stick into this computer and click the button. Labtix (the system the laptops start from) "
+    "and your Wi-Fi name and password are written to it. Everything on the stick is erased. "
+    "One stick is enough for any number of laptops.": (
+        "Einen USB-Stick an diesen Computer stecken und auf den Knopf klicken. Labtix (das System, von dem die Laptops "
+        "starten) sowie WLAN-Name und Passwort werden darauf geschrieben. Alles auf dem Stick wird gelöscht. "
+        "Ein Stick reicht für beliebig viele Laptops."
+    ),
+    "Collect laptop information and shred the data": "Laptopdaten erfassen und Daten löschen",
+    "Start a laptop from the stick: switch it on and press the boot menu key (often F12, F9 or Esc). "
+    "The laptop connects to this computer by itself and shows up in the list with its test results. "
+    "This computer and the laptops must be in the same Wi-Fi. "
+    "When the tests are done, select the laptop and click <b>Wipe drives…</b> to erase its disks.": (
+        "Einen Laptop vom Stick starten: einschalten und die Taste für das Bootmenü drücken (oft F12, F9 oder Esc). "
+        "Der Laptop verbindet sich von selbst mit diesem Computer und erscheint mit seinen Testergebnissen in der Liste. "
+        "Dieser Computer und die Laptops müssen im selben WLAN sein. "
+        "Wenn die Tests fertig sind, den Laptop auswählen und auf <b>Laufwerke löschen…</b> klicken."
+    ),
+    "Import laptop information to Labdoo.org": "Laptopdaten in Labdoo.org übernehmen",
+    'Install the Firefox extension. Then open <a href="{url}">Create Dootronic</a> on platform.labdoo.org, '
+    "click the orange laptop symbol in the Firefox toolbar and pick the laptop. The form is filled in; "
+    "add a photo, check the values and save.": (
+        'Die Firefox-Erweiterung installieren. Dann auf platform.labdoo.org <a href="{url}">Dootronic erstellen</a> öffnen, '
+        "in der Firefox-Symbolleiste auf das orange Laptop-Symbol klicken und den Laptop wählen. Das Formular wird ausgefüllt; "
+        "ein Foto hinzufügen, die Werte prüfen und speichern."
+    ),
+    "Don't show this again": "Nicht mehr anzeigen",
+    "Get started": "Los geht's",
+    "Introduction": "Einführung",
 }

@@ -34,6 +34,7 @@ class ServerConfig:
     path: str
     token_generated: bool = False
     language: str = ""  # "", "en" or "de"; "" follows the system
+    show_intro: bool = True
 
 
 def new_token():
@@ -76,6 +77,15 @@ def set_token(path, token):
     set_value(path, "token", token)
 
 
+def _bool(value, default):
+    v = (value or "").strip().lower()
+    if v in ("yes", "true", "1", "on"):
+        return True
+    if v in ("no", "false", "0", "off"):
+        return False
+    return default
+
+
 def load(path=None):
     d = config_dir()
     path = path or os.path.join(d, CONFIG_NAME)
@@ -95,6 +105,7 @@ def load(path=None):
                 "advertise": "yes",
                 "database": default_db,
                 "language": "",
+                "show_intro": "yes",
             }
         }
     )
@@ -114,6 +125,7 @@ def load(path=None):
         path=path,
         token_generated=generated,
         language=(s.get("language") or "").strip().lower(),
+        show_intro=_bool(s.get("show_intro"), True),
     )
 
 
