@@ -1,6 +1,6 @@
 /* global browser */
 const HOST = "labdoo_rtk";
-const FORM_URL = "https://platform.labdoo.org/de/node/add/laptop";
+const FORM_URL = "https://platform.labdoo.org/node/add/laptop";
 const $ = (id) => document.getElementById(id);
 
 let tabId = null;
@@ -170,7 +170,7 @@ async function init() {
   onForm = await probe();
   $("save").disabled = !onForm;
   if (!onForm) {
-    message("Open the ", ["“Dootronic erstellen” page", FORM_URL], " first.");
+    message("Open the ", ["“Create Dootronic” page", FORM_URL], " first.");
   }
 
   let r;
