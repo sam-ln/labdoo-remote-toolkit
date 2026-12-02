@@ -90,3 +90,30 @@ def test_shred_dialog(app):
     dlg.secure.setChecked(True)
     p = dlg.params()
     assert p["pattern"] == "zeros" and p["zero_pass"] is False and p["secure_erase"] is True
+
+
+def test_usb_dialog(app, monkeypatch, tmp_path):
+    from labdoo_rtk.server import flash, stick
+
+    monkeypatch.setattr(flash, "usb_disks", lambda: [flash.Disk("/dev/sdz", -1, "Stick", 16_000_000_000)])
+    monkeypatch.setattr(stick, "discover", lambda extra=(): [stick.Target("raw-disk", "/dev/sdz", "Stick", current="")])
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path))
+    monkeypatch.setenv("APPDATA", str(tmp_path))
+
+    class C(Cfg):
+        path = str(tmp_path / "labdoo-server.ini")
+
+    d = gui.UsbDialog(None, C())
+    d.refresh_all()
+    assert d.disk_combo.count() == 1 and d.btn_flash.isEnabled()
+    assert d.list.count() == 1 and d.btn_write.isEnabled()
+    assert not d.adv.isVisibleTo(d)
+    d.adv_toggle.setChecked(True)
+    assert d.adv.isVisibleTo(d)
+
+    # a job runs in its thread and reports back
+    results = []
+    d._run(lambda progress, cancel: (progress("writing", 0.5), 42)[1], lambda r, e: results.append((r, e)), "test")
+    d.job.wait()
+    app.processEvents()
+    assert results == [(42, "")] and d.job is None

@@ -11,6 +11,7 @@ from PySide6.QtCore import (
     QObject,
     QSortFilterProxyModel,
     Qt,
+    QThread,
     QTimer,
     QUrl,
     Signal,
@@ -49,6 +50,7 @@ from PySide6.QtWidgets import (
     QPlainTextEdit,
     QProgressBar,
     QPushButton,
+    QRadioButton,
     QScrollArea,
     QSpinBox,
     QSplitter,
@@ -65,7 +67,7 @@ from PySide6.QtWidgets import (
 
 from .. import __version__
 from ..common.discovery import local_ipv4_addresses
-from . import clientconfig, present, stick
+from . import clientconfig, flash, present, stick
 from . import config as server_config
 
 COLUMNS = [
@@ -657,32 +659,87 @@ class ShredDialog(QDialog):
         }
 
 
-class StickConfigDialog(QDialog):
-    """Ask for Wi-Fi credentials and write the client config into a Labtix
-    stick or ISO file, or save it as labdoo-client.ini."""
+class Job(QThread):
+    """Runs fn(progress, cancel) in a thread. progress(phase, fraction)."""
+
+    progressed = Signal(str, float)
+    finished_with = Signal(object, str)
+
+    def __init__(self, fn):
+        super().__init__()
+        self.fn = fn
+        self.cancelled = False
+
+    def run(self):
+        try:
+            result = self.fn(lambda phase, f: self.progressed.emit(phase, -1.0 if f is None else float(f)), lambda: self.cancelled)
+            self.finished_with.emit(result, "")
+        except flash.Cancelled:
+            self.finished_with.emit(None, "Cancelled.")
+        except Exception as exc:
+            self.finished_with.emit(None, str(exc) or type(exc).__name__)
+
+
+class UsbDialog(QDialog):
+    """Prepare a Labtix USB stick: 1. flash the image, 2. write the client
+    configuration into it."""
 
     def __init__(self, parent, cfg, first_start=False):
         super().__init__(parent)
         self.cfg = cfg
         self.extra_isos = []
         self.targets = []
-        self.setWindowTitle("Configure USB stick / ISO")
-        self.resize(720, 560)
+        self.disks = []
+        self.job = None
+        self.setWindowTitle("USB stick")
+        self.resize(760, 720)
         defaults = server_config.load_client_defaults(cfg)
         lay = QVBoxLayout(self)
-        intro = (
-            "A new access token was generated for this server. Configure the\n"
-            "Labtix stick now so the laptops can connect.\n\n"
-            if first_start
-            else ""
-        )
-        lay.addWidget(
-            QLabel(
-                intro + "Plug in the Labtix USB stick (Ventoy or ISO written directly),\n"
-                "enter the Wi-Fi the laptops should use and write the configuration."
+        if first_start:
+            lay.addWidget(
+                QLabel(
+                    "A new access token was generated for this server. Prepare the\n"
+                    "Labtix stick now so the laptops can connect."
+                )
             )
-        )
 
+        # ---- step 1
+        s1 = QGroupBox("1. Flash image")
+        f1 = QFormLayout(s1)
+        self.src_release = QRadioButton(f"Download from GitHub (Labtix ISO for server {__version__})")
+        self.src_file = QRadioButton("ISO file:")
+        self.src_release.setChecked(True)
+        self.iso_path = QLineEdit()
+        self.iso_path.setPlaceholderText("Labtix_…_labdoo-rtk-….iso")
+        browse = QPushButton("Browse…")
+        file_row = QHBoxLayout()
+        file_row.addWidget(self.src_file)
+        file_row.addWidget(self.iso_path, 1)
+        file_row.addWidget(browse)
+        src = QVBoxLayout()
+        src.addWidget(self.src_release)
+        src.addLayout(file_row)
+        f1.addRow("Image:", src)
+        self.m_direct = QRadioButton("Write directly to the stick")
+        self.m_ventoy = QRadioButton("Ventoy (the stick can hold other ISOs too)")
+        self.m_direct.setChecked(True)
+        m = QVBoxLayout()
+        m.addWidget(self.m_direct)
+        m.addWidget(self.m_ventoy)
+        f1.addRow("Method:", m)
+        disk_row = QHBoxLayout()
+        self.disk_combo = QComboBox()
+        self.btn_disks = QPushButton("Refresh")
+        disk_row.addWidget(self.disk_combo, 1)
+        disk_row.addWidget(self.btn_disks)
+        f1.addRow("USB stick:", disk_row)
+        self.btn_flash = QPushButton("Flash…")
+        f1.addRow("", self.btn_flash)
+        lay.addWidget(s1)
+
+        # ---- step 2
+        s2 = QGroupBox("2. Configure client")
+        l2 = QVBoxLayout(s2)
         form = QFormLayout()
         self.ssid = QLineEdit(defaults.get("ssid", ""))
         self.ssid.setPlaceholderText("network name")
@@ -696,6 +753,30 @@ class StickConfigDialog(QDialog):
         pw_row.addWidget(self.psk, 1)
         pw_row.addWidget(show)
         form.addRow("Wi-Fi password:", pw_row)
+        l2.addLayout(form)
+        l2.addWidget(QLabel("Sticks found:"))
+        self.list = QListWidget()
+        self.list.setMinimumHeight(70)
+        l2.addWidget(self.list, 1)
+        row = QHBoxLayout()
+        self.btn_write = QPushButton("Write configuration")
+        self.btn_write.setDefault(True)
+        self.btn_refresh = QPushButton("Refresh")
+        row.addWidget(self.btn_write)
+        row.addWidget(self.btn_refresh)
+        row.addStretch(1)
+        l2.addLayout(row)
+
+        self.adv_toggle = QToolButton()
+        self.adv_toggle.setText("Advanced")
+        self.adv_toggle.setCheckable(True)
+        self.adv_toggle.setToolButtonStyle(Qt.ToolButtonTextBesideIcon)
+        self.adv_toggle.setArrowType(Qt.RightArrow)
+        self.adv_toggle.setAutoRaise(True)
+        l2.addWidget(self.adv_toggle)
+        self.adv = QWidget()
+        fa = QFormLayout(self.adv)
+        fa.setContentsMargins(16, 0, 0, 0)
         self.host = QComboBox()
         self.host.setEditable(True)
         hosts = local_ipv4_addresses() or ["192.168.1.10"]
@@ -705,61 +786,74 @@ class StickConfigDialog(QDialog):
         if defaults.get("host"):
             self.host.setCurrentText(defaults["host"])
         self.host.setToolTip("Fallback address, used if the server is not found automatically")
-        form.addRow("Server address:", self.host)
+        fa.addRow("Server address:", self.host)
         self.port = QSpinBox()
         self.port.setRange(1, 65535)
         self.port.setValue(cfg.port)
-        form.addRow("Server port:", self.port)
+        fa.addRow("Server port:", self.port)
         self.stress = QSpinBox()
         self.stress.setRange(0, 3600)
         self.stress.setValue(int(defaults.get("stress_seconds", 180)))
         self.stress.setSuffix(" s")
         self.stress.setToolTip("0 disables the stress test")
-        form.addRow("Stress test:", self.stress)
+        fa.addRow("Stress test:", self.stress)
         token = QLineEdit(cfg.token)
         token.setReadOnly(True)
-        form.addRow("Token:", token)
-        lay.addLayout(form)
+        fa.addRow("Token:", token)
+        adv_btns = QHBoxLayout()
+        self.btn_browse = QPushButton("Configure an ISO file…")
+        self.btn_save = QPushButton("Save as labdoo-client.ini…")
+        adv_btns.addWidget(self.btn_browse)
+        adv_btns.addWidget(self.btn_save)
+        adv_btns.addStretch(1)
+        fa.addRow("", adv_btns)
+        self.adv.setVisible(False)
+        l2.addWidget(self.adv)
+        lay.addWidget(s2, 1)
 
-        lay.addWidget(QLabel("Sticks and ISO files found:"))
-        self.list = QListWidget()
-        lay.addWidget(self.list, 1)
-        row = QHBoxLayout()
-        self.btn_refresh = QPushButton("Refresh")
-        self.btn_browse = QPushButton("Add ISO file…")
-        self.btn_admin = QPushButton("Restart as administrator")
-        self.btn_admin.setVisible(False)
-        row.addWidget(self.btn_refresh)
-        row.addWidget(self.btn_browse)
-        row.addWidget(self.btn_admin)
-        row.addStretch(1)
-        lay.addLayout(row)
-
+        # ---- progress / status
+        prow = QHBoxLayout()
+        self.bar = QProgressBar()
+        self.bar.setRange(0, 1000)
+        self.bar.hide()
+        self.btn_cancel = QPushButton("Cancel")
+        self.btn_cancel.hide()
+        prow.addWidget(self.bar, 1)
+        prow.addWidget(self.btn_cancel)
+        lay.addLayout(prow)
         self.status = QLabel()
         self.status.setWordWrap(True)
         lay.addWidget(self.status)
 
         bottom = QHBoxLayout()
-        self.btn_write = QPushButton("Write to selected")
-        self.btn_write.setDefault(True)
-        self.btn_save = QPushButton("Save as labdoo-client.ini…")
-        close = QPushButton("Close")
-        bottom.addWidget(self.btn_write)
-        bottom.addWidget(self.btn_save)
+        self.btn_admin = QPushButton("Restart as administrator")
+        self.btn_admin.setVisible(False)
+        bottom.addWidget(self.btn_admin)
         bottom.addStretch(1)
-        bottom.addWidget(close)
+        self.btn_close = QPushButton("Close")
+        bottom.addWidget(self.btn_close)
         lay.addLayout(bottom)
 
+        browse.clicked.connect(self.browse_flash_iso)
+        self.iso_path.textEdited.connect(lambda _: self.src_file.setChecked(True))
+        self.btn_disks.clicked.connect(self.refresh_disks)
+        self.btn_flash.clicked.connect(self.flash)
         self.btn_refresh.clicked.connect(self.refresh)
         self.btn_browse.clicked.connect(self.browse)
         self.btn_admin.clicked.connect(self.restart_admin)
         self.btn_write.clicked.connect(self.write_selected)
         self.btn_save.clicked.connect(self.save_file)
-        close.clicked.connect(self.accept)
+        self.btn_cancel.clicked.connect(self.cancel_job)
+        self.btn_close.clicked.connect(self.accept)
+        self.adv_toggle.toggled.connect(self._toggle_advanced)
         self.list.currentRowChanged.connect(lambda _: self._update_buttons())
-        QTimer.singleShot(0, self.refresh)
+        QTimer.singleShot(0, self.refresh_all)
 
     # -- helpers
+
+    def _toggle_advanced(self, on):
+        self.adv.setVisible(on)
+        self.adv_toggle.setArrowType(Qt.DownArrow if on else Qt.RightArrow)
 
     def _message(self, text, error=False):
         self.status.setStyleSheet("color: #c62828;" if error else "color: #2e7d32;")
@@ -780,14 +874,164 @@ class StickConfigDialog(QDialog):
         )
 
     def _update_buttons(self):
+        busy = self.job is not None
         t = self._selected()
-        self.btn_write.setEnabled(t is not None and t.usable)
+        self.btn_write.setEnabled(not busy and t is not None and t.usable)
+        self.btn_flash.setEnabled(not busy and bool(self.disks))
+        for b in (self.btn_disks, self.btn_refresh, self.btn_browse, self.btn_save, self.btn_close):
+            b.setEnabled(not busy)
 
     def _selected(self):
         row = self.list.currentRow()
         return self.targets[row] if 0 <= row < len(self.targets) else None
 
-    # -- actions
+    def _set_busy(self, on):
+        self.bar.setVisible(on)
+        self.btn_cancel.setVisible(on)
+        self._update_buttons()
+
+    def _update_admin(self):
+        needs = any(t.error and "administrator" in t.error for t in self.targets) or (
+            stick.IS_WINDOWS and bool(self.disks)
+        )
+        self.btn_admin.setVisible(needs and stick.IS_WINDOWS and not stick.is_admin())
+
+    def closeEvent(self, event):
+        if self.job is not None:
+            event.ignore()
+            return
+        super().closeEvent(event)
+
+    def reject(self):
+        if self.job is None:
+            super().reject()
+
+    # -- step 1
+
+    def refresh_all(self):
+        self.refresh_disks()
+        self.refresh()
+
+    def refresh_disks(self):
+        QGuiApplication.setOverrideCursor(Qt.WaitCursor)
+        try:
+            self.disks = flash.usb_disks()
+        finally:
+            QGuiApplication.restoreOverrideCursor()
+        self.disk_combo.clear()
+        for d in self.disks:
+            self.disk_combo.addItem(d.describe())
+        if not self.disks:
+            self.disk_combo.addItem("no USB stick found - plug one in and press Refresh")
+        self._update_admin()
+        self._update_buttons()
+
+    def browse_flash_iso(self):
+        path, _ = QFileDialog.getOpenFileName(self, "Labtix ISO", "", "ISO image (*.iso)")
+        if path:
+            self.iso_path.setText(path)
+            self.src_file.setChecked(True)
+
+    def flash(self):
+        i = self.disk_combo.currentIndex()
+        if not (0 <= i < len(self.disks)):
+            return
+        disk = self.disks[i]
+        iso = None
+        if self.src_file.isChecked():
+            iso = self.iso_path.text().strip()
+            if not os.path.isfile(iso):
+                self._message("Select an ISO file first.", error=True)
+                return
+        ventoy = self.m_ventoy.isChecked()
+        if not stick.is_admin():
+            self._message(
+                "Writing a USB stick needs administrator rights. Use \"Restart as administrator\"."
+                if stick.IS_WINDOWS
+                else "Writing a USB stick needs root. Start the server with sudo.",
+                error=True,
+            )
+            self.btn_admin.setVisible(stick.IS_WINDOWS)
+            return
+        text = (
+            f"All data on this device will be erased:\n\n    {disk.describe()}\n\n"
+            "Everything on it is lost and cannot be recovered."
+        )
+        if disk.looks_like_hdd:
+            text += "\n\nThis device is larger than 256 GB. Make sure it is not an external hard disk with data you need."
+        box = QMessageBox(QMessageBox.Warning, "Erase USB stick", text, QMessageBox.Yes | QMessageBox.Cancel, self)
+        box.button(QMessageBox.Yes).setText("Erase and flash")
+        box.setDefaultButton(QMessageBox.Cancel)
+        if box.exec() != QMessageBox.Yes:
+            return
+        if ventoy and not flash.ventoy_cached():
+            if QMessageBox.question(
+                self,
+                "Download Ventoy",
+                "Ventoy is not part of this program. Clicking OK downloads the latest\n"
+                "Ventoy release from github.com/ventoy/Ventoy (about 20 MB) and keeps it in\n"
+                f"{os.path.join(server_config.config_dir(), 'ventoy')}",
+                QMessageBox.Ok | QMessageBox.Cancel,
+            ) != QMessageBox.Ok:
+                return
+
+        def work(progress, cancel):
+            path = iso
+            if path is None:
+                path = flash.download_release_iso(lambda f: progress("downloading image", f), cancel)
+            if ventoy:
+                tool = flash.ventoy_cached() or flash.fetch_ventoy(lambda f: progress("downloading Ventoy", f), cancel)
+                return flash.ventoy_flash(tool, path, disk, progress, cancel)
+            flash.write_image(path, disk, progress, cancel)
+            return None
+
+        self._run(work, self._flash_done, f"Flashing {disk.describe()}")
+
+    def _flash_done(self, result, error):
+        if error:
+            self._message(f"Flashing failed: {error}", error=True)
+            return
+        if result and not stick.IS_WINDOWS:
+            self.extra_isos.append(result)
+        self.refresh_all()
+        self._message("The stick is flashed. Now write the configuration (step 2).")
+
+    # -- jobs
+
+    def _run(self, fn, done, title):
+        self.job = Job(fn)
+        self.job.progressed.connect(self._progress)
+        self.job.finished_with.connect(lambda r, e: self._job_done(done, r, e))
+        self.bar.setRange(0, 0)
+        self.status.setStyleSheet("")
+        self.status.setText(title + " …")
+        self._title = title
+        self._set_busy(True)
+        self.job.start()
+
+    def _progress(self, phase, f):
+        if f < 0:
+            self.bar.setRange(0, 0)
+            self.bar.setFormat(phase)
+        else:
+            self.bar.setRange(0, 1000)
+            self.bar.setValue(int(f * 1000))
+            self.bar.setFormat(f"{phase} %p%")
+        self.status.setStyleSheet("")
+        self.status.setText(f"{self._title}: {phase}")
+
+    def _job_done(self, done, result, error):
+        self.job.wait()
+        self.job = None
+        self._set_busy(False)
+        done(result, error)
+
+    def cancel_job(self):
+        if self.job is not None:
+            self.job.cancelled = True
+            self.status.setText("Cancelling …")
+
+    # -- step 2
 
     def refresh(self):
         QGuiApplication.setOverrideCursor(Qt.WaitCursor)
@@ -804,14 +1048,11 @@ class StickConfigDialog(QDialog):
         usable = [i for i, t in enumerate(self.targets) if t.usable]
         if usable:
             self.list.setCurrentRow(usable[0])
-        needs_admin = any(t.error and "administrator" in t.error for t in self.targets)
-        self.btn_admin.setVisible(needs_admin and not stick.is_admin())
+        self._update_admin()
         if not self.targets:
-            self._message(
-                "No Labtix stick or ISO found. Plug in the stick and press Refresh, or add an ISO file.", error=True
-            )
-        else:
-            self.status.clear()
+            self.list.addItem("No Labtix stick found. Flash one in step 1, or plug in a prepared stick and press Refresh.")
+            self.list.item(0).setForeground(QBrush(GREY))
+            self.list.item(0).setFlags(Qt.NoItemFlags)
         self._update_buttons()
 
     def browse(self):
@@ -928,7 +1169,7 @@ class MainWindow(QMainWindow):
         ll.setContentsMargins(0, 0, 0, 0)
         top = QHBoxLayout()
         top.addWidget(self.filter, 1)
-        self.btn_clientcfg = QPushButton("Configure USB stick…")
+        self.btn_clientcfg = QPushButton("USB stick…")
         self.btn_clientcfg.clicked.connect(lambda: self.generate_client_config())
         top.addWidget(self.btn_clientcfg)
         ll.addLayout(top)
@@ -981,7 +1222,7 @@ class MainWindow(QMainWindow):
 
     def _menu(self):
         m = self.menuBar().addMenu("&File")
-        a = QAction("Configure USB stick / ISO…", self)
+        a = QAction("USB stick…", self)
         a.setShortcut(QKeySequence("Ctrl+G"))
         a.triggered.connect(self.generate_client_config)
         m.addAction(a)
@@ -989,7 +1230,7 @@ class MainWindow(QMainWindow):
         a.setShortcut(QKeySequence("Ctrl+E"))
         a.triggered.connect(self.export_csv)
         m.addAction(a)
-        a = QAction("Open config folder", self)
+        a = QAction("Open data folder", self)
         a.triggered.connect(lambda: QDesktopServices.openUrl(QUrl.fromLocalFile(os.path.dirname(self.cfg.path))))
         m.addAction(a)
         m.addSeparator()
@@ -1167,7 +1408,7 @@ class MainWindow(QMainWindow):
         self.show_detail(None)
 
     def generate_client_config(self, first_start=False):
-        dlg = StickConfigDialog(self, self.cfg, first_start)
+        dlg = UsbDialog(self, self.cfg, first_start)
         dlg.exec()
 
     def export_csv(self):
