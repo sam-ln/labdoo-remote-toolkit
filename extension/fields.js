@@ -1,4 +1,4 @@
-// Fields of the Labdoo "Dootronic" form.
+// Fields of the Labdoo "Create Dootronic" form (labels as on the English site).
 //
 // type: text | textarea | select | checkbox | ac (search field where a
 // result has to be picked). multi: the field can hold several values,
@@ -6,17 +6,17 @@
 
 // eslint-disable-next-line no-unused-vars
 var LRTK_DATA_FIELDS = [
-  { key: "model", label: "Modell", type: "text", id: "edit-field-model-und-0-value" },
-  { key: "serial", label: "Seriennummer", type: "text", id: "edit-field-serial-number-und-0-value" },
-  { key: "device_type", label: "Gerätetyp", type: "select", id: "edit-field-device-type-und" },
-  { key: "cpu_mhz", label: "CPU Taktung", type: "text", id: "edit-field-cpu-und-0-value" },
-  { key: "cores", label: "Anzahl Kerne", type: "select", id: "edit-field-cpu-type-und" },
-  { key: "ram_mb", label: "RAM", type: "text", id: "edit-field-memory-und-0-value" },
-  { key: "hdd_gb", label: "Festplatte", type: "text", id: "edit-field-hard-drive-und-0-value" },
-  { key: "battery_minutes", label: "Batterielaufzeit", type: "text", id: "edit-field-battery-duration-und-0-value" },
-  { key: "volts", label: "Volt", type: "text", id: "edit-field-volts-und-0-value" },
-  { key: "amp_hours", label: "Amp-Stunden", type: "text", id: "edit-field-amp-hours-und-0-value" },
-  { key: "os", label: "Aktuelles Betriebssystem", type: "text", id: "edit-field-current-operating-system-und-0-value", always: true },
+  { key: "model", label: "Model", type: "text", id: "edit-field-model-und-0-value" },
+  { key: "serial", label: "Serial number", type: "text", id: "edit-field-serial-number-und-0-value" },
+  { key: "device_type", label: "Device type", type: "select", id: "edit-field-device-type-und" },
+  { key: "cpu_mhz", label: "CPU speed", type: "text", id: "edit-field-cpu-und-0-value" },
+  { key: "cores", label: "Number of cores", type: "select", id: "edit-field-cpu-type-und" },
+  { key: "ram_mb", label: "Memory", type: "text", id: "edit-field-memory-und-0-value" },
+  { key: "hdd_gb", label: "Hard drive", type: "text", id: "edit-field-hard-drive-und-0-value" },
+  { key: "battery_minutes", label: "Battery duration", type: "text", id: "edit-field-battery-duration-und-0-value" },
+  { key: "volts", label: "Volts", type: "text", id: "edit-field-volts-und-0-value" },
+  { key: "amp_hours", label: "Amp hours", type: "text", id: "edit-field-amp-hours-und-0-value" },
+  { key: "os", label: "Current operating system", type: "text", id: "edit-field-current-operating-system-und-0-value", always: true },
 ];
 
 // Fields that take a default value. Order is the fill order: status
@@ -25,29 +25,29 @@ var LRTK_DATA_FIELDS = [
 // eslint-disable-next-line no-unused-vars
 var LRTK_DEFAULT_FIELDS = [
   { key: "status", label: "Status", type: "select", id: "edit-field-status-und", choices: "status" },
-  { key: "hub", label: "Ursprungsgruppe", type: "ac", field: "hub-laptop", multi: true },
+  { key: "hub", label: "Source hub", type: "ac", field: "hub-laptop", multi: true },
   { key: "manager", label: "Manager", type: "ac", field: "manager", multi: true },
-  { key: "editors", label: "Weitere Manager (Änderungen auch durch)", type: "ac", field: "additional-editors", multi: true },
-  { key: "tagger", label: "Datenerfasser", type: "ac", field: "tagger" },
-  { key: "destination", label: "Zielort Edoovillage", type: "ac", field: "edoovillage-destination" },
-  { key: "street", label: "Straße", type: "text", id: "edit-locations-0-street" },
-  { key: "additional", label: "Zusatz", type: "text", id: "edit-locations-0-additional" },
-  { key: "postal_code", label: "Postleitzahl", type: "text", id: "edit-locations-0-postal-code" },
-  { key: "city", label: "Ort", type: "text", id: "edit-locations-0-city" },
-  { key: "country", label: "Land", type: "select", id: "edit-locations-0-country", choices: "country" },
-  { key: "province", label: "Bundesland", type: "select", id: "edit-locations-0-province", waitOptions: true },
-  { key: "latitude", label: "Breitengrad", type: "text", id: "gmap-auto1map-locpick_latitude0" },
-  { key: "longitude", label: "Längengrad", type: "text", id: "gmap-auto1map-locpick_longitude0" },
-  { key: "keyboard", label: "Tastatur (Ursprungsland)", type: "select", id: "edit-field-keyboard-und", choices: "keyboard" },
+  { key: "editors", label: "Additional editors", type: "ac", field: "additional-editors", multi: true },
+  { key: "tagger", label: "Tagger", type: "ac", field: "tagger" },
+  { key: "destination", label: "Edoovillage destination", type: "ac", field: "edoovillage-destination" },
+  { key: "street", label: "Street", type: "text", id: "edit-locations-0-street" },
+  { key: "additional", label: "Additional", type: "text", id: "edit-locations-0-additional" },
+  { key: "postal_code", label: "Postal code", type: "text", id: "edit-locations-0-postal-code" },
+  { key: "city", label: "City", type: "text", id: "edit-locations-0-city" },
+  { key: "country", label: "Country", type: "select", id: "edit-locations-0-country", choices: "country" },
+  { key: "province", label: "State/Province", type: "select", id: "edit-locations-0-province", waitOptions: true },
+  { key: "latitude", label: "Latitude", type: "text", id: "gmap-auto1map-locpick_latitude0" },
+  { key: "longitude", label: "Longitude", type: "text", id: "gmap-auto1map-locpick_longitude0" },
+  { key: "keyboard", label: "Keyboard (country of origin)", type: "select", id: "edit-field-keyboard-und", choices: "keyboard" },
   { key: "keyboard_layout", label: "Keyboard (layout)", type: "text", id: "edit-field-keyboard-type-und-0-value" },
-  { key: "weight", label: "Gewicht (kg)", type: "text", id: "edit-field-dooject-weight-und-0-value" },
-  { key: "dootrips", label: "Zugeordneter Dootrip", type: "ac", field: "dootrips", multi: true },
-  { key: "emails", label: "Weitere E-Mails zur Benachrichtigung", type: "text", field: "additional-notification-em", suffix: "email", multi: true },
-  { key: "followers", label: "Weitere Follower", type: "ac", field: "additional-followers", multi: true },
-  { key: "additional_notes", label: "Weitere Notizen", type: "textarea", id: "edit-field-additional-notes-und-0-value" },
+  { key: "weight", label: "Weight", type: "text", id: "edit-field-dooject-weight-und-0-value" },
+  { key: "dootrips", label: "Dootrips assigned to this dootronic", type: "ac", field: "dootrips", multi: true },
+  { key: "emails", label: "Additional notification emails", type: "text", field: "additional-notification-em", suffix: "email", multi: true },
+  { key: "followers", label: "Additional followers", type: "ac", field: "additional-followers", multi: true },
+  { key: "additional_notes", label: "Additional notes", type: "textarea", id: "edit-field-additional-notes-und-0-value" },
   { key: "technical_notes", label: "Technical notes", type: "textarea", id: "edit-field-technical-notes-und-0-value" },
   { key: "pick_me_up", label: "Pick me up", type: "checkbox", id: "edit-field-pick-me-up-und" },
-  { key: "log", label: "Protokollnachricht der Version", type: "textarea", id: "edit-log" },
+  { key: "log", label: "Revision log message", type: "textarea", id: "edit-log" },
 ];
 
 // eslint-disable-next-line no-unused-vars

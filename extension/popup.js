@@ -1,6 +1,6 @@
 /* global browser */
 const HOST = "labdoo_rtk";
-const FORM_URL = "https://platform.labdoo.org/node/add/laptop";
+const FORM_URL = "https://platform.labdoo.org/de/node/add/laptop";
 const $ = (id) => document.getElementById(id);
 
 let tabId = null;
