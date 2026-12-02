@@ -136,3 +136,17 @@ def test_register_copies_bundled_host(tmp_path, monkeypatch):
     host = json.loads(open(path).read())["path"]
     assert host == str(tmp_path / "ff" / f"{firefox.HOST_EXE}-{__version__}")
     assert open(host, "rb").read() == b"host" and os.access(host, os.X_OK)
+
+
+def test_defect_battery_gives_zero():
+    r = copy.deepcopy(SAMPLE)
+    b = r["battery"]["batteries"][0]
+    b["full_wh"] = 4.2  # strong sign: very low capacity
+    v = firefox.form_values({"serial": "X", "report": r})
+    assert v["battery_minutes"] == "0" and v["amp_hours"] == "0"
+    assert v["volts"] == "15.3"  # voltage stays
+
+    r = copy.deepcopy(SAMPLE)
+    r["battery"]["batteries"][0].update(reported_defect=True, defect_reasons=["health below 30 %"])
+    v = firefox.form_values({"serial": "X", "report": r})
+    assert v["battery_minutes"] == "0" and v["amp_hours"] == "0"

@@ -87,7 +87,7 @@ Everything the laptops report is kept in `devices.sqlite3` in the app data folde
 
 The extension copies a laptop's data into the "Dootronic erstellen" form on platform.labdoo.org. Open the form, click the toolbar button and pick the laptop from the list.
 
-It fills Modell, Seriennummer, Gerätetyp, CPU Taktung, Anzahl Kerne, RAM, Festplatte, Batterielaufzeit (the server's runtime estimate), Volt and Amp-Stunden. For a wiped laptop, Aktuelles Betriebssystem is set to `none` and "Data has been securely wiped." is added to the Technical notes; otherwise Aktuelles Betriebssystem stays empty.
+It fills Modell, Seriennummer, Gerätetyp, CPU Taktung, Anzahl Kerne, RAM, Festplatte, Batterielaufzeit (the server's runtime estimate), Volt and Amp-Stunden. A battery the server marks as defect or likely defect is entered with 0 minutes and 0 mAh. For a wiped laptop, Aktuelles Betriebssystem is set to `none` and "Data has been securely wiped." is added to the Technical notes; otherwise Aktuelles Betriebssystem stays empty.
 
 Every other field except the photo can have a default value (Add-ons > Labdoo RTK > Options). The quickest way to set them is to fill one form by hand and press "Save form as defaults" in the toolbar popup. For search fields like Ursprungsgruppe, Manager or "Änderungen auch durch", the extension types the name, waits for the results and picks the matching entry, so the field ends up as `Name (id)`. If there is no result or more than one match, the field is marked in the summary and has to be picked by hand.
 
