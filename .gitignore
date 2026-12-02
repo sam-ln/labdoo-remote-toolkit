@@ -8,3 +8,4 @@ dist/
 venv/
 *.spec
 *.sqlite3
+node_modules/

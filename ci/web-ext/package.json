@@ -1,0 +1,8 @@
+{
+  "name": "labdoo-rtk-web-ext",
+  "private": true,
+  "description": "web-ext for linting and signing the Firefox extension in CI, pinned with package-lock.json",
+  "dependencies": {
+    "web-ext": "8.10.0"
+  }
+}
