@@ -78,15 +78,9 @@ The ISO contains a fixed-size file `/boot/labdoo-rtk/client.ini`. The server ove
 2. `labdoo-client.ini` on the Ventoy or FAT partition of the stick ("Save as labdoo-client.ini" in the server)
 3. `/etc/labdoo-rtk/labdoo-client.ini`
 
-### Data for other programs
+### Data
 
-Everything the laptops report is kept in the app data folder (`%APPDATA%\LabdooRTK\`, Linux: `~/.config/labdoo-rtk/`):
-
-- `devices\<serial>.json`: one file per laptop, rewritten on every change. Contains the raw report, the test results, status, IP and dates. Files are replaced atomically, so readers never see a half written file.
-- `devices.sqlite3`: the same data plus the command history (WAL mode, can be read while the server runs).
-- `images\` and `ventoy\`: downloaded ISOs and Ventoy.
-
-`export_dir` in `labdoo-server.ini` moves the JSON folder; empty turns it off. File > "Open data folder" opens the folder.
+Everything the laptops report is kept in `devices.sqlite3` in the app data folder (`%APPDATA%\LabdooRTK\`, Linux: `~/.config/labdoo-rtk/`), together with the command history. The database uses WAL mode, so other programs can read it while the server runs. Downloaded ISOs and Ventoy are kept in `images\` and `ventoy\` there. File > "Open data folder" opens the folder.
 
 ### Log on the laptop
 
