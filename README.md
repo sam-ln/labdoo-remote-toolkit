@@ -23,7 +23,7 @@ The list shows serial, model and status. The status says how many tests passed (
 Clicking a laptop shows two tabs:
 
 - Information: device and hardware. Rows with an arrow expand on click (CPU name and threads, RAM modules, battery details, the single drives). Hovering a value shows a copy button.
-- Tests: drives (SMART), battery, Wi-Fi, Bluetooth, stress test, each with a check mark or a red X. Click a test for its details. Bluetooth does not count when the laptop has no adapter.
+- Tests: drives (SMART), battery, Wi-Fi, Bluetooth, stress test, each with a check mark or a red X. Click a test for its details. Bluetooth does not count when the laptop has no adapter. It fails when Bluetooth hardware is found but has no driver or firmware, or is switched off; the details list the USB IDs and kernel messages.
 
 The battery fails when the firmware reports it defect, or when it is likely defect: less than 10 Wh full capacity, or no charge increase after 5 minutes on AC, or two of these: 100 % health, health not reported, 0 cycles, charging at 0 %. All laptops are used, so a battery that reports itself as new is suspicious.
 
@@ -113,7 +113,9 @@ The client uses connman for Wi-Fi and never starts its own wpa_supplicant.
 
 ## Labtix ISO build
 
-`packaging/labtix/build-iso.sh` takes the Labtix ISO from the Labdoo FTP (https://ftp.labdoo.org/download/install-disk/Labtix/), adds the client, bluez and nvme-cli, the empty configuration file, and a default boot entry that boots with `toram` after 5 seconds.
+`packaging/labtix/build-iso.sh` takes the Labtix ISO from the Labdoo FTP (https://ftp.labdoo.org/download/install-disk/Labtix/), adds the client, bluez, nvme-cli and the Atheros/Qualcomm firmware, the empty configuration file, and a default boot entry that boots with `toram` after 5 seconds.
+
+Only redistributable packages from Debian go into the image. Labtix already has firmware for most Wi-Fi and Bluetooth chips; `firmware-atheros` (Debian non-free-firmware) adds the missing Atheros/Qualcomm one. Broadcom's `wl` driver is not shipped as a built module: the image has the source (from Labtix) and the kernel headers, and the client builds `wl` with DKMS on the laptop when it finds a Broadcom card (a few seconds to a minute).
 
 ```
 sudo packaging/labtix/build-iso.sh Labtix_3.01.iso labdoo-rtk-client-0.5.0-linux-x86_64.tar.gz Labtix_3.01_labdoo-rtk.iso [labdoo-client.ini]
