@@ -61,10 +61,21 @@ def fmt_time(ts):
     return time.strftime("%Y-%m-%d %H:%M", time.localtime(ts))
 
 
+def _pairs(items):
+    """(label, value) or (label, value, {"bold": True}) -> (label, text, bold)."""
+    out = []
+    for item in items or []:
+        k, v = item[0], item[1]
+        if v not in (None, ""):
+            out.append((k, str(v), bool(len(item) > 2 and item[2].get("bold"))))
+    return out
+
+
 def row(label, value, children=None):
     """One line in the information tab. children are (label, value) pairs
-    shown when the row is expanded."""
-    kids = [(k, str(v)) for k, v in (children or []) if v not in (None, "")]
+    shown when the row is expanded; a third element {"bold": True}
+    highlights the value."""
+    kids = _pairs(children)
     return {"label": label, "value": None if value in (None, "") else str(value), "children": kids}
 
 
@@ -90,7 +101,7 @@ def _test(key, name, state, summary, details=()):
         "name": name,
         "state": state,
         "summary": summary,
-        "details": [(k, str(v)) for k, v in details if v not in (None, "")],
+        "details": _pairs(details),
     }
 
 
@@ -150,43 +161,29 @@ def _drives_test(dev, online):
     return _test("drives", name, worst, summary, details)
 
 
-# Output voltage of the usual power adapter per brand, for laptops whose
-# adapter does not report it (every barrel-plug charger). Most models of a
-# brand use the same voltage; the label on the adapter has the exact value.
-TYPICAL_ADAPTER_VOLTS = (
-    ("lenovo", 20.0),
-    ("hewlett", 19.5),
-    ("hp", 19.5),
-    ("dell", 19.5),
-    ("sony", 19.5),
-    ("msi", 19.5),
-    ("micro-star", 19.5),
-    ("acer", 19.0),
-    ("asus", 19.0),
-    ("toshiba", 19.0),
-    ("dynabook", 19.0),
-    ("fujitsu", 19.0),
-    ("samsung", 19.0),
-    ("medion", 19.0),
-    ("gigabyte", 19.0),
-    ("clevo", 19.0),
-    ("panasonic", 15.6),
-    ("microsoft", 15.0),
-)
+def battery_voltages(b):
+    """(design, highest measured) voltage of a battery, None where unknown.
+    Older clients report only the current voltage."""
+    return b.get("voltage_design_v"), b.get("voltage_max_v") or b.get("voltage_now_v")
 
 
-def adapter_voltage(report):
-    """(volts, basis) of the laptop's power adapter: measured on USB-C
-    chargers, otherwise the typical value for the brand. (None, None) if
-    unknown."""
-    v = (report.get("battery") or {}).get("adapter_voltage_v")
-    if isinstance(v, (int, float)) and v > 0:
-        return float(v), _("reported by the USB-C adapter")
-    vendor = ((report.get("system") or {}).get("vendor") or "").lower()
-    for name, volts in TYPICAL_ADAPTER_VOLTS:
-        if vendor.startswith(name):
-            return volts, _("typical for this brand, check the adapter label")
-    return None, None
+def labdoo_volts(report):
+    """The battery voltage for the Labdoo form: the higher of design and
+    highest measured voltage, or None."""
+    b = primary_battery(report) or {}
+    values = [v for v in battery_voltages(b) if isinstance(v, (int, float)) and v > 0]
+    return max(values) if values else None
+
+
+def _voltage_rows(b, prefix=""):
+    """Design and highest measured voltage; the higher one is highlighted."""
+    design, measured = battery_voltages(b)
+    higher = max((v for v in (design, measured) if v), default=None)
+    out = []
+    for label, v in ((_("Design voltage"), design), (_("Highest measured voltage"), measured)):
+        if v:
+            out.append((prefix + label, f"{v:g} V", {"bold": v == higher and design != measured}))
+    return out
 
 
 def battery_reason(text):
@@ -248,9 +245,8 @@ def _battery_test(dev, online):
             ),
             (p + _("Firmware health"), b.get("health")),
         ]
+        details += _voltage_rows(b, p)
     details.append((_("AC connected"), _yn(info.get("ac_online"))))
-    volts, basis = adapter_voltage(r)
-    details.append((_("Adapter voltage"), f"{volts:g} V ({basis})" if volts else None))
     return _test("battery", name, state, "; ".join(summaries), details)
 
 
@@ -591,8 +587,9 @@ def info_sections(dev, online, progress=None):
                 [
                     (_("Design capacity"), _v(b.get("design_mah"), " mAh")),
                     (_("Energy full"), _v(b.get("full_wh"), " Wh")),
-                    (_("Voltage now"), _v(b.get("voltage_now_v"), " V")),
-                    (_("Design voltage"), _v(b.get("voltage_design_v"), " V")),
+                ]
+                + _voltage_rows(b)
+                + [
                     (_("Power draw"), _v(b.get("power_now_w"), " W")),
                     (_("Charge"), _v(b.get("charge_percent"), " %")),
                     (_("Status"), b.get("status")),
@@ -604,9 +601,6 @@ def info_sections(dev, online, progress=None):
         )
     if "battery" in r and not bats and batinfo.get("installed") is False:
         hardware.append(row(_("Battery"), _("none")))
-    volts, basis = adapter_voltage(r)
-    if volts:
-        hardware.append(row(_("Power adapter"), f"{volts:g} V", [(_("Source"), basis)]))
 
     st = r.get("storage") or {}
     if st:
@@ -654,13 +648,13 @@ def as_text(dev, online):
         lines.append(f"[{title}]")
         for x in rows:
             lines.append(f"{x['label']}: {x['value']}")
-            for k, v in x["children"]:
+            for k, v, *_bold in x["children"]:
                 lines.append(f"  {k}: {v}")
         lines.append("")
     lines.append("[" + _("Tests") + "]")
     for t in tests(dev, online):
         lines.append(f"{t['name']}: {_(STATE_MARK[t['state']])} - {t['summary']}")
-        for k, v in t["details"]:
+        for k, v, *_bold in t["details"]:
             lines.append(f"  {k}: {v}")
     incidents = (dev.get("report") or {}).get("incidents") or []
     if incidents:

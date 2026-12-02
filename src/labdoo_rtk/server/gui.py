@@ -261,7 +261,7 @@ class ValueLine(QWidget):
     copied = Signal(str)
     clicked = Signal()
 
-    def __init__(self, label, value, indent=0, mark=None, mark_color=None, bold=False, value_color=None):
+    def __init__(self, label, value, indent=0, mark=None, mark_color=None, bold=False, value_color=None, value_bold=False):
         super().__init__()
         self.value = value
         lay = QHBoxLayout(self)
@@ -292,6 +292,10 @@ class ValueLine(QWidget):
         self.val.setTextInteractionFlags(Qt.TextSelectableByMouse)
         if value_color is not None:
             self.val.setStyleSheet(f"color: {value_color.name()};")
+        if value_bold:
+            f = self.val.font()
+            f.setBold(True)
+            self.val.setFont(f)
         lay.addWidget(self.val, 1)
         self.copy = QToolButton()
         self.copy.setText(_("Copy"))
@@ -519,7 +523,7 @@ class DetailPanel(QWidget):
             for r in rows:
                 key = f"info:{title}:{r['label']}"
                 head = self._line(r["label"], r["value"])
-                kids = [self._line(k, v, indent=16) for k, v in r["children"]]
+                kids = [self._line(k, v, indent=16, value_bold=bold) for k, v, bold in r["children"]]
                 er = ExpandableRow(key, head, kids, key in self.expanded)
                 er.toggled.connect(self._on_toggle)
                 bl.addWidget(er)
@@ -549,7 +553,7 @@ class DetailPanel(QWidget):
                 bold=True,
                 value_color=color if t["state"] in (present.FAIL, present.WARN) else None,
             )
-            kids = [self._line(k, v, indent=40) for k, v in t["details"]]
+            kids = [self._line(k, v, indent=40, value_bold=bold) for k, v, bold in t["details"]]
             er = ExpandableRow(key, line, kids, key in self.expanded)
             er.toggled.connect(self._on_toggle)
             frame = QFrame()

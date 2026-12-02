@@ -12,7 +12,7 @@ const [EXT, OUT, OPTIONS_OUT] = process.argv.slice(2);
     const results = [
       ok('Model', 'Lenovo ThinkPad T470 (20HD0001GE)'), ok('Serial number', 'PF0KX3LM'), ok('Device type', 'Laptop'),
       ok('CPU speed', '3500'), ok('Number of cores', '2'), ok('Memory', '8192'), ok('Hard drive', '256'),
-      ok('Battery duration', '254'), ok('Volts', '20'), ok('Amp hours', '3720'), ok('Current operating system', 'none'),
+      ok('Battery duration', '254'), ok('Volts', '16.2'), ok('Amp hours', '3720'), ok('Current operating system', 'none'),
       ok('Status', '[S2] Passed quality assurance'), ok('Source hub', 'Labdoo Hub Example (1234)'), ok('Manager', 'Jane Doe (4321)'),
       ok('City', 'Stuttgart'), ok('Country', 'Germany'), ok('Technical notes', 'Data has been securely wiped.'),
     ];

@@ -66,7 +66,7 @@ def test_client_version_row():
     r["client_version"] = "0.1.0"
     def details(r):
         rows = {x["label"]: x for _, rs in present.info_sections(_dev(r), True) for x in rs}
-        return dict(rows["Details"]["children"])
+        return {k: v for k, v, *_b in rows["Details"]["children"]}
 
     assert "outdated" in details(r)["Client version"]
     r["client_version"] = __version__

@@ -98,8 +98,8 @@ def form_values(dev):
         "ram_mb": _num(mem.get("installed_mb")),
         "hdd_gb": _num(disk_bytes / 1e9) if disk_bytes else "",
         "battery_minutes": "0" if bat_defect else _num(runtime_h * 60) if runtime_h else "",
-        # the voltage the laptop needs from its power adapter, not the battery's
-        "volts": _num(present.adapter_voltage(r)[0], 1) if device_type(r) == "laptop" else "",
+        # the higher of the battery's design and highest measured voltage
+        "volts": _num(present.labdoo_volts(r), 1),
         "amp_hours": "0" if bat_defect else _num(bat.get("full_mah")),
         "os": "none" if wiped else "",
         "technical_note": WIPED_NOTE if wiped else "",

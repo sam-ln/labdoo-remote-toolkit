@@ -99,7 +99,7 @@ Select several laptops with Ctrl or Shift to send a command to all of them.
 
 The Information tab shows the device and its hardware. Rows with an arrow open on click: the model's product number and BIOS, CPU name and threads, each RAM module, battery details, each drive, and under **Details** the IP address, the date it was added and the client version. Hover any value and click **Copy** to copy it; **Copy all** copies everything as text, **Copy JSON** the raw data.
 
-The **power adapter** voltage comes from USB-C chargers. For other adapters it is the usual value for the brand (for example 19.5 V for HP); check the label on the adapter.
+Under **Battery** you find the battery's **design voltage** and the **highest voltage measured** since the laptop started (it rises while the battery charges). The higher of the two is shown in bold and goes into the Labdoo form.
 
 ### Tests
 
@@ -163,7 +163,7 @@ In the server, click **Help → Get browser extension…**. Firefox opens the do
 
 ![Extension popup after filling the form](extension.png)
 
-From the laptop it fills: Model, Serial number, Device type, CPU speed, Number of cores, Memory, Hard drive, Battery duration, Volts and Amp hours. A defect battery is entered as 0 minutes and 0 mAh. For a wiped laptop, Current operating system is set to `none` and "Data has been securely wiped." is added to the Technical notes.
+From the laptop it fills: Model, Serial number, Device type, CPU speed, Number of cores, Memory, Hard drive, Battery duration, Volts (the higher of the battery's design and highest measured voltage) and Amp hours. A defect battery is entered as 0 minutes and 0 mAh. For a wiped laptop, Current operating system is set to `none` and "Data has been securely wiped." is added to the Technical notes.
 
 ### Default values
 

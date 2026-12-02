@@ -38,18 +38,18 @@ def test_present_info_and_tests():
     device = secs["Device"]
     assert "Keyboard layout" not in device and "Hostname" not in device
     assert device["Manufacturing year"]["value"] == "2017"
-    assert "Date added" in dict(device["Details"]["children"]) and "IP address" not in device
+    assert "Date added" in {k for k, *_r in device["Details"]["children"]} and "IP address" not in device
     hw = secs["Hardware"]
     assert hw["CPU"]["value"] == "Intel Core i5-7200U (7th gen), 2 cores, 3.1 GHz"
-    assert dict(hw["CPU"]["children"])["Threads"] == "4"
+    assert {k: v for k, v, *_b in hw["CPU"]["children"]}["Threads"] == "4"
     assert hw["RAM"]["value"] == "8192 MB"
     assert hw["GPU"]["value"] == "integrated"
     assert hw["Storage"]["value"] == "256.1 GB"
-    assert "sdb" not in dict(hw["Storage"]["children"])  # boot device hidden
+    assert "sdb" not in {k for k, *_r in hw["Storage"]["children"]}  # boot device hidden
 
     results = {t["key"]: t for t in present.tests(dev, True)}
     assert results["drives"]["state"] == present.PASS
-    assert ("nvme0n1 SMART", "OK") in results["drives"]["details"]
+    assert ("nvme0n1 SMART", "OK", False) in results["drives"]["details"]
     assert results["battery"]["state"] == present.PASS
     assert present.test_counts(list(results.values())) == (5, 5, 0, 0)
     s = present.summary(dev, True)
