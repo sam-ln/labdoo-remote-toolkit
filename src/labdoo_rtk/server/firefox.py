@@ -118,6 +118,7 @@ def entry(dev):
         "first_seen": dev.get("first_seen") or 0,
         "tests": f"{passed}/{counted}" if counted else "",
         "wiped": None if not shred else bool(shred.get("ok")),
+        "wipe_stopped": bool(shred and shred.get("stopped")),
         "fields": form_values(dev),
     }
 

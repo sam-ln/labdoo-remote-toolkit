@@ -101,7 +101,7 @@ function render() {
     r1.className = "row1";
     r1.append(text("span", "model", d.model || "unknown model"));
     if (d.wiped === true) r1.append(text("span", "tag good", "wiped"));
-    else if (d.wiped === false) r1.append(text("span", "tag bad", "wipe failed"));
+    else if (d.wiped === false) r1.append(text("span", "tag bad", d.wipe_stopped ? "wipe stopped" : "wipe failed"));
     const r2 = document.createElement("div");
     r2.className = "row2";
     r2.append(text("span", "", d.serial));

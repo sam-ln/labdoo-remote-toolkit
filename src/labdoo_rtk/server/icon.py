@@ -1,4 +1,10 @@
-"""Application icon: the Labdoo laptop."""
+"""Application icon: the Labdoo laptop.
+
+Based on the Labdoo logo, (c) Labdoo.org, CC BY-SA 3.0 (https://creativecommons.org/licenses/by-sa/3.0/).
+Changed: globe removed, laptop redrawn as vector.
+This icon: CC BY-SA 3.0.
+The rest of this file is MIT like the other code.
+"""
 
 SVG = b"""<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 300 300">
   <g fill="#f14e00" transform="translate(4 -6)">

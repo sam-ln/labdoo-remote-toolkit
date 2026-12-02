@@ -70,3 +70,68 @@ def test_partition_matching():
     assert not _on_disk("/dev/sdaa", "sda")
     assert _on_disk("/dev/nvme0n1p2", "nvme0n1") and not _on_disk("/dev/nvme0n10", "nvme0n1")
     assert _on_disk("/dev/mmcblk0p1", "mmcblk0") and not _on_disk("/dev/mmcblk0boot0", "mmcblk0")
+
+
+def test_stream_stops_command():
+    import threading
+    import time
+
+    from labdoo_rtk.client import shred
+
+    stop = threading.Event()
+    threading.Timer(0.3, stop.set).start()
+    t = time.monotonic()
+    rc = shred._stream(["sleep", "30"], lambda s: None, stop=stop)
+    assert rc != 0 and time.monotonic() - t < 5
+
+
+def test_wipe_disk_stopped(tmp_path):
+    import shutil
+    import threading
+
+    import pytest
+
+    from labdoo_rtk.client import shred
+
+    if not shutil.which("shred"):
+        pytest.skip("shred not installed")
+    f = tmp_path / "disk.img"
+    f.write_bytes(b"x" * 64 * 1024 * 1024)
+    disk = {"name": "rtktestdisk", "path": str(f), "type": "HDD", "size": "64 MB", "size_bytes": f.stat().st_size}
+    o = dict(shred.DEFAULTS, passes=35)
+    stop = threading.Event()
+    threading.Timer(0.5, stop.set).start()
+    lines = []
+    r = shred.wipe_disk(disk, o, lines.append, stop=stop)
+    assert r["ok"] is False and r["stopped"] is True
+    assert any("stopped" in x for x in lines)
+
+    # a stop before the start leaves the disk alone
+    r = shred.wipe_disk(disk, o, lines.append, stop=stop)
+    assert r["stopped"] and "not started" in lines[-2]
+
+
+def test_stop_without_wipe_is_refused():
+    from labdoo_rtk.client.main import Client
+
+    c = Client.__new__(Client)
+    import threading
+
+    c.busy = threading.Lock()
+    c.shred_stop = threading.Event()
+    sent = []
+    c.send = lambda t, **f: sent.append((t, f))
+    c._cmd_stop_shred({"id": "1"})
+    assert sent[-1][1]["error"] == "no wipe running" and not c.shred_stop.is_set()
+    c.busy.acquire()
+    c._cmd_stop_shred({"id": "2"})
+    assert c.shred_stop.is_set() and sent[-1][1]["error"] is None
+
+
+def test_stopped_wipe_shown():
+    from labdoo_rtk.server import present
+
+    dev = {"serial": "S", "report": {"shred": {"ok": False, "stopped": True, "disks": []}}}
+    assert "WIPE STOPPED" in present.status(dev, False)["text"]
+    assert "wipe stopped" in present.problems(dev)
+    assert present.csv_row(dev)["wiped"].startswith("STOPPED")

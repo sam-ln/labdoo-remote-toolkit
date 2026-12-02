@@ -1260,12 +1260,15 @@ class MainWindow(QMainWindow):
         actions = QHBoxLayout()
         self.btn_shred = QPushButton("Wipe drives…")
         self.btn_shred.setStyleSheet("QPushButton { color: #c62828; font-weight: bold; }")
+        self.btn_stop = QPushButton("Stop wipe")
+        self.btn_stop.setStyleSheet("QPushButton { color: #c62828; font-weight: bold; }")
+        self.btn_stop.setVisible(False)
         self.btn_cmd = QPushButton("Run command…")
         self.btn_recheck = QPushButton("Re-run checks")
         self.btn_reboot = QPushButton("Reboot")
         self.btn_shutdown = QPushButton("Shut down")
         self.btn_delete = QPushButton("Delete record")
-        for b in (self.btn_shred, self.btn_cmd, self.btn_recheck, self.btn_reboot, self.btn_shutdown):
+        for b in (self.btn_shred, self.btn_stop, self.btn_cmd, self.btn_recheck, self.btn_reboot, self.btn_shutdown):
             actions.addWidget(b)
         actions.addStretch(1)
         actions.addWidget(self.btn_delete)
@@ -1292,6 +1295,7 @@ class MainWindow(QMainWindow):
 
         self.table.selectionModel().selectionChanged.connect(self._selection_changed)
         self.btn_shred.clicked.connect(self.do_shred)
+        self.btn_stop.clicked.connect(self.do_stop_shred)
         self.btn_cmd.clicked.connect(self.do_command)
         self.btn_recheck.clicked.connect(lambda: self._simple("recheck", "Re-run all checks"))
         self.btn_reboot.clicked.connect(lambda: self._simple("reboot", "Reboot"))
@@ -1330,8 +1334,10 @@ class MainWindow(QMainWindow):
             lambda: QMessageBox.about(
                 self,
                 "About",
-                f"Labdoo Remote Toolkit Server {__version__}\n\n"
-                f"Config: {self.cfg.path}\nDatabase: {self.cfg.db_path}",
+                f"Labdoo Remote Toolkit Server {__version__}\n"
+                "Independent tool for Labdoo volunteers, not an official Labdoo product.\n\n"
+                f"Config: {self.cfg.path}\nDatabase: {self.cfg.db_path}\n\n"
+                "Icon based on the Labdoo logo, © Labdoo.org, CC BY-SA 3.0 (globe removed, redrawn).",
             )
         )
         h.addAction(a)
@@ -1394,6 +1400,8 @@ class MainWindow(QMainWindow):
             self.detail.show_log(self.db.commands(serial))
         if kind == "command_done" and payload.get("error"):
             self.statusBar().showMessage(f"{serial}: {payload['error']}", 8000)
+        if kind in ("stage", "online", "offline"):
+            self._update_buttons()  # "Stop wipe" while wiping
         self.schedule_reload()
 
     def selected_serials(self):
@@ -1437,7 +1445,13 @@ class MainWindow(QMainWindow):
         any_online = any(self.backend.is_online(s) for s in serials)
         for b in (self.btn_shred, self.btn_cmd, self.btn_recheck, self.btn_reboot, self.btn_shutdown):
             b.setEnabled(any_online)
+        wiping = bool(self._wiping(serials))
+        self.btn_stop.setVisible(wiping)
+        self.btn_shred.setVisible(not wiping)
         self.btn_delete.setEnabled(bool(serials))
+
+    def _wiping(self, serials):
+        return [s for s in serials if self.backend.is_online(s) and self.backend.stages.get(s) == "shredding"]
 
     def _online_selected(self):
         sel = self.selected_serials()
@@ -1479,6 +1493,23 @@ class MainWindow(QMainWindow):
         dlg = ShredDialog(self, targets)
         if dlg.exec() == QDialog.Accepted:
             self._send(serials, "shred", **dlg.params())
+
+    def do_stop_shred(self):
+        serials = self._wiping(self.selected_serials())
+        if not serials:
+            return
+        box = QMessageBox(
+            QMessageBox.Warning,
+            "Stop wipe",
+            f"Stop the wipe on {len(serials)} device(s)?\n\n" + "\n".join(serials) + "\n\n"
+            "The drives are left partly wiped. A running built-in SSD erase finishes first.",
+            QMessageBox.Yes | QMessageBox.Cancel,
+            self,
+        )
+        box.button(QMessageBox.Yes).setText("Stop wipe")
+        box.setDefaultButton(QMessageBox.Cancel)
+        if box.exec() == QMessageBox.Yes:
+            self._send(serials, "stop_shred")
 
     def do_command(self):
         serials = self._online_selected()

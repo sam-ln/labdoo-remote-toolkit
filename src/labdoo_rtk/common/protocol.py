@@ -25,6 +25,8 @@ defaults for missing ones, so different versions keep working together.
         action = "shutdown"
         action = "reboot"
         action = "recheck"   run the hardware checks again
+        action = "stop_shred" stop a running shred (older clients answer
+                             "unknown action")
 """
 
 import json

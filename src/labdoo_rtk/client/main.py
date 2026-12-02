@@ -40,6 +40,7 @@ class Client:
         self.lock = threading.Lock()
         self.checks_thread = None
         self.busy = threading.Lock()  # one shred at a time
+        self.shred_stop = threading.Event()
         self.server = None
 
     # ------------------------------------------------------------ outgoing
@@ -126,6 +127,7 @@ class Client:
             "shutdown": lambda m: self._cmd_power(m, reboot=False),
             "reboot": lambda m: self._cmd_power(m, reboot=True),
             "recheck": self._cmd_recheck,
+            "stop_shred": self._cmd_stop_shred,
         }.get(action)
         if target is None:
             self.send("cmd_done", id=cid, rc=None, error=f"unknown action {action}")
@@ -184,7 +186,11 @@ class Client:
 
     def _cmd_shred(self, msg):
         cid = msg["id"]
-        out = self._out(cid)
+        send = self._out(cid)
+
+        def out(text):  # the shred module emits single lines
+            send(text if text.endswith("\n") else text + "\n")
+
         if not self.busy.acquire(blocking=False):
             self.send("cmd_done", id=cid, rc=None, error="a shred is already running")
             return
@@ -195,6 +201,7 @@ class Client:
                 self.send("cmd_done", id=cid, rc=None, error=f"refused: {exc}")
                 return
             opts = shred.options(msg)
+            self.shred_stop.clear()
             self.set_stage("shredding", ", ".join(t["name"] for t in targets), 0.0)
             last = [0.0, None]
 
@@ -206,30 +213,51 @@ class Client:
                 last[0], last[1] = now, fraction
                 self.set_stage("shredding", detail, None if fraction is None else round(fraction, 4), quiet=True)
 
-            results = shred.shred_all(self.cfg.shred_exclude_usb, out, opts, on_progress)
+            results = shred.shred_all(self.cfg.shred_exclude_usb, out, opts, on_progress, self.shred_stop)
             ok = all(r["ok"] for r in results)
+            stopped = self.shred_stop.is_set() and not ok
             self.send_report(
                 {
                     "shred": {
                         "finished_at": time.strftime("%Y-%m-%d %H:%M:%S"),
                         "ok": ok,
+                        "stopped": stopped,
                         "options": opts,
                         "method": shred.describe(opts),
                         "disks": results,
                     }
                 }
             )
-            self.set_stage("shred_done", "all drives wiped" if ok else "errors, see log")
-            self.send("cmd_done", id=cid, rc=0 if ok else 1, error=None if ok else "one or more drives failed")
+            if ok:
+                self.set_stage("shred_done", "all drives wiped")
+                self.send("cmd_done", id=cid, rc=0, error=None)
+            elif stopped:
+                self.set_stage("shred_done", "stopped, drives only partly wiped")
+                self.send("cmd_done", id=cid, rc=1, error="stopped")
+            else:
+                self.set_stage("shred_done", "errors, see log")
+                self.send("cmd_done", id=cid, rc=1, error="one or more drives failed")
             if msg.get("shutdown"):
                 if ok:
                     self.set_stage("shutting_down", "after shred")
                     time.sleep(3)
                     shred.power_off()
                 else:
-                    out("not shutting down because the shred had errors")
+                    out("not shutting down because the wipe did not complete")
         finally:
             self.busy.release()
+
+    def _cmd_stop_shred(self, msg):
+        if not self.busy.locked():
+            self.send("cmd_done", id=msg["id"], rc=None, error="no wipe running")
+            return
+        self.shred_stop.set()
+        self.send(
+            "cmd_output",
+            id=msg["id"],
+            text="stopping the wipe; a running built-in SSD erase finishes first\n",
+        )
+        self.send("cmd_done", id=msg["id"], rc=0, error=None)
 
     def _cmd_power(self, msg, reboot):
         self.set_stage("shutting_down", "reboot" if reboot else "power off")
