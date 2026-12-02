@@ -5,8 +5,9 @@ All messages are JSON objects sent over a WebSocket. Every message has a
 
 client -> server
     hello           {serial, hostname, version, token}
-    stage           {stage, detail, progress}       progress of the checks;
-                                                    progress 0..1 while shredding
+    stage           {stage, detail, progress, eta}  progress of the checks;
+                                                    progress 0..1 and eta (seconds
+                                                    left, or null) while shredding
     report          {data}                          full or partial hardware report
     cmd_output      {id, text}                      streamed command output
     cmd_done        {id, rc, error}                 command finished

@@ -67,6 +67,7 @@ from PySide6.QtWidgets import (
 )
 
 from .. import __version__
+from ..common import fmt
 from ..common import version as versions
 from ..common.discovery import local_ipv4_addresses
 from . import clientconfig, flash, present, stick
@@ -140,7 +141,9 @@ class DeviceModel(QAbstractTableModel):
         online = self.backend.online()
         self.rows = []
         for d in self.db.all():
-            s = present.summary(d, d["serial"] in online, self.backend.progress.get(d["serial"]))
+            s = present.summary(
+                d, d["serial"] in online, self.backend.progress.get(d["serial"]), getattr(self.backend, "eta", {}).get(d["serial"])
+            )
             s["problems"] = present.problems(d)
             self.rows.append(s)
         self.endResetModel()
@@ -208,14 +211,14 @@ class StatusDelegate(QStyledItemDelegate):
         bar.rect = option.rect.adjusted(2, 3, -2, -3)
         bar.minimum = 0
         bar.textVisible = True
+        # the bar text is the whole status, so the test score stays visible
+        bar.text = row["status"]
         if row["progress"] is None:
             bar.maximum = 0  # busy indicator
             bar.progress = 0
-            bar.text = "Wiping"
         else:
             bar.maximum = 1000
             bar.progress = int(row["progress"] * 1000)
-            bar.text = f"Wiping {row['progress'] * 100:.0f} %"
         bar.state = QStyle.State_Enabled | QStyle.State_Horizontal
         QApplication.style().drawControl(QStyle.CE_ProgressBar, bar, painter)
 
@@ -444,7 +447,7 @@ class DetailPanel(QWidget):
         w.copied.connect(self.copied)
         return w
 
-    def show_device(self, dev, online, progress=None):
+    def show_device(self, dev, online, progress=None, eta=None):
         self.dev = dev
         self.online = online
         if dev is None:
@@ -454,7 +457,7 @@ class DetailPanel(QWidget):
             self.wipe_box.hide()
             self.title.setText("No device selected")
             return
-        self._show_wipe(dev, online, progress)
+        self._show_wipe(dev, online, progress, eta)
         shredding = online and dev.get("stage") == "shredding"
         sig = json.dumps(
             [
@@ -535,7 +538,7 @@ class DetailPanel(QWidget):
         QTimer.singleShot(0, lambda: self.info_scroll.verticalScrollBar().setValue(bars[0]))
         QTimer.singleShot(0, lambda: self.tests_scroll.verticalScrollBar().setValue(bars[1]))
 
-    def _show_wipe(self, dev, online, progress):
+    def _show_wipe(self, dev, online, progress, eta=None):
         if online and dev.get("stage") == "shredding":
             self.wipe_box.show()
             if progress is None:
@@ -545,7 +548,10 @@ class DetailPanel(QWidget):
                 self.wipe_bar.setRange(0, 1000)
                 self.wipe_bar.setValue(int(progress * 1000))
                 self.wipe_bar.setFormat(f"Wiping {progress * 100:.1f} %")
-            self.wipe_label.setText(dev.get("stage_detail") or "")
+            left = fmt.fmt_duration(eta)
+            self.wipe_label.setText(
+                " · ".join(x for x in (dev.get("stage_detail"), f"{left} left" if left else "about to estimate the time left") if x)
+            )
         else:
             self.wipe_box.hide()
 
@@ -686,7 +692,7 @@ class UsbDialog(QDialog):
         self.targets = []
         self.disks = []
         self.job = None
-        self.setWindowTitle("USB stick")
+        self.setWindowTitle("Prepare USB Boot Device")
         self.resize(760, 720)
         defaults = server_config.load_client_defaults(cfg)
         lay = QVBoxLayout(self)
@@ -1251,7 +1257,7 @@ class MainWindow(QMainWindow):
         ll.setContentsMargins(0, 0, 0, 0)
         top = QHBoxLayout()
         top.addWidget(self.filter, 1)
-        self.btn_clientcfg = QPushButton("USB stick…")
+        self.btn_clientcfg = QPushButton("Prepare USB Boot Device…")
         self.btn_clientcfg.clicked.connect(lambda: self.generate_client_config())
         top.addWidget(self.btn_clientcfg)
         ll.addLayout(top)
@@ -1312,7 +1318,7 @@ class MainWindow(QMainWindow):
 
     def _menu(self):
         m = self.menuBar().addMenu("&File")
-        a = QAction("USB stick…", self)
+        a = QAction("Prepare USB Boot Device…", self)
         a.setShortcut(QKeySequence("Ctrl+G"))
         a.triggered.connect(self.generate_client_config)
         m.addAction(a)
@@ -1436,7 +1442,9 @@ class MainWindow(QMainWindow):
             self.current = None
             self.detail.show_device(None, False)
             return
-        self.detail.show_device(dev, self.backend.is_online(serial), self.backend.progress.get(serial))
+        self.detail.show_device(
+            dev, self.backend.is_online(serial), self.backend.progress.get(serial), getattr(self.backend, "eta", {}).get(serial)
+        )
         if not keep_log:
             self.detail.show_log(self.db.commands(serial))
 

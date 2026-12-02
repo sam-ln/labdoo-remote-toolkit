@@ -31,6 +31,20 @@ def clean_env():
     return env
 
 
+_said = set()
+
+
+def info_once(logger, msg, *args):
+    """INFO the first time this exact line comes up, DEBUG after that, so the
+    log window does not repeat the same status on every reconnect."""
+    text = msg % args if args else msg
+    if text in _said:
+        logger.debug(msg, *args)
+    else:
+        _said.add(text)
+        logger.info(msg, *args)
+
+
 def which(name):
     return shutil.which(name, path=clean_env()["PATH"])
 

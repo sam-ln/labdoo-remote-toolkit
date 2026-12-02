@@ -20,7 +20,7 @@ import os
 import re
 import time
 
-from .util import IS_LINUX, read_file, run, which
+from .util import IS_LINUX, info_once, read_file, run, which
 
 log = logging.getLogger("labdoo_rtk.wifi")
 
@@ -174,7 +174,7 @@ def wait_for_interfaces(timeout):
         ifaces = wireless_interfaces()
         if ifaces != last:
             if ifaces:
-                log.info("Wi-Fi interfaces: %s", ", ".join(
+                info_once(log, "Wi-Fi interfaces: %s", ", ".join(
                     f"{i} (driver {interface_info(i)['driver']}, MAC {interface_info(i)['mac']})" for i in ifaces))
             last, stable_since = ifaces, time.monotonic()
         if ifaces and time.monotonic() - stable_since >= 5:
@@ -211,7 +211,8 @@ def wait_for_connman(timeout):
             raise WifiError("connman did not start")
         time.sleep(2)
     rc, out, _ = run(["connmanctl", "state"])
-    log.info("connman is running (%s)", " ".join(out.split()))
+    info_once(log, "connman is running")
+    log.debug("connman state: %s", " ".join(out.split()))
 
 
 def connman_technologies():
@@ -233,7 +234,7 @@ def wait_for_wifi_technology(timeout):
     while True:
         wifi = connman_technologies().get("wifi")
         if wifi and wifi.get("Powered") == "True":
-            log.info("connman Wi-Fi technology is powered")
+            info_once(log, "connman Wi-Fi technology is powered")
             return
         if wifi and not enabled:
             log.info("enabling Wi-Fi in connman")
@@ -388,10 +389,10 @@ def ensure_connected(cfg):
     if not IS_LINUX:
         return None
     if not cfg.wifi_ssid:
-        log.info("no Wi-Fi configured, using the existing network connection")
+        info_once(log, "no Wi-Fi configured, using the existing network connection")
         return None
     first, _first_run = _first_run, False
-    log.info("Wi-Fi step: network %r", cfg.wifi_ssid)
+    info_once(log, "Wi-Fi step: network %r", cfg.wifi_ssid)
     try:
         # 1. hardware
         ifaces = wait_for_interfaces(60 if first else 10)
@@ -411,7 +412,7 @@ def ensure_connected(cfg):
         for iface in ifaces:
             ssid, addr = current_ssid(iface), ipv4_address(iface)
             if ssid == cfg.wifi_ssid and addr:
-                log.info("already connected to %r on %s (%s)", ssid, iface, addr)
+                info_once(log, "connected to %r on %s (%s)", ssid, iface, addr)
                 return iface
         # 3. connman
         wait_for_connman(60 if first else 15)

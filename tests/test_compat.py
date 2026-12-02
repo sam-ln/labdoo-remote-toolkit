@@ -64,8 +64,10 @@ def test_wrong_types_do_not_crash():
 def test_client_version_row():
     r = copy.deepcopy(SAMPLE)
     r["client_version"] = "0.1.0"
-    rows = {x["label"]: x for _, rs in present.info_sections(_dev(r), True) for x in rs}
-    assert "outdated" in rows["Client version"]["value"]
+    def details(r):
+        rows = {x["label"]: x for _, rs in present.info_sections(_dev(r), True) for x in rs}
+        return dict(rows["Details"]["children"])
+
+    assert "outdated" in details(r)["Client version"]
     r["client_version"] = __version__
-    rows = {x["label"]: x for _, rs in present.info_sections(_dev(r), True) for x in rs}
-    assert rows["Client version"]["value"] == __version__
+    assert details(r)["Client version"] == __version__

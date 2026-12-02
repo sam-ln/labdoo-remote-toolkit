@@ -20,7 +20,7 @@ Nothing is stored on the stick. The same stick can be used on any number of lapt
 
 ## Server
 
-The list shows serial, model and status. The status says how many tests passed (`4/5 passed`), what the laptop is doing, and shows a progress bar while it is wiped.
+The list shows serial, model and status. The status says how many tests passed (`4/5 passed`) and what the laptop is doing. While a laptop is wiped it shows a progress bar with the estimated time left (from the speed so far; the slowest drive decides) and the test score.
 
 Clicking a laptop shows two tabs:
 
@@ -55,13 +55,13 @@ See the releases page.
 
 ### Server
 
-Start the exe. On first start it creates `labdoo-server.ini` in `%APPDATA%\LabdooRTK\` (Linux: `~/.config/labdoo-rtk/`) with a random access token and opens the USB stick dialog. A `labdoo-server.ini` next to the exe is used instead if present.
+Start the exe. On first start it creates `labdoo-server.ini` in `%APPDATA%\LabdooRTK\` (Linux: `~/.config/labdoo-rtk/`) with a random access token and opens "Prepare USB Boot Device". A `labdoo-server.ini` next to the exe is used instead if present.
 
 Allow the server through the Windows firewall (TCP 47810 incoming).
 
 ### USB stick
 
-Plug the stick into the server machine and open "USB stick…". Flashing needs administrator rights (Linux: root); the dialog offers "Restart as administrator".
+Plug the stick into the server machine and open "Prepare USB Boot Device…". Flashing needs administrator rights (Linux: root); the dialog offers "Restart as administrator".
 
 1. Flash image. Choose the image: download the Labtix ISO matching the server version from the GitHub releases (tag `v0.5` or `v0.5.0`), or pick an ISO file. Choose the method: write it directly to the stick, or install Ventoy and copy the ISO onto it. Ventoy is not bundled; it is downloaded from github.com/ventoy/Ventoy when first needed, after asking. Only USB disks are listed, never the system disk, and the stick is erased only after confirming. A direct write is read back and compared.
 2. Configure client. Enter the Wi-Fi name and password, select the stick and press "Write configuration".
@@ -72,7 +72,7 @@ Sticks prepared elsewhere (Etcher, Rufus in DD mode, `dd`, an existing Ventoy st
 
 Laptops boot the stick with "Labdoo Remote Toolkit (load to RAM)", the default entry. The whole ISO including the configuration is copied to RAM, so the stick can be pulled once the desktop appears and used on the next laptop.
 
-The client finds the server via mDNS and UDP broadcast. If that fails it uses the server address from the configuration. It retries forever.
+The client finds the server via mDNS and UDP broadcast. The server announces only connected network adapters, not virtual ones (Hyper-V/WSL, VirtualBox, VMware, Docker), VPN tunnels or adapters without a DHCP address (169.254.x.x), with the one that has the default route first. The client tries the addresses in its own subnet first, then the others, then the server address from the configuration. It retries forever.
 
 ### How the configuration is stored
 
@@ -90,7 +90,7 @@ Everything the laptops report is kept in `devices.sqlite3` in the app data folde
 
 The extension copies a laptop's data into the "Dootronic erstellen" form on platform.labdoo.org. Open the form, click the toolbar button and pick the laptop from the list.
 
-It fills Modell, Seriennummer, Gerätetyp, CPU Taktung, Anzahl Kerne, RAM, Festplatte, Batterielaufzeit (the server's runtime estimate), Volt and Amp-Stunden. A battery the server marks as defect or likely defect is entered with 0 minutes and 0 mAh. For a wiped laptop, Aktuelles Betriebssystem is set to `none` and "Data has been securely wiped." is added to the Technical notes; otherwise Aktuelles Betriebssystem stays empty.
+It fills Modell, Seriennummer, Gerätetyp, CPU Taktung, Anzahl Kerne, RAM, Festplatte, Batterielaufzeit (the server's runtime estimate), Volt (the power adapter's voltage: read from USB-C chargers, otherwise the usual value for the brand, e.g. 19.5 V for HP, so check the adapter label) and Amp-Stunden. A battery the server marks as defect or likely defect is entered with 0 minutes and 0 mAh. For a wiped laptop, Aktuelles Betriebssystem is set to `none` and "Data has been securely wiped." is added to the Technical notes; otherwise Aktuelles Betriebssystem stays empty.
 
 Every other field except the photo can have a default value (Add-ons > Labdoo RTK > Options). The quickest way to set them is to fill one form by hand and press "Save form as defaults" in the toolbar popup. For search fields like Ursprungsgruppe, Manager or "Änderungen auch durch", the extension types the name, waits for the results and picks the matching entry, so the field ends up as `Name (id)`. If there is no result or more than one match, the field is marked in the summary and has to be picked by hand.
 
@@ -104,7 +104,7 @@ Server, client and extension can run different versions. Unknown fields are igno
 
 ### Log on the laptop
 
-When the Labtix desktop starts, a terminal window shows the client log live (`/tmp/labdoo-rtk-client.log`): every step, every command the client runs, and for Wi-Fi the networks in range, the connection state and the reason when it fails (not in range, wrong password, switched off, no driver). Closing the window does not stop the client; `labdoo-rtk-log` opens it again.
+When the Labtix desktop starts, a terminal window shows the client log live (`/tmp/labdoo-rtk-client.log`): each step and its result, for Wi-Fi the networks in range and the reason when connecting fails (not in range, wrong password, switched off, no driver), and during a wipe the drives, the progress every 30 seconds with the estimated time left, and the result. Lines that repeat (the battery state, retries) appear once. Every command the client runs is in `/tmp/labdoo-rtk-client-debug.log`. Closing the window does not stop the client; `labdoo-rtk-log` opens it again.
 
 To check only the Wi-Fi step by hand:
 

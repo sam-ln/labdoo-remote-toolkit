@@ -69,27 +69,72 @@ def rank(addresses, networks=None):
     return sorted(out, key=key)
 
 
-def local_ipv4_addresses():
-    addrs = set()
-    try:
-        import psutil  # optional
+# Adapters a laptop in the same Wi-Fi cannot reach the server through:
+# virtual machines and containers, VPN tunnels, Bluetooth networking.
+VIRTUAL_PATTERNS = (
+    "vethernet", "hyper-v", "wsl", "virtualbox", "vbox", "vmware", "vmnet", "docker", "podman",
+    "virbr", "lxc", "lxd", "veth", "br-", "cni", "flannel", "kube", "tailscale", "zerotier",
+    "wireguard", "openvpn", "nordlynx", "hamachi", "radmin", "vpn", "tap-", "bluetooth",
+    "loopback", "npcap", "teredo", "isatap",
+)
+VIRTUAL_PREFIXES = ("tun", "tap", "wg", "zt", "ppp", "utun", "lo")
 
-        for ifname, entries in psutil.net_if_addrs().items():
+
+def is_virtual(name):
+    n = (name or "").lower()
+    return any(p in n for p in VIRTUAL_PATTERNS) or n.startswith(VIRTUAL_PREFIXES)
+
+
+def _default_route_address():
+    """Local address of the interface with the default route (sends nothing)."""
+    try:
+        with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
+            s.connect(("192.0.2.1", 9))
+            return s.getsockname()[0]
+    except OSError:
+        return None
+
+
+def server_interfaces():
+    """[(address, netmask)] the laptops can reach: connected physical
+    adapters with a real address, the one with the default route first.
+    Falls back to every usable address when the filter leaves nothing."""
+    found, fallback = [], []
+    try:
+        import psutil
+
+        stats = psutil.net_if_stats()
+        for name, entries in psutil.net_if_addrs().items():
+            st = stats.get(name)
             for e in entries:
-                if e.family == socket.AF_INET and _usable(e.address):
-                    addrs.add(e.address)
+                if e.family != socket.AF_INET or not _usable(e.address):
+                    continue
+                item = (e.address, e.netmask or "255.255.255.0")
+                fallback.append(item)
+                if (st is None or st.isup) and not is_virtual(name):
+                    found.append(item)
     except Exception:
         pass
-    if not addrs:
-        try:
-            s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
-            s.connect(("10.255.255.255", 1))
-            if _usable(s.getsockname()[0]):
-                addrs.add(s.getsockname()[0])
-            s.close()
-        except OSError:
-            pass
-    return sorted(addrs)
+    result = found or fallback
+    if not result:
+        addr = _default_route_address()
+        if addr and _usable(addr):
+            result = [(addr, "255.255.255.0")]
+    primary = _default_route_address()
+    result.sort(key=lambda x: x[0] != primary)
+    return result
+
+
+def local_ipv4_addresses():
+    """Addresses the server announces, best first."""
+    return [a for a, _ in server_interfaces()]
+
+
+def broadcast_address(addr, netmask):
+    try:
+        return str(ipaddress.IPv4Network(f"{addr}/{netmask}", strict=False).broadcast_address)
+    except ValueError:
+        return ".".join(addr.split(".")[:3] + ["255"])
 
 
 # ---------------------------------------------------------------- server side
@@ -153,11 +198,9 @@ class Advertiser:
                     s.sendto(payload, ("255.255.255.255", BEACON_PORT))
                     # Also send to the directed broadcast of each interface;
                     # Windows sends 255.255.255.255 only on one interface.
-                    for addr in local_ipv4_addresses():
-                        parts = addr.split(".")
-                        bcast = ".".join(parts[:3] + ["255"])
+                    for addr, mask in server_interfaces():
                         try:
-                            s.sendto(payload, (bcast, BEACON_PORT))
+                            s.sendto(payload, (broadcast_address(addr, mask), BEACON_PORT))
                         except OSError:
                             pass
             except OSError as exc:
@@ -234,6 +277,9 @@ def _browse_mdns(timeout, found):
                 pass
 
 
+_last_found = [None]
+
+
 def discover_all(timeout=6.0):
     """Server addresses found on the network, best first: [(host, port)].
 
@@ -267,7 +313,12 @@ def discover_all(timeout=6.0):
     for (a, port) in items:
         ports.setdefault(a, port)
     ordered = [(a, ports[a]) for a in rank(list(ports))]
-    log.info("discovered server at %s", ", ".join(f"{a}:{p} ({items[(a, p)]})" for a, p in ordered))
+    text = ", ".join(f"{a}:{p}" for a, p in ordered)
+    if text != _last_found[0]:
+        _last_found[0] = text
+        log.info("discovered server at %s", ", ".join(f"{a}:{p} ({items[(a, p)]})" for a, p in ordered))
+    else:
+        log.debug("discovered server at %s", text)
     return ordered
 
 

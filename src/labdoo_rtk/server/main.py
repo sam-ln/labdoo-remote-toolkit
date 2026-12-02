@@ -11,6 +11,25 @@ from .backend import Backend
 from .db import Database
 
 
+LABDOO_ORANGE = "#f14e00"
+
+
+def set_accent(app):
+    """Labdoo orange for selections, progress bars and links instead of the
+    system accent colour."""
+    from PySide6.QtGui import QColor, QPalette
+
+    pal = app.palette()
+    orange = QColor(LABDOO_ORANGE)
+    for group in (QPalette.Active, QPalette.Inactive):
+        pal.setColor(group, QPalette.Highlight, orange)
+        pal.setColor(group, QPalette.HighlightedText, QColor("white"))
+        pal.setColor(group, QPalette.Link, orange.darker(115))
+        if hasattr(QPalette, "Accent"):  # Qt 6.6+
+            pal.setColor(group, QPalette.Accent, orange)
+    app.setPalette(pal)
+
+
 def main(argv=None):
     ap = argparse.ArgumentParser(prog="labdoo-rtk-server", description="Labdoo Remote Toolkit Server")
     ap.add_argument("-c", "--config", help="path to labdoo-server.ini")
@@ -39,6 +58,7 @@ def main(argv=None):
 
     app = QApplication(sys.argv if argv is None else ["labdoo-rtk-server"] + list(argv))
     app.setApplicationName("Labdoo Remote Toolkit Server")
+    set_accent(app)
     try:
         from .icon import app_icon
 

@@ -370,9 +370,9 @@ def wipe_disk(disk, o, emit, progress=lambda f: None, stop=None):
 
 
 def shred_all(exclude_usb, emit, o=None, on_progress=None, stop=None):
-    """Wipe all target disks in parallel. on_progress(fraction, detail) is
-    called on every change (fraction None while unknown). Returns the
-    list of results."""
+    """Wipe all target disks in parallel. on_progress(fraction, detail, eta)
+    is called on every change (fraction None while unknown, eta = estimated
+    seconds left or None). Returns the list of results."""
     o = o or options()
     targets = plan(exclude_usb)
     emit("targets: " + ", ".join(f"{d['name']} ({d['type']}, {d['size']})" for d in targets))
@@ -380,25 +380,46 @@ def shred_all(exclude_usb, emit, o=None, on_progress=None, stop=None):
     if o["secure_erase"]:
         unfreeze(targets, emit)
     state = {d["name"]: 0.0 for d in targets}
+    started = {}
     sizes = {d["name"]: d["size_bytes"] or 1 for d in targets}
     lock = threading.Lock()
 
     def progress_for(name):
         def set_(frac):
             with lock:
+                now = time.monotonic()
+                if frac is not None and frac > 0 and name not in started:
+                    started[name] = now
                 state[name] = frac
                 known = [n for n, f in state.items() if f is not None]
                 total = sum(sizes[n] for n in known)
                 overall = sum(sizes[n] * state[n] for n in known) / total if known else None
                 detail = ", ".join(f"{n} {'…' if f is None else f'{f * 100:.0f}%'}" for n, f in state.items())
+                eta = estimate_left(state, started, now)
             if on_progress:
-                on_progress(overall, detail)
+                on_progress(overall, detail, eta)
 
         return set_
 
     with concurrent.futures.ThreadPoolExecutor(max_workers=len(targets)) as ex:
         results = list(ex.map(lambda d: wipe_disk(d, o, emit, progress_for(d["name"]), stop), targets))
     return results
+
+
+def estimate_left(state, started, now, min_elapsed=20):
+    """Seconds until the last drive is done, from each drive's speed so far.
+    None while a drive's progress is unknown or too little is done yet."""
+    left = 0.0
+    for name, f in state.items():
+        if f is None:
+            return None
+        if f >= 1:
+            continue
+        t0 = started.get(name)
+        if t0 is None or f < 0.002 or now - t0 < min_elapsed:
+            return None
+        left = max(left, (now - t0) * (1 - f) / f)
+    return round(left)
 
 
 def power_off(reboot=False):

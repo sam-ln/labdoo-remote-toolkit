@@ -17,11 +17,11 @@ import threading
 import time
 
 from .. import __version__
-from ..common import discovery, protocol
+from ..common import discovery, fmt, protocol
 from ..common import version as versions
 from . import checks, config, shred, wifi
 from .collectors import battery, system
-from .util import IS_LINUX, clean_env
+from .util import IS_LINUX, clean_env, info_once
 
 log = logging.getLogger("labdoo_rtk.client")
 
@@ -42,6 +42,8 @@ class Client:
         self.busy = threading.Lock()  # one shred at a time
         self.shred_stop = threading.Event()
         self.server = None
+        self._reported = set()
+        self.started = False
 
     # ------------------------------------------------------------ outgoing
 
@@ -57,16 +59,23 @@ class Client:
         if self.ws is not None:
             self.queue.put_nowait(data)
 
-    def set_stage(self, stage, detail="", progress=None, quiet=False):
+    def set_stage(self, stage, detail="", progress=None, quiet=False, eta=None):
         self.stage = (stage, detail, progress)
         if not quiet:
             log.info("stage: %s %s", stage, detail)
-        self.send("stage", stage=stage, detail=detail, progress=progress)
+        # eta: estimated seconds left while wiping (older servers ignore it)
+        self.send("stage", stage=stage, detail=detail, progress=progress, eta=eta)
 
     def send_report(self, part):
         with self.lock:
             self.report.update(part)
-        log.info("report: %s", "; ".join(_summary(k, v) for k, v in part.items() if k not in ("client_version", "collected_at", "serial_source")))
+        # the battery is re-sent every few minutes; show it once
+        repeat = set(part) <= {"battery"} and "battery" in self._reported
+        self._reported.update(part)
+        (log.debug if repeat else log.info)(
+            "report: %s",
+            "; ".join(_summary(k, v) for k, v in part.items() if k not in ("client_version", "collected_at", "serial_source")),
+        )
         self.send("report", data=part)
 
     # ------------------------------------------------------------ checks
@@ -190,6 +199,10 @@ class Client:
 
         def out(text):  # the shred module emits single lines
             send(text if text.endswith("\n") else text + "\n")
+            for line in text.splitlines():
+                # progress lines go to the server; the screen gets a summary every 30 s
+                if line.strip() and not shred.PASS_RE.search(line):
+                    log.info("wipe: %s", line)
 
         if not self.busy.acquire(blocking=False):
             self.send("cmd_done", id=cid, rc=None, error="a shred is already running")
@@ -198,20 +211,31 @@ class Client:
             try:
                 targets = shred.plan(self.cfg.shred_exclude_usb)
             except shred.ShredRefused as exc:
+                log.warning("wipe refused: %s", exc)
                 self.send("cmd_done", id=cid, rc=None, error=f"refused: {exc}")
                 return
             opts = shred.options(msg)
             self.shred_stop.clear()
+            step("Wipe")
             self.set_stage("shredding", ", ".join(t["name"] for t in targets), 0.0)
             last = [0.0, None]
+            shown = [time.monotonic()]
 
-            def on_progress(fraction, detail):
+            def on_progress(fraction, detail, eta=None):
+                left = fmt.fmt_duration(eta)
+                # on the laptop screen every 30 s
+                if time.monotonic() - shown[0] >= 30:
+                    shown[0] = time.monotonic()
+                    pct = "?" if fraction is None else f"{fraction * 100:.0f} %"
+                    log.info("wipe progress: %s (%s)%s", pct, detail, f", {left} left" if left else "")
                 # at most one update every 2 s, but always the first and 100 %
                 now = time.monotonic()
                 if now - last[0] < 2 and fraction != 1.0 and last[1] is not None:
                     return
                 last[0], last[1] = now, fraction
-                self.set_stage("shredding", detail, None if fraction is None else round(fraction, 4), quiet=True)
+                self.set_stage(
+                    "shredding", detail, None if fraction is None else round(fraction, 4), quiet=True, eta=eta
+                )
 
             results = shred.shred_all(self.cfg.shred_exclude_usb, out, opts, on_progress, self.shred_stop)
             ok = all(r["ok"] for r in results)
@@ -278,11 +302,11 @@ class Client:
         """Server addresses to try, best first: [(host, port)]."""
         configured = (self.cfg.host, self.cfg.port)
         if self.cfg.discovery:
-            log.info("looking for the server on the network (mDNS and broadcast, %g s)", self.cfg.discovery_timeout)
+            info_once(log, "looking for the server on the network (mDNS and broadcast, %g s)", self.cfg.discovery_timeout)
             found = discovery.discover_all(self.cfg.discovery_timeout)
             if found:
                 return found + ([configured] if configured not in found and self.cfg.host else [])
-            log.info("server not announced on this network, using configured address %s:%d", *configured)
+            info_once(log, "server not announced on this network, using configured address %s:%d", *configured)
         return [configured]
 
     async def run(self):
@@ -294,16 +318,21 @@ class Client:
         attempt = 0
         while True:
             attempt += 1
+            # section headers only once; a retry is a single line
+            first = not self.started and attempt == 1
             if IS_LINUX and self.cfg.wifi_ssid:
-                step("Wi-Fi")
+                if first:
+                    step("Wi-Fi")
                 iface = await self.loop.run_in_executor(None, wifi.ensure_connected, self.cfg)
                 if iface:
                     self.wifi_iface = iface
             if attempt == 1:
                 await self.loop.run_in_executor(None, wait_for_network, 60)
-            step("Find server")
+            if first:
+                step("Find server")
             candidates = await self.loop.run_in_executor(None, self.resolve_server)
-            step("Connect to server")
+            if first:
+                step("Connect to server")
             for host, port in candidates:
                 url = f"ws://{host}:{port}/ws"
                 log.info("connecting to %s (attempt %d)", url, attempt)
@@ -322,7 +351,7 @@ class Client:
                 finally:
                     self.ws = None
                 break
-            log.info("retrying in %g s", self.cfg.retry_interval)
+            log.debug("retrying in %g s", self.cfg.retry_interval)
             await asyncio.sleep(self.cfg.retry_interval)
 
     async def _session(self, ws):
@@ -389,7 +418,8 @@ class Client:
             send_task.cancel()
 
 
-LOG_FILE = "/tmp/labdoo-rtk-client.log"
+LOG_FILE = "/tmp/labdoo-rtk-client.log"  # shown in the log window: steps and results
+DEBUG_LOG_FILE = "/tmp/labdoo-rtk-client-debug.log"  # everything, incl. each command run
 
 
 def _summary(key, value):
@@ -456,17 +486,23 @@ def wait_for_network(timeout):
 
 
 def setup_logging(verbose):
+    """stderr: INFO (DEBUG with -v). Log window file: INFO. Debug file: all."""
     fmt = logging.Formatter("%(asctime)s %(levelname)-7s %(message)s", "%H:%M:%S")
-    handlers = [logging.StreamHandler(sys.stderr)]
+    err = logging.StreamHandler(sys.stderr)
+    err.setLevel(logging.DEBUG if verbose else logging.INFO)
+    handlers = [err]
     if IS_LINUX:
-        try:
-            handlers.append(logging.FileHandler(LOG_FILE))
-            os.chmod(LOG_FILE, 0o644)  # the desktop log window reads it
-        except OSError:
-            pass
+        for path, level in ((LOG_FILE, logging.INFO), (DEBUG_LOG_FILE, logging.DEBUG)):
+            try:
+                h = logging.FileHandler(path)
+                h.setLevel(level)
+                handlers.append(h)
+                os.chmod(path, 0o644)  # the desktop log window reads it
+            except OSError:
+                pass
     for h in handlers:
         h.setFormatter(fmt)
-    logging.basicConfig(level=logging.DEBUG if verbose else logging.INFO, handlers=handlers)
+    logging.basicConfig(level=logging.DEBUG, handlers=handlers)
     for noisy in ("websockets", "zeroconf", "asyncio"):
         logging.getLogger(noisy).setLevel(logging.WARNING)
 

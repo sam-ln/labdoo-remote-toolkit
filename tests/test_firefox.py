@@ -34,7 +34,7 @@ def test_form_values():
         "ram_mb": "8192",
         "hdd_gb": "256",
         "battery_minutes": "324",
-        "volts": "15.3",
+        "volts": "20",
         "amp_hours": "3510",
         "os": "",
         "technical_note": "",
@@ -144,9 +144,20 @@ def test_defect_battery_gives_zero():
     b["full_wh"] = 4.2  # strong sign: very low capacity
     v = firefox.form_values({"serial": "X", "report": r})
     assert v["battery_minutes"] == "0" and v["amp_hours"] == "0"
-    assert v["volts"] == "15.3"  # voltage stays
+    assert v["volts"] == "20"  # adapter voltage stays
 
     r = copy.deepcopy(SAMPLE)
     r["battery"]["batteries"][0].update(reported_defect=True, defect_reasons=["health below 30 %"])
     v = firefox.form_values({"serial": "X", "report": r})
     assert v["battery_minutes"] == "0" and v["amp_hours"] == "0"
+
+
+def test_adapter_voltage():
+    from labdoo_rtk.server import present
+
+    r = {"system": {"vendor": "Acer"}, "battery": {"adapter_voltage_v": None}}
+    assert present.adapter_voltage(r) == (19.0, "typical for this brand, check the adapter label")
+    r["battery"]["adapter_voltage_v"] = 20.0  # USB-C charger
+    assert present.adapter_voltage(r)[0] == 20.0
+    assert present.adapter_voltage({"system": {"vendor": "Unknown Ltd"}}) == (None, None)
+    assert firefox.form_values({"serial": "X", "report": {"system": {"vendor": "Hewlett-Packard"}}})["volts"] == "19.5"

@@ -32,6 +32,26 @@ def ac_online():
     return False
 
 
+def adapter_voltage():
+    """Voltage the power adapter delivers, where the kernel knows it: USB-C
+    (Power Delivery / UCSI) chargers. Classic barrel-plug adapters report
+    no voltage. Returns volts or None."""
+    best = None
+    for path in glob.glob(os.path.join(PS, "*")):
+        kind = read_file(os.path.join(path, "type")) or ""
+        if not kind.startswith("USB") and kind != "Mains":
+            continue
+        if read_file(os.path.join(path, "online")) != "1":
+            continue
+        for name in ("voltage_now", "voltage_max"):
+            uv = read_int(os.path.join(path, name))
+            if uv and 5_000_000 <= uv <= 48_000_000:  # 5-48 V: a laptop charger
+                v = round(uv / 1e6, 1)
+                best = max(best or 0, v)
+                break
+    return best
+
+
 def _mah(uah):
     return round(uah / 1000) if uah else None
 
@@ -171,4 +191,4 @@ def collect(assumed_load_watts=10.0):
     for b in bats:
         if b["present"]:
             b["charge_trend"] = _charge_trend(b, ac)
-    return {"installed": installed, "ac_online": ac, "batteries": bats}
+    return {"installed": installed, "ac_online": ac, "adapter_voltage_v": adapter_voltage() if ac else None, "batteries": bats}

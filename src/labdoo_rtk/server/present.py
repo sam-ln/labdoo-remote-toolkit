@@ -3,10 +3,11 @@ the information rows, the test results and the CSV export."""
 
 import functools
 import logging
+import re
 import time
 
 from .. import __version__
-from ..common import batteryeval
+from ..common import batteryeval, fmt
 from ..common import version as versions
 
 log = logging.getLogger(__name__)
@@ -148,6 +149,45 @@ def _drives_test(dev, online):
     return _test("drives", name, worst, summary, details)
 
 
+# Output voltage of the usual power adapter per brand, for laptops whose
+# adapter does not report it (every barrel-plug charger). Most models of a
+# brand use the same voltage; the label on the adapter has the exact value.
+TYPICAL_ADAPTER_VOLTS = (
+    ("lenovo", 20.0),
+    ("hewlett", 19.5),
+    ("hp", 19.5),
+    ("dell", 19.5),
+    ("sony", 19.5),
+    ("msi", 19.5),
+    ("micro-star", 19.5),
+    ("acer", 19.0),
+    ("asus", 19.0),
+    ("toshiba", 19.0),
+    ("dynabook", 19.0),
+    ("fujitsu", 19.0),
+    ("samsung", 19.0),
+    ("medion", 19.0),
+    ("gigabyte", 19.0),
+    ("clevo", 19.0),
+    ("panasonic", 15.6),
+    ("microsoft", 15.0),
+)
+
+
+def adapter_voltage(report):
+    """(volts, basis) of the laptop's power adapter: measured on USB-C
+    chargers, otherwise the typical value for the brand. (None, None) if
+    unknown."""
+    v = (report.get("battery") or {}).get("adapter_voltage_v")
+    if isinstance(v, (int, float)) and v > 0:
+        return float(v), "reported by the USB-C adapter"
+    vendor = ((report.get("system") or {}).get("vendor") or "").lower()
+    for name, volts in TYPICAL_ADAPTER_VOLTS:
+        if vendor.startswith(name):
+            return volts, "typical for this brand, check the adapter label"
+    return None, None
+
+
 def battery_verdict(b):
     return batteryeval.evaluate(b)
 
@@ -195,6 +235,8 @@ def _battery_test(dev, online):
             (p + "Firmware health", b.get("health")),
         ]
     details.append(("AC connected", _yn(info.get("ac_online"))))
+    volts, basis = adapter_voltage(r)
+    details.append(("Adapter voltage", f"{volts:g} V ({basis})" if volts else None))
     return _test("battery", name, state, "; ".join(summaries), details)
 
 
@@ -333,7 +375,7 @@ STAGE_TEXT = {
 }
 
 
-def status(dev, online, progress=None):
+def status(dev, online, progress=None, eta=None):
     """Values for the status column: text, overall state, shred progress."""
     results = tests(dev, online)
     passed, counted, failed, running = test_counts(results)
@@ -344,6 +386,10 @@ def status(dev, online, progress=None):
     if shredding:
         pct = progress if isinstance(progress, (int, float)) else None
         text = "Wiping" + (f" {pct * 100:.0f} %" if pct is not None else "")
+        left = fmt.fmt_duration(eta)
+        if left:
+            text += f" · {left} left"
+        text += f" · {score}"
     elif not online:
         text = "offline"
         if dev.get("lost_during"):
@@ -376,7 +422,7 @@ def status(dev, online, progress=None):
     }
 
 
-@_safe(lambda dev, online, progress=None: {
+@_safe(lambda dev, online, progress=None, eta=None: {
         "online": online,
         "serial": dev["serial"],
         "model": "",
@@ -386,10 +432,10 @@ def status(dev, online, progress=None):
         "progress": None,
         "added": dev.get("first_seen") or 0,
     })
-def summary(dev, online, progress=None):
+def summary(dev, online, progress=None, eta=None):
     """Values for the device list."""
     r = dev.get("report") or {}
-    st = status(dev, online, progress)
+    st = status(dev, online, progress, eta)
     return {
         "online": online,
         "serial": dev["serial"],
@@ -398,6 +444,7 @@ def summary(dev, online, progress=None):
         "state": st["state"],
         "shredding": st["shredding"],
         "progress": st["progress"],
+        "eta": eta if st["shredding"] else None,
         "added": dev.get("first_seen") or 0,
     }
 
@@ -412,6 +459,33 @@ def _gpu_text(gpu):
     if gpu.get("adapters"):
         return "integrated"
     return None
+
+
+def _intel_generation(number):
+    """Core i generation from the model number: 520 -> 1, 5200 -> 5, 1135 -> 11, 10510 -> 10."""
+    if len(number) == 3:
+        return 1
+    if len(number) == 4:
+        return int(number[:2]) if number[0] == "1" else int(number[0])
+    if len(number) == 5:
+        return int(number[:2])
+    return None
+
+
+def cpu_name(model):
+    """Short CPU name with the generation, e.g. "Intel Core i5-5200U (5th gen)"."""
+    if not model:
+        return None
+    name = re.sub(r"\((R|TM|tm|r)\)|\bCPU\b|@\s*[\d.]+\s*GHz|\b\d+(th|st|nd|rd) Gen\b|with Radeon.*$", " ", model)
+    name = re.sub(r"\s+", " ", name).strip(" -")
+    # i5-5200U, or the first generation's "i5 M 520"
+    m = re.search(r"\bi[3579]-(\d{3,5})", name) or re.search(r"\bi[3579] [A-Z]{1,2} ?(\d{3})\b", name)
+    if m:
+        gen = _intel_generation(m.group(1))
+        if gen:
+            suffix = {1: "st", 2: "nd", 3: "rd"}.get(gen if gen < 20 and gen not in (11, 12, 13) else 0, "th")
+            name += f" ({gen}{suffix} gen)"
+    return name
 
 
 def client_version_text(v):
@@ -446,19 +520,27 @@ def info_sections(dev, online, progress=None):
         ),
         row("Manufacturing year", year.get("estimate")),
         row("Status", status(dev, online, progress)["text"]),
-        row("IP address", dev.get("ip")),
-        row("Date added", fmt_time(dev.get("first_seen"))),
-        row("Client version", client_version_text(r.get("client_version"))),
     ]
+    more = [
+        ("IP address", dev.get("ip")),
+        ("Date added", fmt_time(dev.get("first_seen"))),
+        ("Client version", client_version_text(r.get("client_version"))),
+    ]
+    if any(v for _, v in more):
+        names = [k for k, v in more if v]
+        device.append(row("Details", ", ".join([names[0]] + [n[0].lower() + n[1:] if n != "IP address" else n for n in names[1:]]), more))
 
-    cpu_txt = None
-    if cpu.get("cores") or cpu.get("max_ghz"):
-        cpu_txt = _join(_v(cpu.get("cores"), " cores"), _v(cpu.get("max_ghz"), " GHz"), sep=", ")
+    cpu_txt = _join(
+        cpu_name(cpu.get("model")),
+        _v(cpu.get("cores"), " cores"),
+        _v(cpu.get("max_ghz"), " GHz"),
+        sep=", ",
+    )
     hardware = [
         row(
             "CPU",
             cpu_txt,
-            [("Name", cpu.get("model")), ("Threads", cpu.get("threads")), ("64-bit", _yn(cpu.get("flags_64bit")))],
+            [("Full name", cpu.get("model")), ("Threads", cpu.get("threads")), ("64-bit", _yn(cpu.get("flags_64bit")))],
         ),
         row(
             "RAM",
@@ -503,6 +585,9 @@ def info_sections(dev, online, progress=None):
         )
     if "battery" in r and not bats and batinfo.get("installed") is False:
         hardware.append(row("Battery", "none"))
+    volts, basis = adapter_voltage(r)
+    if volts:
+        hardware.append(row("Power adapter", f"{volts:g} V", [("Source", basis)]))
 
     st = r.get("storage") or {}
     if st:

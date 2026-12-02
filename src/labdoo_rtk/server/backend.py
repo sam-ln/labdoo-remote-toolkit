@@ -29,6 +29,7 @@ class Backend:
         self.clients = {}  # serial -> websocket
         self.stages = {}  # serial -> stage name (live)
         self.progress = {}  # serial -> shred progress 0..1, None if unknown
+        self.eta = {}  # serial -> estimated seconds left of the shred, None if unknown
         self.advertiser = None
         self.ready = threading.Event()
         self.error = None
@@ -167,6 +168,7 @@ class Backend:
                 del self.clients[serial]
                 stage = self.stages.pop(serial, None)
                 self.progress.pop(serial, None)
+                self.eta.pop(serial, None)
                 if stage in ("stress_test", "shredding", "collecting"):
                     self.db.mark_lost(serial, stage)
                     self._incident(serial, f"connection lost during {stage}")
@@ -183,11 +185,20 @@ class Backend:
         t = msg["type"]
         if t == "stage":
             stage = msg.get("stage")
+            if self.stages.get(serial) == "shredding" and stage in ("collecting", "stress_test", "done"):
+                # the checks still running next to a wipe: the wipe stays the
+                # stage, the check results show up in the tests anyway
+                log.debug("%s: %s during the wipe", serial, stage)
+                self.notify("report", serial, {"sections": []})
+                return
             self.stages[serial] = stage
             if stage == "shredding":
                 self.progress[serial] = msg.get("progress")
+                eta = msg.get("eta")
+                self.eta[serial] = eta if isinstance(eta, (int, float)) and eta >= 0 else None
             else:
                 self.progress.pop(serial, None)
+                self.eta.pop(serial, None)
             self.db.set_stage(serial, stage, msg.get("detail"))
             self.notify("stage", serial, {"stage": stage, "detail": msg.get("detail"), "progress": msg.get("progress")})
         elif t == "report":
