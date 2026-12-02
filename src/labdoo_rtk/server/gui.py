@@ -15,16 +15,28 @@ from PySide6.QtCore import (
     QUrl,
     Signal,
 )
-from PySide6.QtGui import QAction, QBrush, QColor, QDesktopServices, QFont, QGuiApplication, QKeySequence
+from PySide6.QtGui import (
+    QAction,
+    QBrush,
+    QColor,
+    QDesktopServices,
+    QFont,
+    QGuiApplication,
+    QIcon,
+    QKeySequence,
+    QPainter,
+    QPixmap,
+)
 from PySide6.QtWidgets import (
     QAbstractItemView,
+    QApplication,
     QCheckBox,
     QComboBox,
     QDialog,
     QDialogButtonBox,
     QFileDialog,
     QFormLayout,
-    QGridLayout,
+    QFrame,
     QGroupBox,
     QHBoxLayout,
     QHeaderView,
@@ -35,11 +47,18 @@ from PySide6.QtWidgets import (
     QMainWindow,
     QMessageBox,
     QPlainTextEdit,
+    QProgressBar,
     QPushButton,
     QScrollArea,
     QSpinBox,
     QSplitter,
+    QStyle,
+    QStyledItemDelegate,
+    QStyleOption,
+    QStyleOptionProgressBar,
     QTableView,
+    QTabWidget,
+    QToolButton,
     QVBoxLayout,
     QWidget,
 )
@@ -50,22 +69,46 @@ from . import clientconfig, present, stick
 from . import config as server_config
 
 COLUMNS = [
-    ("online", ""),
     ("serial", "Serial"),
     ("model", "Model"),
-    ("cpu", "CPU"),
-    ("ram", "RAM"),
-    ("storage", "Storage"),
-    ("battery", "Battery"),
-    ("year", "Year"),
     ("status", "Status"),
-    ("last_seen", "Last seen"),
 ]
+STATUS_COL = 2
 
 GREEN = QColor("#2e7d32")
 GREY = QColor("#9e9e9e")
 RED = QColor("#c62828")
 ORANGE = QColor("#ef6c00")
+BLUE = QColor("#1565c0")
+
+STATE_COLOR = {
+    present.PASS: GREEN,
+    present.FAIL: RED,
+    present.WARN: ORANGE,
+    present.RUNNING: BLUE,
+    present.MISSING: GREY,
+    present.NA: GREY,
+}
+STATE_MARK = {
+    present.PASS: "✔",
+    present.FAIL: "✘",
+    present.WARN: "⚠",
+    present.RUNNING: "…",
+    present.MISSING: "–",
+    present.NA: "–",
+}
+
+
+def dot_icon(color, size=10):
+    pm = QPixmap(size, size)
+    pm.fill(Qt.transparent)
+    p = QPainter(pm)
+    p.setRenderHint(QPainter.Antialiasing)
+    p.setBrush(color)
+    p.setPen(Qt.NoPen)
+    p.drawEllipse(1, 1, size - 2, size - 2)
+    p.end()
+    return QIcon(pm)
 
 
 class Bridge(QObject):
@@ -85,16 +128,15 @@ class DeviceModel(QAbstractTableModel):
         super().__init__()
         self.db = db
         self.backend = backend
-        self.devices = []
         self.rows = []
+        self.icons = {True: dot_icon(GREEN), False: dot_icon(GREY)}
 
     def reload(self):
         self.beginResetModel()
         online = self.backend.online()
-        self.devices = self.db.all()
         self.rows = []
-        for d in self.devices:
-            s = present.summary(d, d["serial"] in online)
+        for d in self.db.all():
+            s = present.summary(d, d["serial"] in online, self.backend.progress.get(d["serial"]))
             s["problems"] = present.problems(d)
             self.rows.append(s)
         self.endResetModel()
@@ -116,64 +158,185 @@ class DeviceModel(QAbstractTableModel):
         row = self.rows[index.row()]
         key = COLUMNS[index.column()][0]
         if role == Qt.DisplayRole:
-            if key == "online":
-                return "●"
             return row[key]
         if role == Qt.UserRole:
-            if key == "online":
-                return 1 if row["online"] else 0
-            return row[key]
-        if role == Qt.ForegroundRole:
-            if key == "online":
-                return QBrush(GREEN if row["online"] else GREY)
             if key == "status":
-                if "SHRED" in row["status"]:
-                    return QBrush(ORANGE)
-                if "lost" in row["status"]:
-                    return QBrush(RED)
-                if not row["online"]:
+                return f"{int(row['online'])} {row['status']}"
+            return row[key]
+        if role == Qt.DecorationRole and key == "serial":
+            return self.icons[row["online"]]
+        if role == Qt.ForegroundRole:
+            if key == "status":
+                if not row["online"] and row["state"] != present.FAIL:
                     return QBrush(GREY)
-            if key == "battery" and "DEFECT" in (row["battery"] or ""):
-                return QBrush(RED)
+                return QBrush(STATE_COLOR[row["state"]])
             if key == "serial" and row["problems"]:
                 return QBrush(RED)
         if role == Qt.ToolTipRole:
-            if key == "online":
-                return "online" if row["online"] else "offline"
+            tip = "online" if row["online"] else "offline"
             if row["problems"]:
-                return "\n".join(row["problems"])
-        if role == Qt.TextAlignmentRole and key == "online":
-            return Qt.AlignCenter
+                tip += "\n" + "\n".join(row["problems"])
+            return tip
         return None
 
     def serial_at(self, row):
         return self.rows[row]["serial"] if 0 <= row < len(self.rows) else None
 
+    def row_for(self, row):
+        return self.rows[row] if 0 <= row < len(self.rows) else None
+
+
+class StatusDelegate(QStyledItemDelegate):
+    """Draws a progress bar in the status column while a laptop is wiping."""
+
+    def __init__(self, view, proxy, model):
+        super().__init__(view)
+        self.proxy = proxy
+        self.model = model
+
+    def paint(self, painter, option, index):
+        row = self.model.row_for(self.proxy.mapToSource(index).row())
+        if not row or not row["shredding"]:
+            return super().paint(painter, option, index)
+        if option.state & QStyle.State_Selected:
+            painter.fillRect(option.rect, option.palette.highlight())
+        bar = QStyleOptionProgressBar()
+        bar.rect = option.rect.adjusted(2, 3, -2, -3)
+        bar.minimum = 0
+        bar.textVisible = True
+        if row["progress"] is None:
+            bar.maximum = 0  # busy indicator
+            bar.progress = 0
+            bar.text = "Wiping"
+        else:
+            bar.maximum = 1000
+            bar.progress = int(row["progress"] * 1000)
+            bar.text = f"Wiping {row['progress'] * 100:.0f} %"
+        bar.state = QStyle.State_Enabled | QStyle.State_Horizontal
+        QApplication.style().drawControl(QStyle.CE_ProgressBar, bar, painter)
+
 
 # ---------------------------------------------------------------- detail panel
 
 
-class CopyLabel(QLabel):
-    copied = Signal(str)
+class ValueLine(QWidget):
+    """label | value | copy button that appears on hover."""
 
-    def __init__(self, text):
-        super().__init__(text)
+    copied = Signal(str)
+    clicked = Signal()
+
+    def __init__(self, label, value, indent=0, mark=None, mark_color=None, bold=False, value_color=None):
+        super().__init__()
+        self.value = value
+        lay = QHBoxLayout(self)
+        lay.setContentsMargins(4 + indent, 1, 4, 1)
+        lay.setSpacing(6)
+        self.arrow = QLabel("")
+        self.arrow.setFixedWidth(12)
+        lay.addWidget(self.arrow)
+        if mark:
+            m = QLabel(mark)
+            f = m.font()
+            f.setPointSize(f.pointSize() + 3)
+            f.setBold(True)
+            m.setFont(f)
+            m.setFixedWidth(22)
+            m.setStyleSheet(f"color: {mark_color.name()};")
+            lay.addWidget(m)
+        key = QLabel(label)
+        key.setMinimumWidth(150 - indent if not mark else 110)
+        key.setAlignment(Qt.AlignLeft | Qt.AlignTop)
+        if bold:
+            key.setStyleSheet("font-weight: bold;")
+        else:
+            key.setStyleSheet("color: palette(dark);")
+        lay.addWidget(key)
+        self.val = QLabel(value)
+        self.val.setWordWrap(True)
+        self.val.setTextInteractionFlags(Qt.TextSelectableByMouse)
+        if value_color is not None:
+            self.val.setStyleSheet(f"color: {value_color.name()};")
+        lay.addWidget(self.val, 1)
+        self.copy = QToolButton()
+        self.copy.setText("Copy")
+        self.copy.setAutoRaise(True)
+        self.copy.setCursor(Qt.PointingHandCursor)
+        self.copy.setToolTip("Copy value")
+        sp = self.copy.sizePolicy()
+        sp.setRetainSizeWhenHidden(True)
+        self.copy.setSizePolicy(sp)
+        self.copy.hide()
+        self.copy.clicked.connect(self._copy)
+        lay.addWidget(self.copy, 0, Qt.AlignTop)
+
+    def set_expandable(self, expanded):
+        self.arrow.setText("▾" if expanded else "▸")
         self.setCursor(Qt.PointingHandCursor)
-        self.setToolTip("Click to copy")
-        self.setWordWrap(True)
-        self.setTextInteractionFlags(Qt.NoTextInteraction)
-        self.setStyleSheet("QLabel { padding: 2px 4px; border-radius: 3px; } QLabel:hover { background: palette(midlight); }")
+
+    def _copy(self):
+        QGuiApplication.clipboard().setText(self.value)
+        self.copied.emit(self.value)
+        self.copy.setText("Copied")
+        QTimer.singleShot(800, lambda: self.copy.setText("Copy"))
+
+    def enterEvent(self, event):
+        self.copy.show()
+        self.setStyleSheet("ValueLine { background: palette(midlight); border-radius: 3px; }")
+        super().enterEvent(event)
+
+    def leaveEvent(self, event):
+        self.copy.hide()
+        self.setStyleSheet("")
+        super().leaveEvent(event)
 
     def mousePressEvent(self, event):
-        QGuiApplication.clipboard().setText(self.text())
-        self.copied.emit(self.text())
-        self.setStyleSheet("QLabel { padding: 2px 4px; border-radius: 3px; background: #c8e6c9; color: black; }")
-        QTimer.singleShot(
-            400,
-            lambda: self.setStyleSheet(
-                "QLabel { padding: 2px 4px; border-radius: 3px; } QLabel:hover { background: palette(midlight); }"
-            ),
-        )
+        if event.button() == Qt.LeftButton:
+            self.clicked.emit()
+        super().mousePressEvent(event)
+
+    def paintEvent(self, event):
+        # make the style sheet background work on a plain QWidget subclass
+        opt = QStyleOption()
+        opt.initFrom(self)
+        p = QPainter(self)
+        self.style().drawPrimitive(QStyle.PE_Widget, opt, p, self)
+
+
+class ExpandableRow(QWidget):
+    """A ValueLine that shows more lines below it when clicked."""
+
+    toggled = Signal(str, bool)
+
+    def __init__(self, key, head, children, expanded):
+        super().__init__()
+        self.key = key
+        lay = QVBoxLayout(self)
+        lay.setContentsMargins(0, 0, 0, 0)
+        lay.setSpacing(0)
+        self.head = head
+        lay.addWidget(head)
+        self.box = QWidget()
+        bl = QVBoxLayout(self.box)
+        bl.setContentsMargins(0, 0, 0, 4)
+        bl.setSpacing(0)
+        for c in children:
+            bl.addWidget(c)
+        lay.addWidget(self.box)
+        self.has_children = bool(children)
+        if self.has_children:
+            head.clicked.connect(self.toggle)
+        self.set_expanded(expanded)
+
+    def set_expanded(self, on):
+        on = on and self.has_children
+        self.box.setVisible(on)
+        if self.has_children:
+            self.head.set_expandable(on)
+
+    def toggle(self):
+        on = not self.box.isVisible()
+        self.set_expanded(on)
+        self.toggled.emit(self.key, on)
 
 
 class DetailPanel(QWidget):
@@ -199,27 +362,58 @@ class DetailPanel(QWidget):
         btns.addStretch(1)
         outer.addLayout(btns)
 
-        self.scroll = QScrollArea()
-        self.scroll.setWidgetResizable(True)
-        self.inner = QWidget()
-        self.inner_layout = QVBoxLayout(self.inner)
-        self.inner_layout.addStretch(1)
-        self.scroll.setWidget(self.inner)
-        outer.addWidget(self.scroll, 4)
+        self.wipe_box = QWidget()
+        wl = QVBoxLayout(self.wipe_box)
+        wl.setContentsMargins(0, 4, 0, 4)
+        self.wipe_bar = QProgressBar()
+        self.wipe_bar.setRange(0, 1000)
+        self.wipe_label = QLabel()
+        self.wipe_label.setWordWrap(True)
+        wl.addWidget(self.wipe_bar)
+        wl.addWidget(self.wipe_label)
+        self.wipe_box.hide()
+        outer.addWidget(self.wipe_box)
 
-        outer.addWidget(QLabel("Command log"))
+        split = QSplitter(Qt.Vertical)
+        self.tabs = QTabWidget()
+        self.info_scroll, self.info_layout = self._scroll_page()
+        self.tests_scroll, self.tests_layout = self._scroll_page()
+        self.tabs.addTab(self.info_scroll, "Information")
+        self.tabs.addTab(self.tests_scroll, "Tests")
+        split.addWidget(self.tabs)
+
+        logw = QWidget()
+        ll = QVBoxLayout(logw)
+        ll.setContentsMargins(0, 0, 0, 0)
+        ll.addWidget(QLabel("Command log"))
         self.log = QPlainTextEdit()
         self.log.setReadOnly(True)
         self.log.setMaximumBlockCount(5000)
         mono = QFont("Monospace")
         mono.setStyleHint(QFont.TypeWriter)
         self.log.setFont(mono)
-        outer.addWidget(self.log, 1)
+        ll.addWidget(self.log)
+        split.addWidget(logw)
+        split.setStretchFactor(0, 4)
+        split.setStretchFactor(1, 1)
+        split.setSizes([620, 140])
+        outer.addWidget(split, 1)
 
         self.dev = None
         self.online = False
+        self.signature = None
+        self.expanded = set()  # keys of expanded rows, kept across devices
         self.copy_all.clicked.connect(self._copy_all)
         self.copy_json.clicked.connect(self._copy_json)
+
+    def _scroll_page(self):
+        scroll = QScrollArea()
+        scroll.setWidgetResizable(True)
+        inner = QWidget()
+        lay = QVBoxLayout(inner)
+        lay.addStretch(1)
+        scroll.setWidget(inner)
+        return scroll, lay
 
     def _copy_all(self):
         if self.dev:
@@ -231,38 +425,125 @@ class DetailPanel(QWidget):
             QGuiApplication.clipboard().setText(json.dumps(self.dev.get("report"), indent=2))
             self.copied.emit("JSON report")
 
-    def show_device(self, dev, online):
-        self.dev = dev
-        self.online = online
-        # clear
-        while self.inner_layout.count() > 1:
-            item = self.inner_layout.takeAt(0)
+    @staticmethod
+    def _clear(layout):
+        while layout.count() > 1:
+            item = layout.takeAt(0)
             if item.widget():
                 item.widget().deleteLater()
+
+    def _on_toggle(self, key, on):
+        (self.expanded.add if on else self.expanded.discard)(key)
+
+    def _line(self, label, value, indent=0, **kw):
+        w = ValueLine(label, value, indent, **kw)
+        w.copied.connect(self.copied)
+        return w
+
+    def show_device(self, dev, online, progress=None):
+        self.dev = dev
+        self.online = online
         if dev is None:
+            self.signature = None
+            self._clear(self.info_layout)
+            self._clear(self.tests_layout)
+            self.wipe_box.hide()
             self.title.setText("No device selected")
             return
+        self._show_wipe(dev, online, progress)
+        shredding = online and dev.get("stage") == "shredding"
+        sig = json.dumps(
+            [
+                dev["serial"],
+                dev.get("report"),
+                dev.get("stage"),
+                None if shredding else dev.get("stage_detail"),
+                dev.get("lost_during"),
+                dev.get("ip"),
+                online,
+            ],
+            sort_keys=True,
+            default=str,
+        )
+        if sig == self.signature:
+            return  # only the progress changed, keep the widgets
+        self.signature = sig
         model = (dev.get("report") or {}).get("system", {}).get("model")
         self.title.setText(f"{model or 'Unknown model'}  ·  {dev['serial']}")
+        bars = (self.info_scroll.verticalScrollBar().value(), self.tests_scroll.verticalScrollBar().value())
+
+        self._clear(self.info_layout)
         pos = 0
-        for title, rows in present.sections(dev, online):
+        for title, rows in present.info_sections(dev, online):
             if not rows:
                 continue
             box = QGroupBox(title)
-            grid = QGridLayout(box)
-            grid.setColumnStretch(1, 1)
-            for i, (k, v) in enumerate(rows):
-                key = QLabel(k)
-                key.setStyleSheet("color: palette(dark);")
-                key.setAlignment(Qt.AlignRight | Qt.AlignTop)
-                val = CopyLabel(v)
-                val.copied.connect(self.copied)
-                if title == "Problems" or v.startswith(("FAILED", "WARNING")) or (k.endswith("Reported defect") and v == "yes"):
-                    val.setStyleSheet(val.styleSheet() + " QLabel { color: #c62828; font-weight: bold; }")
-                grid.addWidget(key, i, 0)
-                grid.addWidget(val, i, 1)
-            self.inner_layout.insertWidget(pos, box)
+            bl = QVBoxLayout(box)
+            bl.setSpacing(0)
+            for r in rows:
+                key = f"info:{title}:{r['label']}"
+                head = self._line(r["label"], r["value"])
+                kids = [self._line(k, v, indent=16) for k, v in r["children"]]
+                er = ExpandableRow(key, head, kids, key in self.expanded)
+                er.toggled.connect(self._on_toggle)
+                bl.addWidget(er)
+            self.info_layout.insertWidget(pos, box)
             pos += 1
+
+        self._clear(self.tests_layout)
+        results = present.tests(dev, online)
+        passed, counted, failed, running = present.test_counts(results)
+        head = QLabel(f"{passed} of {counted} tests passed" + (f", {running} running" if running else ""))
+        f = head.font()
+        f.setBold(True)
+        head.setFont(f)
+        self.tests_layout.insertWidget(0, head)
+        pos = 1
+        for t in results:
+            key = f"test:{t['key']}"
+            color = STATE_COLOR[t["state"]]
+            line = self._line(
+                t["name"],
+                t["summary"],
+                mark=STATE_MARK[t["state"]],
+                mark_color=color,
+                bold=True,
+                value_color=color if t["state"] in (present.FAIL, present.WARN) else None,
+            )
+            kids = [self._line(k, v, indent=40) for k, v in t["details"]]
+            er = ExpandableRow(key, line, kids, key in self.expanded)
+            er.toggled.connect(self._on_toggle)
+            frame = QFrame()
+            frame.setFrameShape(QFrame.StyledPanel)
+            fl = QVBoxLayout(frame)
+            fl.setContentsMargins(2, 2, 2, 2)
+            fl.addWidget(er)
+            self.tests_layout.insertWidget(pos, frame)
+            pos += 1
+        incidents = (dev.get("report") or {}).get("incidents") or []
+        if incidents:
+            box = QGroupBox("Events")
+            bl = QVBoxLayout(box)
+            for i in incidents:
+                bl.addWidget(self._line("", i))
+            self.tests_layout.insertWidget(pos, box)
+
+        QTimer.singleShot(0, lambda: self.info_scroll.verticalScrollBar().setValue(bars[0]))
+        QTimer.singleShot(0, lambda: self.tests_scroll.verticalScrollBar().setValue(bars[1]))
+
+    def _show_wipe(self, dev, online, progress):
+        if online and dev.get("stage") == "shredding":
+            self.wipe_box.show()
+            if progress is None:
+                self.wipe_bar.setRange(0, 0)
+                self.wipe_bar.setFormat("Wiping")
+            else:
+                self.wipe_bar.setRange(0, 1000)
+                self.wipe_bar.setValue(int(progress * 1000))
+                self.wipe_bar.setFormat(f"Wiping {progress * 100:.1f} %")
+            self.wipe_label.setText(dev.get("stage_detail") or "")
+        else:
+            self.wipe_box.hide()
 
     def show_log(self, commands):
         self.log.clear()
@@ -277,8 +558,21 @@ class DetailPanel(QWidget):
 
     def append_header(self, c):
         params = json.loads(c["params"]) if isinstance(c.get("params"), str) else (c.get("params") or {})
-        extra = params.get("cmd") or ("shutdown after: yes" if params.get("shutdown") else "")
+        if c["action"] == "shred":
+            extra = describe_shred(params) + (", then shut down" if params.get("shutdown") else "")
+        else:
+            extra = params.get("cmd") or ""
         self.log.appendPlainText(f"\n=== {present.fmt_time(c['ts'])} {c['action']} {extra}".rstrip())
+
+
+def describe_shred(p):
+    passes = p.get("passes", 2)
+    txt = f"{passes}x {'zeros' if p.get('pattern') == 'zeros' else 'random data'}"
+    if p.get("zero_pass"):
+        txt += " + zero pass"
+    if p.get("secure_erase"):
+        txt += ", built-in erase on SSDs"
+    return txt
 
 
 # ---------------------------------------------------------------- dialogs
@@ -287,7 +581,7 @@ class DetailPanel(QWidget):
 class ShredDialog(QDialog):
     def __init__(self, parent, targets):
         super().__init__(parent)
-        self.setWindowTitle("Shred drives")
+        self.setWindowTitle("Wipe drives")
         lay = QVBoxLayout(self)
         txt = ["All drives except the boot USB stick will be wiped on:"]
         for serial, model, disks in targets:
@@ -297,10 +591,44 @@ class ShredDialog(QDialog):
         info = QLabel("\n".join(txt))
         info.setTextInteractionFlags(Qt.TextSelectableByMouse)
         lay.addWidget(info)
+
+        box = QGroupBox("Method")
+        form = QFormLayout(box)
+        self.passes = QSpinBox()
+        self.passes.setRange(1, 35)
+        self.passes.setValue(2)
+        form.addRow("Passes:", self.passes)
+        self.pattern = QComboBox()
+        self.pattern.addItem("Random data", "random")
+        self.pattern.addItem("Zeros", "zeros")
+        form.addRow("Write:", self.pattern)
+        self.zero_pass = QCheckBox("Finish with a pass of zeros")
+        form.addRow("", self.zero_pass)
+        self.pattern.currentIndexChanged.connect(
+            lambda _: self.zero_pass.setEnabled(self.pattern.currentData() == "random")
+        )
+        self.secure = QCheckBox("Use the drive's built-in erase on SSDs")
+        self.secure.setToolTip(
+            "NVMe: nvme format (crypto erase if supported)\n"
+            "SATA SSD: ATA Secure Erase (the laptop may suspend for 5 s if the BIOS froze the drive)\n"
+            "eMMC: blkdiscard --secure\n"
+            "Reaches all flash cells including spare areas. If the drive does not support it,\n"
+            "it is overwritten as set above. Hard disks are always overwritten."
+        )
+        form.addRow("SSDs:", self.secure)
+        hint = QLabel(
+            "NVMe: nvme format, SATA SSD: ATA Secure Erase, eMMC: secure discard.\n"
+            "Reaches all flash cells including the spare area. Drives that do not\n"
+            "support it are overwritten as set above. Hard disks are always overwritten."
+        )
+        hint.setStyleSheet("color: palette(dark);")
+        form.addRow("", hint)
+        lay.addWidget(box)
+
         warn = QLabel("This cannot be undone.")
         warn.setStyleSheet("color: #c62828; font-weight: bold;")
         lay.addWidget(warn)
-        self.shutdown = QCheckBox("Shut down the laptop after the shred completes")
+        self.shutdown = QCheckBox("Shut down the laptop after the wipe completes")
         self.shutdown.setChecked(True)
         lay.addWidget(self.shutdown)
         form = QFormLayout()
@@ -309,7 +637,7 @@ class ShredDialog(QDialog):
         form.addRow("Type SHRED to confirm:", self.confirm)
         lay.addLayout(form)
         self.buttons = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel)
-        self.buttons.button(QDialogButtonBox.Ok).setText("Shred")
+        self.buttons.button(QDialogButtonBox.Ok).setText("Wipe")
         self.buttons.button(QDialogButtonBox.Ok).setEnabled(False)
         self.buttons.accepted.connect(self.accept)
         self.buttons.rejected.connect(self.reject)
@@ -317,6 +645,16 @@ class ShredDialog(QDialog):
         self.confirm.textChanged.connect(
             lambda t: self.buttons.button(QDialogButtonBox.Ok).setEnabled(t.strip() == "SHRED")
         )
+
+    def params(self):
+        pattern = self.pattern.currentData()
+        return {
+            "passes": self.passes.value(),
+            "pattern": pattern,
+            "zero_pass": self.zero_pass.isChecked() and pattern == "random",
+            "secure_erase": self.secure.isChecked(),
+            "shutdown": self.shutdown.isChecked(),
+        }
 
 
 class StickConfigDialog(QDialog):
@@ -568,17 +906,18 @@ class MainWindow(QMainWindow):
         self.table.setModel(self.proxy)
         self.table.setSelectionBehavior(QAbstractItemView.SelectRows)
         self.table.setSelectionMode(QAbstractItemView.ExtendedSelection)
+        # newest first (database order) until a header is clicked
+        self.table.horizontalHeader().setSortIndicator(-1, Qt.AscendingOrder)
         self.table.setSortingEnabled(True)
-        self.table.sortByColumn(9, Qt.DescendingOrder)
         self.table.verticalHeader().setVisible(False)
         self.table.setAlternatingRowColors(True)
         self.table.setEditTriggers(QAbstractItemView.NoEditTriggers)
+        self.table.setItemDelegateForColumn(STATUS_COL, StatusDelegate(self.table, self.proxy, self.model))
         h = self.table.horizontalHeader()
         h.setSectionResizeMode(QHeaderView.Interactive)
-        h.setSectionResizeMode(0, QHeaderView.ResizeToContents)
         h.setStretchLastSection(True)
-        for col, width in ((1, 120), (2, 230), (3, 110), (4, 80), (5, 170), (6, 110), (7, 50), (8, 190)):
-            h.resizeSection(col, width)
+        h.resizeSection(0, 150)
+        h.resizeSection(1, 260)
 
         self.filter = QLineEdit()
         self.filter.setPlaceholderText("Filter (serial, model, status ...)")
@@ -596,7 +935,7 @@ class MainWindow(QMainWindow):
         ll.addWidget(self.table)
 
         actions = QHBoxLayout()
-        self.btn_shred = QPushButton("Shred drives…")
+        self.btn_shred = QPushButton("Wipe drives…")
         self.btn_shred.setStyleSheet("QPushButton { color: #c62828; font-weight: bold; }")
         self.btn_cmd = QPushButton("Run command…")
         self.btn_recheck = QPushButton("Re-run checks")
@@ -615,9 +954,9 @@ class MainWindow(QMainWindow):
         split = QSplitter()
         split.addWidget(left)
         split.addWidget(self.detail)
-        split.setStretchFactor(0, 3)
-        split.setStretchFactor(1, 2)
-        split.setSizes([860, 540])
+        split.setStretchFactor(0, 1)
+        split.setStretchFactor(1, 1)
+        split.setSizes([680, 720])
         self.setCentralWidget(split)
 
         self._menu()
@@ -753,9 +1092,7 @@ class MainWindow(QMainWindow):
             self.current = None
             self.detail.show_device(None, False)
             return
-        bar = self.detail.scroll.verticalScrollBar().value()
-        self.detail.show_device(dev, self.backend.is_online(serial))
-        QTimer.singleShot(0, lambda: self.detail.scroll.verticalScrollBar().setValue(bar))
+        self.detail.show_device(dev, self.backend.is_online(serial), self.backend.progress.get(serial))
         if not keep_log:
             self.detail.show_log(self.db.commands(serial))
 
@@ -805,7 +1142,7 @@ class MainWindow(QMainWindow):
             targets.append((s, (r.get("system") or {}).get("model"), disks or ["(drive list not reported yet)"]))
         dlg = ShredDialog(self, targets)
         if dlg.exec() == QDialog.Accepted:
-            self._send(serials, "shred", shutdown=dlg.shutdown.isChecked())
+            self._send(serials, "shred", **dlg.params())
 
     def do_command(self):
         serials = self._online_selected()

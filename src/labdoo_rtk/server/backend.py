@@ -27,6 +27,7 @@ class Backend:
         self.thread = None
         self.clients = {}  # serial -> websocket
         self.stages = {}  # serial -> stage name (live)
+        self.progress = {}  # serial -> shred progress 0..1, None if unknown
         self.advertiser = None
         self.ready = threading.Event()
         self.error = None
@@ -153,6 +154,7 @@ class Backend:
             if serial and self.clients.get(serial) is ws:
                 del self.clients[serial]
                 stage = self.stages.pop(serial, None)
+                self.progress.pop(serial, None)
                 if stage in ("stress_test", "shredding", "collecting"):
                     self.db.mark_lost(serial, stage)
                     self._incident(serial, f"connection lost during {stage}")
@@ -170,8 +172,12 @@ class Backend:
         if t == "stage":
             stage = msg.get("stage")
             self.stages[serial] = stage
+            if stage == "shredding":
+                self.progress[serial] = msg.get("progress")
+            else:
+                self.progress.pop(serial, None)
             self.db.set_stage(serial, stage, msg.get("detail"))
-            self.notify("stage", serial, {"stage": stage, "detail": msg.get("detail")})
+            self.notify("stage", serial, {"stage": stage, "detail": msg.get("detail"), "progress": msg.get("progress")})
         elif t == "report":
             data = msg.get("data") or {}
             if not isinstance(data, dict):
