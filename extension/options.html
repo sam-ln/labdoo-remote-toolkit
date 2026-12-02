@@ -2,12 +2,13 @@
 <html>
 <head>
   <meta charset="utf-8">
-  <title>Labdoo RTK default values</title>
+  <title data-i18n="Labdoo RTK default values">Labdoo RTK default values</title>
   <link rel="stylesheet" href="common.css">
   <style>
     main { max-width: 720px; margin: 24px auto; padding: 0 16px; }
     h1 { font-size: 20px; margin: 0 0 4px; }
     p { margin: 0 0 16px; }
+    .lang { display: flex; gap: 8px; align-items: center; justify-content: flex-end; margin-bottom: 8px; }
     .field { display: grid; grid-template-columns: 220px 1fr; gap: 12px; align-items: start; padding: 7px 0; border-bottom: 1px solid var(--line); }
     .field label { padding-top: 4px; }
     .field input[type=text], .field textarea, .field select { width: 100%; }
@@ -21,17 +22,28 @@
 </head>
 <body>
   <main>
-    <h1>Default values</h1>
-    <p class="muted">Filled in together with the laptop data. Empty fields stay as they are on the page.
-      Search fields take the entry as the site shows it after picking it, e.g. <code>Labdoo Hub Example (1234)</code>, one per line.
-      Quickest: fill one form by hand, then use “Save form as defaults” in the popup.</p>
+    <div class="lang">
+      <label for="language" data-i18n="Language">Language</label>
+      <select id="language">
+        <option value="" data-i18n="Browser language">Browser language</option>
+        <option value="en">English</option>
+        <option value="de">Deutsch</option>
+      </select>
+    </div>
+    <h1 data-i18n="Default values">Default values</h1>
+    <p class="muted">
+      <span data-i18n="Filled in together with the laptop data. Empty fields stay as they are on the page.">Filled in together with the laptop data. Empty fields stay as they are on the page.</span>
+      <span data-i18n="Search fields take the entry as the site shows it after picking it, e.g. “Labdoo Hub Example (1234)”, one per line.">Search fields take the entry as the site shows it after picking it, e.g. “Labdoo Hub Example (1234)”, one per line.</span>
+      <span data-i18n="Quickest: fill one form by hand, then use “Save form as defaults” in the popup.">Quickest: fill one form by hand, then use “Save form as defaults” in the popup.</span>
+    </p>
     <form id="form"></form>
     <div class="bar">
-      <button id="store" type="button">Save</button>
-      <button id="clear" type="button" class="plain">Clear all</button>
+      <button id="store" type="button" data-i18n="Save">Save</button>
+      <button id="clear" type="button" class="plain" data-i18n="Clear all">Clear all</button>
       <span id="state" class="muted"></span>
     </div>
   </main>
+  <script src="i18n.js"></script>
   <script src="choices.js"></script>
   <script src="fields.js"></script>
   <script src="options.js"></script>

@@ -3,8 +3,8 @@
   --fg: #1f2328;
   --muted: #6a737d;
   --line: #d8dee4;
-  --hover: #f1f5f2;
-  --accent: #2c6e49;
+  --hover: #fdf1ea;
+  --accent: #d84600; /* Labdoo orange, a little darker for readable white text */
   --bad: #c0392b;
   --good: #27ae60;
 }
@@ -14,8 +14,8 @@
     --fg: #e6e6e6;
     --muted: #9aa0a6;
     --line: #3a3d42;
-    --hover: #2a2e2c;
-    --accent: #6fcf97;
+    --hover: #2e2620;
+    --accent: #ff7a33;
     --bad: #ff7b72;
     --good: #6fcf97;
   }

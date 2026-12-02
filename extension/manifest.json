@@ -2,7 +2,8 @@
   "manifest_version": 2,
   "name": "Labdoo RTK",
   "version": "0.8.0",
-  "description": "Fills the Labdoo laptop form with the data collected by the Labdoo Remote Toolkit server. Not an official Labdoo product.",
+  "default_locale": "en",
+  "description": "__MSG_description__",
   "browser_specific_settings": {
     "gecko": {
       "id": "labdoo-remote-toolkit@sam-ln",
@@ -25,7 +26,7 @@
     "*://*.labdoo.org/*"
   ],
   "browser_action": {
-    "default_title": "Fill the Labdoo form",
+    "default_title": "__MSG_title__",
     "default_icon": "icon.svg",
     "default_popup": "popup.html"
   },

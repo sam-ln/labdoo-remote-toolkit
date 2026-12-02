@@ -6,12 +6,27 @@ import os
 import sys
 
 from .. import __version__
-from . import config
+from . import config, i18n
 from .backend import Backend
 from .db import Database
 
 
 LABDOO_ORANGE = "#f14e00"
+
+
+def _load_qt_translation(app, lang):
+    """Qt's own texts (Yes, Cancel, file dialogs) in the chosen language."""
+    if lang == "en":
+        return
+    try:
+        from PySide6.QtCore import QLibraryInfo, QTranslator
+
+        tr = QTranslator(app)
+        if tr.load(f"qtbase_{lang}", QLibraryInfo.path(QLibraryInfo.TranslationsPath)):
+            app.installTranslator(tr)
+            app._qt_translator = tr  # keep a reference
+    except Exception:
+        logging.exception("could not load the Qt translation")
 
 
 def set_accent(app):
@@ -59,6 +74,8 @@ def main(argv=None):
     app = QApplication(sys.argv if argv is None else ["labdoo-rtk-server"] + list(argv))
     app.setApplicationName("Labdoo Remote Toolkit Server")
     set_accent(app)
+    lang = i18n.set_language(cfg.language)
+    _load_qt_translation(app, lang)
     try:
         from .icon import app_icon
 

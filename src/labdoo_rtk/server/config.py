@@ -33,6 +33,7 @@ class ServerConfig:
     db_path: str
     path: str
     token_generated: bool = False
+    language: str = ""  # "", "en" or "de"; "" follows the system
 
 
 def new_token():
@@ -48,7 +49,7 @@ def _write_default(path, db_path, token):
             "bind = 0.0.0.0\n"
             f"port = {DEFAULT_PORT}\n"
             "# Shared secret, generated on first start. Clients need the same\n"
-            "# value; use File > Generate client config in the server window.\n"
+            "# value; use File > Prepare USB Boot Device in the server window.\n"
             f"token = {token}\n"
             "# Announce the server via mDNS and UDP broadcast\n"
             "advertise = yes\n"
@@ -56,18 +57,23 @@ def _write_default(path, db_path, token):
         )
 
 
-def set_token(path, token):
-    """Replace the token in an existing config file, keeping comments."""
+def set_value(path, key, value):
+    """Set a [server] value in an existing config file, keeping comments."""
     with open(path, encoding="utf-8") as f:
         text = f.read()
-    if re.search(r"^\s*token\s*=.*$", text, re.M):
-        text = re.sub(r"^\s*token\s*=.*$", f"token = {token}", text, count=1, flags=re.M)
+    pattern = r"^\s*%s\s*=.*$" % re.escape(key)
+    if re.search(pattern, text, re.M):
+        text = re.sub(pattern, lambda m: f"{key} = {value}", text, count=1, flags=re.M)
     elif re.search(r"^\[server\]\s*$", text, re.M):
-        text = re.sub(r"^\[server\]\s*$", f"[server]\ntoken = {token}", text, count=1, flags=re.M)
+        text = re.sub(r"^\[server\]\s*$", lambda m: f"[server]\n{key} = {value}", text, count=1, flags=re.M)
     else:
-        text = f"[server]\ntoken = {token}\n" + text
+        text = f"[server]\n{key} = {value}\n" + text
     with open(path, "w", encoding="utf-8") as f:
         f.write(text)
+
+
+def set_token(path, token):
+    set_value(path, "token", token)
 
 
 def load(path=None):
@@ -88,6 +94,7 @@ def load(path=None):
                 "token": "",
                 "advertise": "yes",
                 "database": default_db,
+                "language": "",
             }
         }
     )
@@ -106,6 +113,7 @@ def load(path=None):
         db_path=os.path.expanduser(s.get("database")),
         path=path,
         token_generated=generated,
+        language=(s.get("language") or "").strip().lower(),
     )
 
 

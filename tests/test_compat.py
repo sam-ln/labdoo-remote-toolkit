@@ -71,3 +71,39 @@ def test_client_version_row():
     assert "outdated" in details(r)["Client version"]
     r["client_version"] = __version__
     assert details(r)["Client version"] == __version__
+
+
+def test_german_translation_complete():
+    """Every server text has a German translation with the same placeholders."""
+    import ast
+    import glob
+    import re
+
+    from labdoo_rtk.server.i18n_de import DE
+
+    keys = set()
+    for p in glob.glob("src/labdoo_rtk/server/*.py"):
+        for n in ast.walk(ast.parse(open(p, encoding="utf-8").read())):
+            if isinstance(n, ast.Call) and getattr(n.func, "id", None) == "_" and n.args:
+                if isinstance(n.args[0], ast.Constant) and isinstance(n.args[0].value, str):
+                    keys.add(n.args[0].value)
+    missing = sorted(k for k in keys if k not in DE)
+    assert not missing, missing
+    for k, v in DE.items():
+        assert set(re.findall(r"{(\w+)}", k)) == set(re.findall(r"{(\w+)}", v)), k
+
+
+def test_german_status_and_info():
+    from labdoo_rtk.server import i18n
+
+    try:
+        assert i18n.set_language("de") == "de"
+        r = copy.deepcopy(SAMPLE)
+        st = present.status(_dev(r), True, 0.5, 600)
+        assert st["text"].startswith("Löscht 50 % · noch ~10 min") or "bestanden" in st["text"]
+        rows = {x["label"]: x for _s, rs in present.info_sections(_dev(r), True) for x in rs}
+        assert "Seriennummer" in rows and "Baujahr" in rows
+        assert "(7. Generation)" in rows["CPU"]["value"]
+        assert {t["name"] for t in present.tests(_dev(r), False)} >= {"Laufwerke", "Akku", "Belastungstest"}
+    finally:
+        i18n.set_language("en")

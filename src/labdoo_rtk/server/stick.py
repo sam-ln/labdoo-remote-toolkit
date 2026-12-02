@@ -39,19 +39,21 @@ class Target:
         return self.error is None
 
     def describe(self):
+        from .i18n import _
+
         kind = {
-            "iso-file": "ISO file",
-            "raw-disk": "USB stick (ISO written directly)",
-            "slot-file": "USB stick (files copied)",
+            "iso-file": _("ISO file"),
+            "raw-disk": _("USB stick (ISO written directly)"),
+            "slot-file": _("USB stick (files copied)"),
         }[self.kind]
         state = ""
         if self.error:
-            state = f" - {self.error}"
+            state = f" - {_(self.error)}"
         elif configslot.is_filled(self.current or ""):
             ssid = _ini_value(self.current, "wifi", "ssid")
-            state = f" - configured (Wi-Fi: {ssid or 'none'})"
+            state = " - " + _("configured (Wi-Fi: {ssid})", ssid=ssid or _("none"))
         else:
-            state = " - not configured"
+            state = " - " + _("not configured")
         return f"{kind}: {self.label}{state}"
 
 

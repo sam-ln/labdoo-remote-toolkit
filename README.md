@@ -38,6 +38,8 @@ The battery fails when the firmware reports it defect, or when it is likely defe
 
 Help → "Get browser extension…" opens the Firefox extension of the same release in Firefox (or the default browser).
 
+The server and the Firefox extension are in English and German. They follow the system (browser) language; Settings → Language in the server and the language choice on the extension's options page override it. The server applies a change after a restart. The client on the laptops is English only.
+
 Wiping overwrites every drive with `shred`, by default 2 passes of random data. Number of passes, random data or zeros, and a final zero pass can be set in the dialog. For SSDs the drive's built-in erase can be used instead: `nvme format` (crypto erase if supported) for NVMe, ATA Secure Erase via `hdparm` for SATA SSDs, `blkdiscard --secure` for eMMC. Many BIOSes freeze ATA security at boot; the client then suspends the laptop for 5 seconds to lift it. Drives without support are overwritten. Hard disks are always overwritten.
 
 The client refuses to wipe if it cannot tell which drive it booted from. USB drives are never wiped unless `exclude_usb = no`.

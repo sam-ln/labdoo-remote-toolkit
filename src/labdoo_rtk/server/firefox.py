@@ -111,7 +111,7 @@ def entry(dev):
     r = dev.get("report") or {}
     shred = r.get("shred")
     results = present.tests(dev, False)
-    passed, counted, _, _ = present.test_counts(results)
+    passed, counted, _failed, _running = present.test_counts(results)
     return {
         "serial": dev["serial"],
         "model": (r.get("system") or {}).get("model") or "",

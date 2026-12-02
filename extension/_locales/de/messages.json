@@ -1,0 +1,8 @@
+{
+  "description": {
+    "message": "Füllt das Labdoo-Laptopformular mit den Daten, die der Labdoo-Remote-Toolkit-Server gesammelt hat. Kein offizielles Labdoo-Produkt."
+  },
+  "title": {
+    "message": "Labdoo-Formular ausfüllen"
+  }
+}
