@@ -95,6 +95,10 @@ Firefox cannot read files, so the server installs a small helper (`firefox\` in 
 
 Unsigned extensions only stay installed in Firefox Developer Edition, Nightly or ESR with `xpinstall.signatures.required` set to `false`; regular Firefox can load them until the next restart via `about:debugging`. When the repository has `AMO_JWT_ISSUER` and `AMO_JWT_SECRET` secrets (an addons.mozilla.org API key), tagged builds are signed as an unlisted add-on and install everywhere.
 
+### Versions
+
+Server, client and extension can run different versions. Unknown fields are ignored and missing ones are left empty. The device details show the client version and note when it is older than the server. When a client is newer than the server, the status bar says so. The extension popup notes when it is older than the server.
+
 ### Log on the laptop
 
 When the Labtix desktop starts, a terminal window shows the client log live (`/tmp/labdoo-rtk-client.log`): every step, every command the client runs, and for Wi-Fi the networks in range, the connection state and the reason when it fails (not in range, wrong password, switched off, no driver). Closing the window does not stop the client; `labdoo-rtk-log` opens it again.

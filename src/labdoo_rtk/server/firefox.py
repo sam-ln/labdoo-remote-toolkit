@@ -120,6 +120,14 @@ def entry(dev):
     }
 
 
+def safe_entry(dev):
+    """entry(), or just the serial when the stored data has an unexpected shape."""
+    try:
+        return entry(dev)
+    except Exception:
+        return {"serial": dev["serial"], "model": "", "added": "", "first_seen": 0, "tests": "", "wiped": None, "fields": {"serial": dev["serial"]}}
+
+
 # ------------------------------------------------------------ database
 
 
@@ -150,7 +158,7 @@ def handle(msg, db_path):
         return {"ok": True, "version": __version__}
     if cmd == "list":
         try:
-            devices = [entry(d) for d in read_devices(db_path)]
+            devices = [safe_entry(d) for d in read_devices(db_path)]
         except (OSError, sqlite3.Error) as exc:
             return {"ok": False, "error": str(exc)}
         return {"ok": True, "version": __version__, "database": db_path, "devices": devices}

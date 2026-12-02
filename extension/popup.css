@@ -43,3 +43,6 @@ footer button {
 }
 footer button:disabled { opacity: .5; cursor: default; }
 #version { margin-left: auto; font-size: 11px; }
+footer { flex-wrap: wrap; }
+footer button { white-space: nowrap; }
+#version.warn { color: #b9770e; flex-basis: 100%; margin-left: 0; order: 1; }

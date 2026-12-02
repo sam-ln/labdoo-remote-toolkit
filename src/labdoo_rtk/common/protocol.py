@@ -12,7 +12,10 @@ client -> server
     cmd_done        {id, rc, error}                 command finished
 
 server -> client
-    welcome         {}
+    welcome         {version, protocol}
+
+Both sides ignore message types and fields they do not know and use
+defaults for missing ones, so different versions keep working together.
     reject          {reason}
     command         {id, action, ...}
         action = "exec"      cmd, timeout

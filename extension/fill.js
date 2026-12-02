@@ -189,6 +189,7 @@
   async function fill(device, defaults) {
     const form = document.getElementById(LRTK_FORM_ID);
     if (!form) return { ok: false, error: "The Labdoo laptop form is not on this page." };
+    device = device || {};
     const data = device.fields || {};
     const results = [];
     const add = (label, r) => results.push({ label, ...r });
@@ -270,7 +271,7 @@
       ";border-radius:6px;box-shadow:0 4px 16px rgba(0,0,0,.2);font:13px/1.4 sans-serif;padding:10px 12px";
     const head = document.createElement("div");
     head.style.cssText = "display:flex;justify-content:space-between;gap:12px;font-weight:bold;margin-bottom:6px";
-    head.textContent = `${device.serial}: ` + (bad.length ? `${bad.length} field(s) need attention` : "form filled");
+    head.textContent = `${device.serial || ""}: ` + (bad.length ? `${bad.length} field(s) need attention` : "form filled");
     const close = document.createElement("button");
     close.textContent = "×";
     close.type = "button";

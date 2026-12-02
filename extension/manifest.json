@@ -1,7 +1,7 @@
 {
   "manifest_version": 2,
   "name": "Labdoo RTK",
-  "version": "0.6.0",
+  "version": "0.7.0",
   "description": "Fills the Labdoo laptop form with the data collected by the Labdoo Remote Toolkit server.",
   "browser_specific_settings": {
     "gecko": {

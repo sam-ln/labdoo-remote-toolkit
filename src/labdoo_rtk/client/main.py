@@ -18,6 +18,7 @@ import time
 
 from .. import __version__
 from ..common import discovery, protocol
+from ..common import version as versions
 from . import checks, config, shred, wifi
 from .collectors import battery, system
 from .util import IS_LINUX, clean_env
@@ -288,6 +289,14 @@ class Client:
                         await asyncio.sleep(max(30, self.cfg.retry_interval))
                         continue
                     log.info("registered with server as %s", self.serial)
+                    srv = reply.get("version")
+                    if versions.compare(srv, __version__) not in (None, 0):
+                        log.warning(
+                            "server runs %s, this client %s; update the %s",
+                            srv,
+                            __version__,
+                            "client" if versions.compare(srv, __version__) > 0 else "server",
+                        )
                     attempt = 0
                     self.ws = ws
                     self.queue = asyncio.Queue()
@@ -323,7 +332,10 @@ class Client:
                 except ValueError:
                     continue
                 if msg["type"] == "command":
-                    self.handle_command(msg)
+                    try:
+                        self.handle_command(msg)
+                    except Exception:
+                        log.exception("could not handle command from server")
         finally:
             send_task.cancel()
 

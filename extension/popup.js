@@ -31,6 +31,35 @@ function text(tag, cls, value) {
   return e;
 }
 
+// -1, 0, 1 like a <=> b; null if one is unknown
+function compareVersions(a, b) {
+  const parse = (v) => {
+    const n = String(v || "").match(/\d+/g);
+    return n ? [0, 1, 2].map((i) => Number(n[i] || 0)) : null;
+  };
+  const pa = parse(a);
+  const pb = parse(b);
+  if (!pa || !pb) return null;
+  for (let i = 0; i < 3; i++) if (pa[i] !== pb[i]) return pa[i] < pb[i] ? -1 : 1;
+  return 0;
+}
+
+function versionHint(server) {
+  const own = browser.runtime.getManifest().version;
+  const c = compareVersions(own, server);
+  const v = $("version");
+  v.textContent = `server ${server || "?"}`;
+  if (c === -1) {
+    v.textContent = `⚠ extension ${own} is outdated (server ${server})`;
+    v.title = "Install the extension from the release that matches the server.";
+    v.classList.add("warn");
+  } else if (c === 1) {
+    v.textContent = `⚠ server ${server} is older than the extension`;
+    v.title = "Some fields may stay empty. Update the server and start it once.";
+    v.classList.add("warn");
+  }
+}
+
 async function probe() {
   const [tab] = await browser.tabs.query({ active: true, currentWindow: true });
   tabId = tab.id;
@@ -48,7 +77,9 @@ function render() {
   const q = $("search").value.trim().toLowerCase();
   const list = $("list");
   list.textContent = "";
-  const shown = devices.filter((d) => !q || d.serial.toLowerCase().includes(q) || d.model.toLowerCase().includes(q));
+  const shown = devices.filter(
+    (d) => !q || String(d.serial || "").toLowerCase().includes(q) || String(d.model || "").toLowerCase().includes(q)
+  );
   for (const d of shown) {
     const li = document.createElement("li");
     li.tabIndex = 0;
@@ -135,12 +166,13 @@ async function init() {
     );
     return;
   }
-  if (!r.ok) {
-    message([String(r.error), null, "bad"]);
+  if (!r || !r.ok) {
+    message([String((r && r.error) || "The helper gave no answer."), null, "bad"]);
     return;
   }
-  $("version").textContent = `server ${r.version}`;
-  devices = r.devices;
+  versionHint(r.version);
+  // tolerate entries from other helper versions: keep what has a serial
+  devices = (Array.isArray(r.devices) ? r.devices : []).filter((d) => d && d.serial);
   render();
   $("search").focus();
 }
