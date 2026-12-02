@@ -23,7 +23,7 @@ header input { flex: 1; }
 #list li:hover, #list li:focus { background: var(--hover); outline: none; }
 #list li.busy { opacity: .6; cursor: progress; }
 .row1 { display: flex; justify-content: space-between; gap: 8px; }
-.serial { font-weight: 600; }
+.model { font-weight: 600; }
 .row2 { display: flex; justify-content: space-between; gap: 8px; color: var(--muted); font-size: 12px; }
 .tag { font-size: 11px; padding: 0 5px; border-radius: 3px; border: 1px solid currentColor; white-space: nowrap; }
 #results { padding: 8px 12px; max-height: 260px; overflow-y: auto; border-bottom: 1px solid var(--line); }

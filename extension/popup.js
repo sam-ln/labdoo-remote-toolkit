@@ -85,12 +85,12 @@ function render() {
     li.tabIndex = 0;
     const r1 = document.createElement("div");
     r1.className = "row1";
-    r1.append(text("span", "serial", d.serial));
+    r1.append(text("span", "model", d.model || "unknown model"));
     if (d.wiped === true) r1.append(text("span", "tag good", "wiped"));
     else if (d.wiped === false) r1.append(text("span", "tag bad", "wipe failed"));
     const r2 = document.createElement("div");
     r2.className = "row2";
-    r2.append(text("span", "", d.model || "unknown model"));
+    r2.append(text("span", "", d.serial));
     r2.append(text("span", "", [d.tests && `${d.tests} passed`, d.added].filter(Boolean).join(" · ")));
     li.append(r1, r2);
     if (!onForm) li.classList.add("busy");
