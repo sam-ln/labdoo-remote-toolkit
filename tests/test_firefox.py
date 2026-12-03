@@ -106,7 +106,8 @@ def test_register_from_source(tmp_path, monkeypatch):
     monkeypatch.setenv("HOME", str(tmp_path))
     folder = tmp_path / "data" / "firefox"
     path = firefox.register(str(tmp_path / "devices.sqlite3"), folder=str(folder))
-    assert path == str(tmp_path / ".mozilla" / "native-messaging-hosts" / "labdoo_rtk.json")
+    assert path == os.path.join(firefox.manifest_dir(), "labdoo_rtk.json")
+    assert path.startswith(str(tmp_path))
     manifest = json.loads(open(path).read())
     assert manifest["name"] == firefox.HOST_NAME
     assert manifest["allowed_extensions"] == [firefox.EXTENSION_ID]
