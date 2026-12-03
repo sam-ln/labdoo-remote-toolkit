@@ -7,8 +7,9 @@
 5. [Wipe the drives](#wipe-the-drives)
 6. [Other commands](#other-commands)
 7. [Fill the Labdoo form with the Firefox extension](#fill-the-labdoo-form-with-the-firefox-extension)
-8. [Settings, data and versions](#settings-data-and-versions)
-9. [Troubleshooting](#troubleshooting)
+8. [Labdoo IDs](#labdoo-ids)
+9. [Settings, data and versions](#settings-data-and-versions)
+10. [Troubleshooting](#troubleshooting)
 
 All pictures use made-up laptops.
 
@@ -176,6 +177,17 @@ Everything else (status, hub, managers, address, keyboard, notes, …) can be fi
 The quickest way: fill one form by hand, then click **Save form as defaults** in the popup. Search fields (Source hub, Manager, Additional editors, Tagger, …) take the entry exactly as the site shows it after picking it, for example `Labdoo Hub Example (1234)`, one per line where several are allowed. The extension types the name and picks the matching result; if there is no match or more than one, the field is marked red and you pick it by hand.
 
 The language of the extension can be chosen at the top of this page.
+
+## Labdoo IDs
+
+The list shows each laptop's **Labdoo ID** (without the leading zeros) and its **Labdoo status** (S0, S1, …). A laptop without an ID shows "untagged".
+
+- **In the details** the ID is shown with all 9 digits, e.g. `000067212`, next to the full status name. Type the number and press **Save**; the zeros are added. An empty field removes the ID. **View on Labdoo website** opens the laptop's page.
+- **Update Labdoo IDs** loads the list of all dootronics from platform.labdoo.org (about 6 MB) and fills in the ID and status of every laptop whose serial number is on it. When a serial number belongs to several dootronics (entered twice), nothing is guessed: the message lists them, and you enter the right ID in the details. The list is kept, so a laptop that connects later gets its ID right away.
+- **Import from Labdoo…** adds a laptop by its Labdoo ID, with only its serial number, model and status. It stays grey until the laptop itself connects.
+- **Firefox extension:** after you fill the form with the extension and save it on the website, the new Labdoo ID is stored with the laptop in the server.
+
+The server only connects to labdoo.org when **Settings → Allow connections to labdoo.org** is on (off by default). If it is off, the buttons ask first.
 
 ## Settings, data and versions
 

@@ -13,6 +13,7 @@ from PySide6.QtCore import (
     QSortFilterProxyModel,
     Qt,
     QThread,
+    QRegularExpression,
     QTimer,
     QUrl,
     Signal,
@@ -29,6 +30,7 @@ from PySide6.QtGui import (
     QKeySequence,
     QPainter,
     QPixmap,
+    QRegularExpressionValidator,
 )
 from PySide6.QtWidgets import (
     QAbstractItemView,
@@ -52,6 +54,7 @@ from PySide6.QtWidgets import (
     QMessageBox,
     QPlainTextEdit,
     QProgressBar,
+    QInputDialog,
     QPushButton,
     QRadioButton,
     QScrollArea,
@@ -72,17 +75,19 @@ from .. import __version__
 from ..common import fmt
 from ..common import version as versions
 from ..common.discovery import local_ipv4_addresses
-from . import clientconfig, flash, present, stick
+from . import clientconfig, flash, labdoo, present, stick
 from . import config as server_config
 from . import i18n
 from .i18n import _
 
 COLUMNS = [
     ("serial", "Serial"),
+    ("labdoo_id", "Labdoo ID"),
     ("model", "Model"),
+    ("labdoo_status", "Labdoo status"),
     ("status", "Status"),
 ]
-STATUS_COL = 2
+STATUS_COL = [k for k, _l in COLUMNS].index("status")
 
 GREEN = QColor("#2e7d32")
 GREY = QColor("#9e9e9e")
@@ -173,10 +178,15 @@ class DeviceModel(QAbstractTableModel):
         if role == Qt.UserRole:
             if key == "status":
                 return f"{int(row['online'])} {row['status']}"
+            if key == "labdoo_id":
+                return row["labdoo_id_sort"]
             return row[key]
         if role == Qt.DecorationRole and key == "serial":
             return self.icons[row["online"]]
         if role == Qt.ForegroundRole:
+            # imported from labdoo.org, never connected
+            if not row["connected"] or (key == "labdoo_id" and not row["labdoo_id_sort"]):
+                return QBrush(GREY)
             if key == "status":
                 if not row["online"] and row["state"] != present.FAIL:
                     return QBrush(GREY)
@@ -184,6 +194,10 @@ class DeviceModel(QAbstractTableModel):
             if key == "serial" and row["problems"]:
                 return QBrush(RED)
         if role == Qt.ToolTipRole:
+            if key == "labdoo_status" and row["labdoo_status"]:
+                return present.labdoo_status_text(row["labdoo_status"])
+            if not row["connected"]:
+                return _("Imported from labdoo.org, not connected yet")
             tip = _("online") if row["online"] else _("offline")
             if row["problems"]:
                 tip += "\n" + "\n".join(row["problems"])
@@ -384,6 +398,7 @@ class ExpandableRow(QWidget):
 
 class DetailPanel(QWidget):
     copied = Signal(str)
+    labdoo_id_entered = Signal(str, str)  # serial, text as typed
 
     def __init__(self):
         super().__init__()
@@ -404,6 +419,31 @@ class DetailPanel(QWidget):
         btns.addWidget(self.copy_json)
         btns.addStretch(1)
         outer.addLayout(btns)
+
+        lab = QHBoxLayout()
+        lab.addWidget(QLabel(_("Labdoo ID")))
+        self.labdoo_edit = QLineEdit()
+        self.labdoo_edit.setPlaceholderText(_("untagged"))
+        self.labdoo_edit.setMaxLength(labdoo.ID_DIGITS)
+        self.labdoo_edit.setFixedWidth(self.labdoo_edit.fontMetrics().horizontalAdvance("0" * 12))
+        self.labdoo_edit.setValidator(QRegularExpressionValidator(QRegularExpression(r"\d{0,9}")))
+        self.labdoo_edit.setToolTip(_("Enter the number; the leading zeros are added."))
+        self.labdoo_save = QPushButton(_("Save"))
+        self.labdoo_status = QLabel()
+        self.labdoo_status.setWordWrap(True)
+        self.labdoo_view = QPushButton(_("View on Labdoo website"))
+        lab.addWidget(self.labdoo_edit)
+        lab.addWidget(self.labdoo_save)
+        lab.addWidget(self.labdoo_status, 1)
+        lab.addWidget(self.labdoo_view)
+        self.labdoo_row = QWidget()
+        self.labdoo_row.setLayout(lab)
+        lab.setContentsMargins(0, 4, 0, 4)
+        self.labdoo_row.hide()
+        outer.addWidget(self.labdoo_row)
+        self.labdoo_save.clicked.connect(self._labdoo_entered)
+        self.labdoo_edit.returnPressed.connect(self._labdoo_entered)
+        self.labdoo_view.clicked.connect(self._labdoo_open)
 
         self.wipe_box = QWidget()
         wl = QVBoxLayout(self.wipe_box)
@@ -443,11 +483,34 @@ class DetailPanel(QWidget):
         outer.addWidget(split, 1)
 
         self.dev = None
+        self._labdoo_serial = None
         self.online = False
         self.signature = None
         self.expanded = set()  # keys of expanded rows, kept across devices
         self.copy_all.clicked.connect(self._copy_all)
         self.copy_json.clicked.connect(self._copy_json)
+
+    def _labdoo_entered(self):
+        if self.dev:
+            self.labdoo_id_entered.emit(self.dev["serial"], self.labdoo_edit.text())
+
+    def _labdoo_open(self):
+        lid = (self.dev or {}).get("labdoo_id")
+        if lid:
+            QDesktopServices.openUrl(QUrl(labdoo.url(lid)))
+
+    def _show_labdoo(self, dev):
+        if dev is None:
+            self.labdoo_row.hide()
+            return
+        self.labdoo_row.show()
+        lid = dev.get("labdoo_id") or ""
+        if not self.labdoo_edit.hasFocus() or self._labdoo_serial != dev["serial"]:
+            self.labdoo_edit.setText(lid)
+        self._labdoo_serial = dev["serial"]
+        status = dev.get("labdoo_status")
+        self.labdoo_status.setText(present.labdoo_status_text(status) if status else "")
+        self.labdoo_view.setVisible(bool(lid))
 
     def _scroll_page(self):
         scroll = QScrollArea()
@@ -486,6 +549,7 @@ class DetailPanel(QWidget):
     def show_device(self, dev, online, progress=None, eta=None):
         self.dev = dev
         self.online = online
+        self._show_labdoo(dev)
         if dev is None:
             self.signature = None
             self._clear(self.info_layout)
@@ -511,7 +575,7 @@ class DetailPanel(QWidget):
         if sig == self.signature:
             return  # only the progress changed, keep the widgets
         self.signature = sig
-        model = ((dev.get("report") or {}).get("system") or {}).get("model")
+        model = present.model(dev)
         self.title.setText(f"{model or _('Unknown model')}  ·  {dev['serial']}")
         bars = (self.info_scroll.verticalScrollBar().value(), self.tests_scroll.verticalScrollBar().value())
 
@@ -1400,8 +1464,8 @@ class MainWindow(QMainWindow):
         h = self.table.horizontalHeader()
         h.setSectionResizeMode(QHeaderView.Interactive)
         h.setStretchLastSection(True)
-        h.resizeSection(0, 150)
-        h.resizeSection(1, 260)
+        for col, width in enumerate((150, 80, 220, 90)):
+            h.resizeSection(col, width)
 
         self.filter = QLineEdit()
         self.filter.setPlaceholderText(_("Filter (serial, model, status ...)"))
@@ -1412,6 +1476,14 @@ class MainWindow(QMainWindow):
         ll.setContentsMargins(0, 0, 0, 0)
         top = QHBoxLayout()
         top.addWidget(self.filter, 1)
+        self.btn_labdoo_update = QPushButton(_("Update Labdoo IDs"))
+        self.btn_labdoo_update.setToolTip(_("Load the list of dootronics from labdoo.org and fill in the IDs by serial number"))
+        self.btn_labdoo_update.clicked.connect(self.update_labdoo)
+        self.btn_labdoo_import = QPushButton(_("Import from Labdoo…"))
+        self.btn_labdoo_import.setToolTip(_("Add a laptop from labdoo.org by its Labdoo ID"))
+        self.btn_labdoo_import.clicked.connect(self.import_labdoo)
+        top.addWidget(self.btn_labdoo_update)
+        top.addWidget(self.btn_labdoo_import)
         self.btn_clientcfg = QPushButton(_("Prepare USB Boot Device…"))
         self.btn_clientcfg.clicked.connect(lambda: self.generate_client_config())
         top.addWidget(self.btn_clientcfg)
@@ -1437,6 +1509,7 @@ class MainWindow(QMainWindow):
 
         self.detail = DetailPanel()
         self.detail.copied.connect(lambda t: self.statusBar().showMessage(_("Copied: {text}", text=t[:80]), 2500))
+        self.detail.labdoo_id_entered.connect(self.set_labdoo_id)
 
         split = QSplitter()
         split.addWidget(left)
@@ -1464,6 +1537,12 @@ class MainWindow(QMainWindow):
         self.btn_delete.clicked.connect(self.do_delete)
 
         bridge.event.connect(self.on_event)
+        self.labdoo_job = None
+        # the Firefox helper stores Labdoo IDs in the database
+        self._db_version = db.data_version()
+        self._db_timer = QTimer(self)
+        self._db_timer.timeout.connect(self._check_db)
+        self._db_timer.start(3000)
         self._pending_reload = False
         self.current = None
         self.reload()
@@ -1501,6 +1580,10 @@ class MainWindow(QMainWindow):
             a.triggered.connect(lambda _checked=False, c=code: self.set_language(c))
             group.addAction(a)
             lang_menu.addAction(a)
+        self.act_labdoo_online = QAction(_("Allow connections to labdoo.org"), self, checkable=True)
+        self.act_labdoo_online.setChecked(bool(getattr(self.cfg, "labdoo_online", False)))
+        self.act_labdoo_online.toggled.connect(self.set_labdoo_online)
+        st.addAction(self.act_labdoo_online)
         h = self.menuBar().addMenu(_("&Help"))
         a = QAction(_("Introduction"), self)
         a.triggered.connect(self.show_intro)
@@ -1557,6 +1640,162 @@ class MainWindow(QMainWindow):
                 pass
         QDesktopServices.openUrl(QUrl(url))
         self.statusBar().showMessage(_("Download the extension and open it in Firefox to install it."), 10000)
+
+    # ---------------------------------------------------------- Labdoo
+
+    def set_labdoo_online(self, on):
+        if bool(on) != bool(getattr(self.cfg, "labdoo_online", False)):
+            server_config.set_value(self.cfg.path, "labdoo_online", "yes" if on else "no")
+            self.cfg.labdoo_online = bool(on)
+        if self.act_labdoo_online.isChecked() != bool(on):
+            self.act_labdoo_online.setChecked(bool(on))
+
+    def _labdoo_allowed(self):
+        if getattr(self.cfg, "labdoo_online", False):
+            return True
+        answer = QMessageBox.question(
+            self,
+            _("Labdoo website"),
+            _("Do you want to allow connections to the Labdoo website? You can change this in the settings."),
+        )
+        if answer != QMessageBox.Yes:
+            return False
+        self.set_labdoo_online(True)
+        return True
+
+    def _labdoo_run(self, fn, done, text):
+        if self.labdoo_job is not None:
+            return
+        self.labdoo_job = Job(fn)
+        self.labdoo_job.finished_with.connect(lambda r, e: self._labdoo_finished(done, r, e))
+        for b in (self.btn_labdoo_update, self.btn_labdoo_import):
+            b.setEnabled(False)
+        self.statusBar().showMessage(text)
+        QGuiApplication.setOverrideCursor(Qt.BusyCursor)
+        self.labdoo_job.start()
+
+    def _labdoo_finished(self, done, result, error):
+        self.labdoo_job.wait()
+        self.labdoo_job = None
+        QGuiApplication.restoreOverrideCursor()
+        for b in (self.btn_labdoo_update, self.btn_labdoo_import):
+            b.setEnabled(True)
+        self.statusBar().clearMessage()
+        done(result, error)
+
+    def update_labdoo(self):
+        if not self._labdoo_allowed():
+            return
+        self._labdoo_run(
+            lambda progress, cancel: labdoo.download_list(),
+            self._labdoo_updated,
+            _("Loading the list of dootronics from labdoo.org …"),
+        )
+
+    def _labdoo_updated(self, index, error):
+        if error:
+            QMessageBox.warning(self, _("Update Labdoo IDs"), error)
+            return
+        done = labdoo.apply(self.db, index)
+        self.reload()
+        lines = [
+            _("{n} Labdoo ID(s) found, {m} status(es) updated.", n=len(done["ids"]), m=done["statuses"]),
+            _("{n} laptop(s) not found on labdoo.org (untagged).", n=done["untagged"]),
+        ]
+        if done["several"]:
+            lines.append("")
+            lines.append(_("Several dootronics have the same serial number. Enter the right ID in the details:"))
+            for serial, ids in done["several"]:
+                lines.append(f"{serial}: " + ", ".join(labdoo.short_id(i) for i in ids))
+        QMessageBox.information(self, _("Update Labdoo IDs"), "\n".join(lines))
+
+    def import_labdoo(self):
+        text, ok = QInputDialog.getText(self, _("Import from Labdoo"), _("Labdoo ID:"))
+        if not ok or not text.strip():
+            return
+        try:
+            lid = labdoo.normalize_id(text)
+        except ValueError:
+            QMessageBox.warning(self, _("Import from Labdoo"), _("A Labdoo ID is a number with up to 9 digits."))
+            return
+        online = self._labdoo_allowed()
+
+        def work(progress, cancel):
+            entry = labdoo.fetch_entry(lid) if online else None
+            if entry is None:
+                index = labdoo.cached_index()
+                entry = index.get(lid) if index else None
+            return entry
+
+        self._labdoo_run(work, lambda e, err: self._labdoo_imported(lid, e, err, online), _("Loading {id} from labdoo.org …", id=lid))
+
+    def _labdoo_imported(self, lid, entry, error, online):
+        title = _("Import from Labdoo")
+        if error:
+            QMessageBox.warning(self, title, error)
+            return
+        if entry is None:
+            QMessageBox.warning(
+                self,
+                title,
+                _("Labdoo ID {id} was not found.", id=lid)
+                if online
+                else _("Labdoo ID {id} is not in the saved list. Allow connections to labdoo.org to load it.", id=lid),
+            )
+            return
+        serial = (entry.get("serial") or "").strip()
+        if not labdoo.serial_keys(serial):
+            QMessageBox.warning(self, title, _("Labdoo ID {id} has no serial number on labdoo.org.", id=lid))
+            return
+        known = next((d for d in self.db.all() if labdoo.same_serial(d["serial"], serial)), None)
+        if known:
+            self.db.set_labdoo(known["serial"], lid, entry.get("status") or None)
+            message = _("{serial} is already in the list; its Labdoo ID is now {id}.", serial=known["serial"], id=lid)
+            serial = known["serial"]
+        else:
+            self.db.import_device(serial, entry.get("model") or "", lid, entry.get("status") or None)
+            message = _("Imported {id} ({serial}). It appears in grey until the laptop connects.", id=lid, serial=serial)
+        self.reload()
+        self.select_serial(serial)
+        self.statusBar().showMessage(message, 10000)
+
+    def set_labdoo_id(self, serial, text):
+        text = (text or "").strip()
+        if not text:
+            self.db.set_labdoo(serial, clear=True)
+        else:
+            try:
+                lid = labdoo.normalize_id(text)
+            except ValueError:
+                QMessageBox.warning(self, _("Labdoo ID"), _("A Labdoo ID is a number with up to 9 digits."))
+                return
+            other = next((d["serial"] for d in self.db.all() if d.get("labdoo_id") == lid and d["serial"] != serial), None)
+            if other and QMessageBox.question(
+                self, _("Labdoo ID"), _("{other} has Labdoo ID {id} already. Use it for {serial} too?", other=other, id=lid, serial=serial)
+            ) != QMessageBox.Yes:
+                return
+            index = labdoo.cached_index()
+            entry = index.get(lid) if index else None
+            self.db.set_labdoo(serial, clear=True)
+            self.db.set_labdoo(serial, lid, (entry or {}).get("status") or None)
+        self.reload()
+
+    def select_serial(self, serial):
+        for row in range(self.proxy.rowCount()):
+            src = self.proxy.mapToSource(self.proxy.index(row, 0))
+            if self.model.serial_at(src.row()) == serial:
+                self.table.selectRow(row)
+                self.table.scrollTo(self.proxy.index(row, 0))
+                return
+
+    def _check_db(self):
+        try:
+            v = self.db.data_version()
+        except Exception:
+            return
+        if v != self._db_version:
+            self._db_version = v
+            self.schedule_reload()
 
     # ---------------------------------------------------------- data
 

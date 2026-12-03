@@ -30,6 +30,17 @@
     "default_icon": "icon.svg",
     "default_popup": "popup.html"
   },
+  "background": {
+    "scripts": ["background.js"],
+    "persistent": false
+  },
+  "content_scripts": [
+    {
+      "matches": ["*://platform.labdoo.org/*"],
+      "js": ["i18n.js", "saved.js"],
+      "run_at": "document_idle"
+    }
+  ],
   "options_ui": {
     "page": "options.html",
     "open_in_tab": true

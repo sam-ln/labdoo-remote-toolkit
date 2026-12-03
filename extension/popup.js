@@ -100,6 +100,7 @@ function render() {
     const r1 = document.createElement("div");
     r1.className = "row1";
     r1.append(text("span", "model", d.model || lrtkT("unknown model")));
+    if (d.labdoo_id) r1.append(text("span", "tag", lrtkT("Labdoo ID {id}", { id: String(Number(d.labdoo_id)) })));
     if (d.wiped === true) r1.append(text("span", "tag good", lrtkT("wiped")));
     else if (d.wiped === false) r1.append(text("span", "tag bad", lrtkT(d.wipe_stopped ? "wipe stopped" : "wipe failed")));
     const r2 = document.createElement("div");
@@ -137,6 +138,8 @@ async function fill(device, li) {
     res.append(text("div", "bad", (r && r.error) || lrtkT("Filling failed.")));
     return;
   }
+  // saved.js stores the Labdoo ID in the server once the site shows the new dootronic
+  await browser.storage.local.set({ pending: { serial: device.serial, time: Date.now() } });
   const bad = r.results.filter((x) => x.state === "fail");
   res.append(
     text(

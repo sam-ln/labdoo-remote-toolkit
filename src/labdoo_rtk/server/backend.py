@@ -15,6 +15,7 @@ import uuid
 from .. import __version__
 from ..common import protocol
 from ..common.discovery import Advertiser
+from . import labdoo
 
 log = logging.getLogger(__name__)
 
@@ -95,6 +96,21 @@ class Backend:
     def online(self):
         return set(self.clients)
 
+    def _labdoo_id_from_cache(self, serial):
+        """Take the Labdoo ID from the cached labdoo.org list when exactly one
+        dootronic has this serial."""
+        try:
+            dev = self.db.get(serial)
+            if dev is None or dev.get("labdoo_id"):
+                return
+            index = labdoo.cached_index()
+            found = index.find(serial) if index else []
+            if len(found) == 1:
+                self.db.set_labdoo(serial, found[0]["id"], found[0].get("status") or None)
+                log.info("%s is Labdoo ID %s", serial, found[0]["id"])
+        except Exception:
+            log.exception("Labdoo ID lookup failed for %s", serial)
+
     def send_command(self, serial, action, **params):
         """Queue a command. Returns the command id, or None if offline."""
         if serial not in self.clients:
@@ -139,7 +155,9 @@ class Backend:
                 log.info("%s reconnected, closing old connection", serial)
                 await old.close()
             self.clients[serial] = ws
+            self.db.adopt_import(serial, labdoo.same_serial)
             self.db.touch(serial, hello.get("hostname"), peer)
+            self._labdoo_id_from_cache(serial)
             client_version = hello.get("version")
             if client_version:
                 self.db.update_report(serial, {"client_version": str(client_version)})

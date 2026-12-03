@@ -177,3 +177,38 @@ def test_intro_dont_show_again(app, tmp_path, monkeypatch):
     monkeypatch.setattr(gui.IntroDialog, "exec", fake_exec)
     gui.MainWindow.show_intro(w)
     assert config.load(str(path)).show_intro is False
+
+
+def test_labdoo_column_and_details(app, tmp_path, monkeypatch):
+    from labdoo_rtk.server import labdoo
+
+    monkeypatch.setattr(labdoo.config, "config_dir", lambda: str(tmp_path))
+    db = Database(str(tmp_path / "d.sqlite3"))
+    db.touch("PF0ABCDE", "h", "10.0.0.5")
+    db.update_report("PF0ABCDE", copy.deepcopy(SAMPLE))
+    db.import_device("C02NK77BG086", "MacBookAir6,2", "000067212", "S1")
+    cfg = Cfg()
+    cfg.path = str(tmp_path / "s.ini")
+    cfg.labdoo_online = False
+    w = gui.MainWindow(cfg, db, FakeBackend(), gui.Bridge())
+    m = w.model
+    col = {k: i for i, (k, _l) in enumerate(gui.COLUMNS)}
+    rows = {m.rows[r]["serial"]: r for r in range(m.rowCount())}
+    imported = m.index(rows["C02NK77BG086"], col["labdoo_id"])
+    assert m.data(imported) == "67212"
+    assert m.data(imported, gui.Qt.ForegroundRole).color() == gui.GREY
+    assert m.data(m.index(rows["C02NK77BG086"], col["labdoo_status"])) == "S1"
+    assert m.data(m.index(rows["PF0ABCDE"], col["labdoo_id"])) == "untagged"
+
+    w.set_labdoo_id("PF0ABCDE", "4711")
+    assert db.get("PF0ABCDE")["labdoo_id"] == "000004711"
+    w.select_serial("PF0ABCDE")
+    assert w.detail.labdoo_edit.text() == "000004711" and w.detail.labdoo_view.isVisibleTo(w.detail)
+    w.set_labdoo_id("PF0ABCDE", "")
+    assert db.get("PF0ABCDE")["labdoo_id"] is None
+
+    # not allowed and declined: nothing is downloaded
+    monkeypatch.setattr(gui.QMessageBox, "question", lambda *a, **k: gui.QMessageBox.No)
+    monkeypatch.setattr(labdoo, "download_list", lambda *a, **k: pytest.fail("must not connect"))
+    w.update_labdoo()
+    assert w.labdoo_job is None

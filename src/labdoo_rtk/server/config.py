@@ -37,6 +37,7 @@ class ServerConfig:
     token_generated: bool = False
     language: str = ""  # "", "en" or "de"; "" follows the system
     show_intro: bool = True
+    labdoo_online: bool = False  # may download from platform.labdoo.org
 
 
 def new_token():
@@ -108,6 +109,7 @@ def load(path=None):
                 "database": default_db,
                 "language": "",
                 "show_intro": "yes",
+                "labdoo_online": "no",
             }
         }
     )
@@ -128,6 +130,7 @@ def load(path=None):
         token_generated=generated,
         language=(s.get("language") or "").strip().lower(),
         show_intro=_bool(s.get("show_intro"), True),
+        labdoo_online=_bool(s.get("labdoo_online"), False),
     )
 
 

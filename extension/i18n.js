@@ -7,6 +7,9 @@
 // eslint-disable-next-line no-var
 var LRTK_DE = {
   // popup
+  "Labdoo ID {id}": "Labdoo-ID {id}",
+  // saved.js
+  "Labdoo ID {id} stored in the Labdoo RTK server.": "Labdoo-ID {id} im Labdoo-RTK-Server gespeichert.",
   "Search serial or model": "Seriennummer oder Modell suchen",
   "Default values…": "Standardwerte…",
   "Save form as defaults": "Formular als Standard speichern",
