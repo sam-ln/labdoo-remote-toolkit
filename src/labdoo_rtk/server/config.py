@@ -20,6 +20,8 @@ def config_dir():
     if sys.platform == "win32":
         base = os.environ.get("APPDATA") or os.path.expanduser("~")
         return os.path.join(base, "LabdooRTK")
+    if sys.platform == "darwin":
+        return os.path.expanduser("~/Library/Application Support/LabdooRTK")
     base = os.environ.get("XDG_CONFIG_HOME") or os.path.expanduser("~/.config")
     return os.path.join(base, "labdoo-rtk")
 

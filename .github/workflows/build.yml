@@ -79,31 +79,6 @@ jobs:
           name: client-linux-${{ matrix.arch }}
           path: dist/*.tar.gz
 
-  client-windows:
-    runs-on: windows-latest
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
-        with:
-          python-version: "3.11"
-          cache: pip
-          cache-dependency-path: pyproject.toml
-      - run: pip install "pyinstaller>=6,<7" psutil .
-      - name: Build
-        shell: bash
-        run: |
-          VERSION=$(python -c "import labdoo_rtk; print(labdoo_rtk.__version__)")
-          pyinstaller --noconfirm --clean --onefile --name labdoo-rtk-client \
-            --collect-submodules zeroconf --collect-submodules websockets \
-            packaging/pyinstaller/client_entry.py
-          mkdir -p out
-          cp dist/labdoo-rtk-client.exe "out/labdoo-rtk-client-$VERSION-windows-x64.exe"
-          ./dist/labdoo-rtk-client.exe --version
-      - uses: actions/upload-artifact@v4
-        with:
-          name: client-windows
-          path: out/*
-
   server-windows:
     runs-on: windows-latest
     steps:
@@ -159,6 +134,55 @@ jobs:
       - uses: actions/upload-artifact@v4
         with:
           name: server-linux
+          path: out/*
+
+  server-macos:
+    runs-on: ${{ matrix.runner }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: arm64
+            runner: macos-15
+          - arch: x86_64
+            runner: macos-15-intel
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: pip
+          cache-dependency-path: pyproject.toml
+      - run: pip install "pyinstaller>=6,<7" pillow pytest ".[server]"
+      - name: Tests
+        run: pytest -q tests/test_flash.py tests/test_configslot.py tests/test_firefox.py tests/test_gui.py
+        env:
+          QT_QPA_PLATFORM: offscreen
+      - name: Flash and configure a disk image
+        run: sudo "$(command -v python)" tests/macos/stick_check.py
+      - name: Build
+        run: |
+          VERSION=$(python -c "import labdoo_rtk; print(labdoo_rtk.__version__)")
+          APP="Labdoo Remote Toolkit"
+          pyinstaller --noconfirm --clean --onefile --name labdoo-rtk-firefox-host \
+            packaging/pyinstaller/firefox_host_entry.py
+          python tests/host_check.py dist/labdoo-rtk-firefox-host
+          pyinstaller --noconfirm --clean --windowed --name "$APP" --icon packaging/icon.ico \
+            --osx-bundle-identifier io.github.sam-ln.labdoo-rtk \
+            --collect-submodules zeroconf --collect-submodules websockets \
+            --add-binary "dist/labdoo-rtk-firefox-host:." \
+            packaging/pyinstaller/server_entry.py
+          PLIST="dist/$APP.app/Contents/Info.plist"
+          /usr/libexec/PlistBuddy -c "Set :CFBundleShortVersionString $VERSION" "$PLIST"
+          /usr/libexec/PlistBuddy -c "Add :NSLocalNetworkUsageDescription string Finds the laptops in your network." "$PLIST"
+          # unsigned (no Apple developer account): ad-hoc signature, needed on Apple silicon
+          codesign --force --deep --sign - "dist/$APP.app"
+          "dist/$APP.app/Contents/MacOS/$APP" --version
+          mkdir -p out
+          ditto -c -k --keepParent "dist/$APP.app" "out/labdoo-rtk-server-$VERSION-macos-${{ matrix.arch }}.zip"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: server-macos-${{ matrix.arch }}
           path: out/*
 
   firefox-extension:
@@ -313,7 +337,7 @@ jobs:
 
   release:
     if: startsWith(github.ref, 'refs/tags/v')
-    needs: [test, client-linux, client-windows, server-windows, server-linux, firefox-extension, labtix-iso]
+    needs: [test, client-linux, server-windows, server-linux, server-macos, firefox-extension, labtix-iso]
     runs-on: ubuntu-latest
     permissions:
       contents: write

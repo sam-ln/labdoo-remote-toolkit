@@ -32,6 +32,7 @@ from . import config
 log = logging.getLogger(__name__)
 
 IS_WINDOWS = sys.platform == "win32"
+IS_MAC = sys.platform == "darwin"
 REPO = "sam-ln/labdoo-remote-toolkit"
 VENTOY_REPO = "ventoy/Ventoy"
 API = "https://api.github.com/repos/"
@@ -66,7 +67,7 @@ def _check(cancel):
 
 @dataclass
 class Disk:
-    path: str  # \\.\PhysicalDriveN or /dev/sdX
+    path: str  # \\.\PhysicalDriveN, /dev/sdX or /dev/rdiskN (macOS)
     number: int  # Windows disk number, -1 elsewhere
     name: str
     size: int
@@ -132,6 +133,8 @@ def has_ventoy(disk):
                 "Get-Volume -ErrorAction SilentlyContinue | ForEach-Object { $_.FileSystemLabel }"
             )
             return is_ventoy(out.split())
+        if IS_MAC:
+            return any(d.ventoy for d in usb_disks() if d.path == disk.path)
         out = subprocess.run(["lsblk", "-J", "-o", "NAME,LABEL", disk.path], capture_output=True, text=True, timeout=10).stdout
         return any(is_ventoy(_linux_labels(d)) for d in json.loads(out).get("blockdevices", []))
     except Exception as exc:
@@ -165,6 +168,12 @@ def usb_disks():
                         is_ventoy(labels),
                     )
                 )
+        elif IS_MAC:
+            disks = mac_usb_disks(
+                _plist(["diskutil", "list", "-plist", "external", "physical"]),
+                lambda ident: _plist(["diskutil", "info", "-plist", ident]),
+                _mac_boot_disks(),
+            )
         elif sys.platform.startswith("linux"):
             out = subprocess.run(
                 ["lsblk", "-J", "-b", "-o", "NAME,TRAN,MODEL,VENDOR,SIZE,TYPE,MOUNTPOINT,LABEL"],
@@ -181,6 +190,92 @@ def usb_disks():
     except Exception as exc:
         log.warning("listing USB disks failed: %s", exc)
     return disks
+
+
+# ------------------------------------------------------------------ macOS
+
+
+def _plist(cmd):
+    import plistlib
+
+    out = subprocess.run(cmd, capture_output=True, timeout=30).stdout
+    return plistlib.loads(out) if out.strip() else {}
+
+
+def mac_whole_disk(path):
+    """disk4 for /dev/rdisk4, /dev/disk4s1 or disk4s1."""
+    m = re.search(r"disk(\d+)", path)
+    return f"disk{m.group(1)}" if m else None
+
+
+def _mac_boot_disks():
+    """Whole disks the running system is on (APFS: its physical stores)."""
+    info = _plist(["diskutil", "info", "-plist", "/"])
+    names = [info.get("ParentWholeDisk"), info.get("DeviceIdentifier")]
+    names += [s.get("APFSPhysicalStore") for s in info.get("APFSPhysicalStores") or []]
+    return {mac_whole_disk(n) for n in names if n}
+
+
+def mac_usb_disks(listing, info, boot=()):
+    """USB disks from "diskutil list -plist external physical"; info(ident)
+    returns "diskutil info -plist ident"."""
+    disks = []
+    for d in listing.get("AllDisksAndPartitions") or []:
+        ident = d.get("DeviceIdentifier")
+        if not ident or ident in boot:
+            continue
+        i = info(ident) or {}
+        if i.get("BusProtocol") != "USB" or i.get("Internal"):
+            continue
+        labels = [d.get("VolumeName")] + [p.get("VolumeName") for p in d.get("Partitions") or []]
+        size = int(i.get("TotalSize") or i.get("Size") or d.get("Size") or 0)
+        disks.append(Disk(f"/dev/r{ident}", -1, (i.get("MediaName") or "").strip(), size, is_ventoy(labels)))
+    return disks
+
+
+def _diskutil(*args, check=False):
+    p = subprocess.run(["diskutil", *args], capture_output=True, text=True, timeout=120)
+    if check and p.returncode != 0:
+        raise FlashError((p.stderr or p.stdout).strip() or f"diskutil {args[0]} failed")
+    return p.returncode == 0
+
+
+def _authopen(path, flags):
+    """Open a device through macOS's authopen, which asks for an
+    administrator password, and return the file descriptor it passes back."""
+    import socket
+
+    parent, child = socket.socketpair()
+    try:
+        p = subprocess.Popen(["/usr/libexec/authopen", "-stdoutpipe", "-o", str(flags), path], stdout=child.fileno())
+    finally:
+        child.close()
+    try:
+        parent.settimeout(600)
+        _msg, fds, _flags, _addr = socket.recv_fds(parent, 1024, 1)
+    except OSError:
+        fds = []
+    finally:
+        parent.close()
+    try:
+        p.wait(30)
+    except subprocess.TimeoutExpired:
+        p.kill()
+    if not fds:
+        raise FlashError("no access to the stick (password not entered)")
+    return fds[0]
+
+
+def open_device(path, mode, ask=True):
+    """Open a raw disk unbuffered. On macOS without root, ask for the
+    administrator password (ask=False raises PermissionError instead)."""
+    try:
+        return open(path, mode, buffering=0)
+    except PermissionError:
+        if not (IS_MAC and ask):
+            raise
+    flags = os.O_RDWR if "+" in mode or "w" in mode else os.O_RDONLY
+    return os.fdopen(_authopen(path, flags), mode, buffering=0)
 
 
 # ------------------------------------------------------------------ downloads
@@ -323,6 +418,8 @@ def _prepare(disk):
         ps(f"Clear-Disk -Number {n} -RemoveData -RemoveOEM -Confirm:$false -ErrorAction SilentlyContinue", 120)
         ps(f"Set-Disk -Number {n} -IsOffline $true -ErrorAction SilentlyContinue")
         ps(f"Set-Disk -Number {n} -IsReadOnly $false -ErrorAction SilentlyContinue")
+    elif IS_MAC:
+        _diskutil("unmountDisk", "force", "/dev/" + mac_whole_disk(disk.path), check=True)
     else:
         unmount_all(disk)
 
@@ -331,6 +428,9 @@ def _finish(disk):
     if IS_WINDOWS:
         ps(f"Set-Disk -Number {disk.number} -IsOffline $false -ErrorAction SilentlyContinue")
         ps("Update-HostStorageCache -ErrorAction SilentlyContinue")
+    elif IS_MAC:
+        # read the new partitions and mount the Labtix volume
+        _diskutil("mountDisk", "/dev/" + mac_whole_disk(disk.path))
     else:
         subprocess.run(["sync"])
         for cmd in (["blockdev", "--rereadpt", disk.path], ["partprobe", disk.path]):
@@ -382,6 +482,10 @@ def eject(disk):
         if result[0] != "ok":
             raise FlashError(f"Windows did not eject the stick: {result[0] or 'unknown error'}. Close programs and windows that use it and try again.")
         return
+    if IS_MAC:
+        if not _diskutil("eject", "/dev/" + mac_whole_disk(disk.path)):
+            raise FlashError("macOS did not eject the stick. Close programs and windows that use it and try again.")
+        return
     subprocess.run(["sync"])
     unmount_all(disk)
     for cmd in (["udisksctl", "power-off", "-b", disk.path], ["eject", disk.path]):
@@ -394,6 +498,9 @@ def eject(disk):
 
 
 def unmount_all(disk):
+    if IS_MAC:
+        _diskutil("unmountDisk", "/dev/" + mac_whole_disk(disk.path))
+        return
     try:
         mounts = open("/proc/mounts").read().splitlines()
     except OSError:
@@ -410,7 +517,7 @@ def unmount_all(disk):
 
 def _open_disk(disk, mode):
     try:
-        return open(disk.path, mode, buffering=0)
+        return open_device(disk.path, mode)
     except PermissionError as exc:
         raise FlashError("no permission to write the stick: " + ("run as administrator" if IS_WINDOWS else "run as root")) from exc
 
@@ -425,6 +532,8 @@ def write_image(iso, disk, progress=None, cancel=None, verify=True, prepare=True
         _prepare(disk)
     try:
         h = hashlib.sha256()
+        # one handle for writing and verifying: on macOS each open asks for
+        # the password
         with open(iso, "rb") as src, _open_disk(disk, "r+b") as dst:
             done = 0
             while True:
@@ -443,19 +552,19 @@ def write_image(iso, disk, progress=None, cancel=None, verify=True, prepare=True
                 os.fsync(dst.fileno())
             except OSError:
                 pass
-        if verify:
-            v = hashlib.sha256()
-            with _open_disk(disk, "rb") as d:
+            if verify:
+                v = hashlib.sha256()
+                dst.seek(0)
                 done = 0
                 while done < size:
                     _check(cancel)
                     n = min(CHUNK, size - done)
-                    v.update(d.read((n + SECTOR - 1) // SECTOR * SECTOR)[:n])
+                    v.update(dst.read((n + SECTOR - 1) // SECTOR * SECTOR)[:n])
                     done += n
                     if progress:
                         progress("verifying", done / size)
-            if v.digest() != h.digest():
-                raise FlashError("verification failed: the stick does not contain what was written (faulty stick?)")
+                if v.digest() != h.digest():
+                    raise FlashError("verification failed: the stick does not contain what was written (faulty stick?)")
     finally:
         if prepare:
             _finish(disk)
@@ -543,6 +652,8 @@ def unpack(archive, dest):
 
 def install_ventoy(tool, disk, progress=None, usb_check=True):
     """Install Ventoy on the disk (erases it)."""
+    if IS_MAC:
+        raise FlashError("Ventoy cannot be installed on macOS")
     tool_dir = os.path.dirname(tool)
     if IS_WINDOWS:
         for f in ("cli_percent.txt", "cli_done.txt", "cli_log.txt"):
@@ -626,6 +737,16 @@ def ventoy_mount(disk, timeout=60):
             )
             if time.monotonic() > deadline:
                 raise FlashError("the Ventoy partition did not get a drive letter")
+            time.sleep(2)
+    if IS_MAC:
+        part = mac_whole_disk(disk.path) + "s1"
+        while True:
+            _diskutil("mount", part)
+            mp = _plist(["diskutil", "info", "-plist", part]).get("MountPoint")
+            if mp and os.path.isdir(mp):
+                return mp, lambda: _diskutil("unmount", part)
+            if time.monotonic() > deadline:
+                raise FlashError(f"cannot mount the Ventoy partition ({part})")
             time.sleep(2)
     part = _partition1(disk)
     while not os.path.exists(part):

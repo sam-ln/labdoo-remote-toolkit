@@ -12,7 +12,7 @@ An independent tool by and for Labdoo volunteers, not officially endorsed by Lab
 
 ### Server
 
-The program you run on your own computer (Windows or Linux). It prepares the USB stick, lists every laptop that boots from it with its hardware and test results (drives, battery, Wi-Fi, Bluetooth, stress test), and wipes the laptops' drives remotely.
+The program you run on your own computer (Windows, macOS or Linux). It prepares the USB stick, lists every laptop that boots from it with its hardware and test results (drives, battery, Wi-Fi, Bluetooth, stress test), and wipes the laptops' drives remotely.
 
 ![Server window with laptops, their test results and one laptop being wiped](docs/server.png)
 

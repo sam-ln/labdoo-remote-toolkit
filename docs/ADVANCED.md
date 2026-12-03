@@ -2,11 +2,10 @@
 
 ## Release files
 
-- `labdoo-rtk-server-*-windows-x64.exe`, `labdoo-rtk-server-*-linux-x86_64`: server
+- `labdoo-rtk-server-*-windows-x64.exe`, `…-macos-arm64.zip`, `…-macos-x86_64.zip`, `…-linux-x86_64`: server
 - `Labtix_*_labdoo-rtk-*.iso`: Labtix with the client, boots to RAM (the server downloads and flashes it)
 - `labdoo-rtk-firefox-*.xpi`: Firefox extension, signed by Mozilla
 - `labdoo-rtk-client-*-linux-x86_64.tar.gz`, `…-linux-i686.tar.gz`: client for existing antiX systems
-- `labdoo-rtk-client-*-windows-x64.exe`: client for Windows (limited checks, no wipe)
 
 ## Client on an existing antiX system
 
@@ -39,7 +38,7 @@ Invalid values fall back to the defaults with a warning in the log.
 
 ## Server data
 
-Settings (`labdoo-server.ini`), the database (`devices.sqlite3`, WAL mode, readable while the server runs), downloaded images, Ventoy and the Firefox helper live in `%APPDATA%\LabdooRTK\` (Linux: `~/.config/labdoo-rtk/`). A `labdoo-server.ini` next to the exe is used instead if present (portable mode). `language` (`en`, `de` or empty for the system language) and `show_intro` are set from the menus.
+Settings (`labdoo-server.ini`), the database (`devices.sqlite3`, WAL mode, readable while the server runs), downloaded images, Ventoy and the Firefox helper live in `%APPDATA%\LabdooRTK\` (macOS: `~/Library/Application Support/LabdooRTK/`, Linux: `~/.config/labdoo-rtk/`). A `labdoo-server.ini` next to the exe is used instead if present (portable mode). `language` (`en`, `de` or empty for the system language) and `show_intro` are set from the menus.
 
 ## Network
 

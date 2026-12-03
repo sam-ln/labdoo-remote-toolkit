@@ -16,6 +16,8 @@ All pictures use made-up laptops.
 
 Download the server for your computer from the [releases page](https://github.com/sam-ln/labdoo-remote-toolkit/releases) and start it (no installation needed). On Windows, allow it through the firewall when Windows asks, for private networks.
 
+On macOS, unzip `labdoo-rtk-server-…-macos-arm64.zip` (Apple silicon) or `…-macos-x86_64.zip` (Intel) and move the app to Applications. The app is not signed by Apple, so macOS blocks the first start: open System Settings → Privacy & Security and click **Open Anyway**. Allow incoming connections and access to the local network when asked.
+
 At start, an introduction shows the three steps with a button for each. Tick "Don't show this again" to skip it; Help → Introduction opens it again.
 
 ![Introduction with the three steps](manual/intro.png)
@@ -35,7 +37,7 @@ Click **Prepare USB Boot Device…** (top right of the main window, or File menu
 3. **USB stick:** pick the stick. Only USB drives are listed, never your computer's own disks. **Refresh** looks again after plugging one in; **Eject** removes it safely.
 4. Click **Flash…** and confirm. Writing takes a few minutes; a direct write is read back and checked.
 
-Writing to a stick needs administrator rights. On Windows the dialog offers **Restart as administrator**; on Linux start the server with `sudo`.
+Writing to a stick needs administrator rights. On Windows the dialog offers **Restart as administrator**; on macOS you are asked for your password; on Linux start the server with `sudo`. Ventoy cannot be installed on macOS, but the image can be added to a stick that has Ventoy already.
 
 ### 2. Configure client
 
@@ -178,7 +180,7 @@ The language of the extension can be chosen at the top of this page.
 ## Settings, data and versions
 
 - **Settings → Language:** system language, English or Deutsch. Takes effect after restarting the server.
-- **File → Open data folder:** settings, the list of laptops, downloaded images and Ventoy are kept there (`%APPDATA%\LabdooRTK\` on Windows, `~/.config/labdoo-rtk/` on Linux). Copy the folder to keep the list when moving to another computer.
+- **File → Open data folder:** settings, the list of laptops, downloaded images and Ventoy are kept there (`%APPDATA%\LabdooRTK\` on Windows, `~/Library/Application Support/LabdooRTK/` on macOS, `~/.config/labdoo-rtk/` on Linux). Copy the folder to keep the list when moving to another computer.
 - **Versions:** use the server, extension and USB image of the same release. Mixed versions still work, but some values may be missing; the server notes an outdated client in the laptop's Details, and the extension notes when it is older than the server.
 
 ## Troubleshooting

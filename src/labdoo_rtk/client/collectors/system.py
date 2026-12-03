@@ -8,7 +8,7 @@ import re
 import socket
 import uuid
 
-from ..util import IS_LINUX, IS_WINDOWS, clean_dmi, read_file, run
+from ..util import IS_LINUX, clean_dmi, read_file, run
 
 DMI = "/sys/class/dmi/id"
 
@@ -24,20 +24,6 @@ def _dmidecode(keyword):
     for line in out.splitlines():
         if line.strip() and not line.startswith("#"):
             return clean_dmi(line)
-    return None
-
-
-def _win_cim(cls, prop):
-    rc, out, _ = run(
-        [
-            "powershell",
-            "-NoProfile",
-            "-Command",
-            f"(Get-CimInstance {cls} | Select-Object -First 1).{prop}",
-        ]
-    )
-    if rc == 0:
-        return clean_dmi(out.strip())
     return None
 
 
@@ -67,26 +53,15 @@ def serial_number():
             v = _dmidecode(kw)
             if v:
                 return v, kw
-    elif IS_WINDOWS:
-        v = _win_cim("Win32_BIOS", "SerialNumber")
-        if v:
-            return v, "Win32_BIOS"
     return _fallback_id(), "mac-address"
 
 
 def model_info():
-    if IS_WINDOWS:
-        vendor = _win_cim("Win32_ComputerSystem", "Manufacturer")
-        product = _win_cim("Win32_ComputerSystem", "Model")
-        version = _win_cim("Win32_ComputerSystemProduct", "Version")
-        sku = _win_cim("Win32_ComputerSystem", "SystemSKUNumber")
-        bios_date = None
-    else:
-        vendor = _dmi("sys_vendor")
-        product = _dmi("product_name")
-        version = _dmi("product_version")
-        sku = _dmi("product_sku")
-        bios_date = _dmi("bios_date")
+    vendor = _dmi("sys_vendor")
+    product = _dmi("product_name")
+    version = _dmi("product_version")
+    sku = _dmi("product_sku")
+    bios_date = _dmi("bios_date")
     family = _dmi("product_family") if IS_LINUX else None
     return {
         "vendor": vendor,

@@ -74,3 +74,17 @@ def test_client_ignores_empty_slot(tmp_path, monkeypatch):
     monkeypatch.setattr(client_config, "_fat_partition_config", lambda: None)
     monkeypatch.setattr(client_config, "_candidate_paths", lambda explicit=None: iter([]))
     assert client_config.load().source == "built-in defaults"
+
+
+def test_mac_finds_stick_by_its_labtix_volume(tmp_path, monkeypatch):
+    from labdoo_rtk.server import stick
+
+    vol = tmp_path / "LABTIX"
+    (vol / "boot" / "labdoo-rtk").mkdir(parents=True)
+    (vol / "boot" / "labdoo-rtk" / "client.ini").write_bytes(configslot.make_slot("[server]\nhost = 1.2.3.4\n"))
+    monkeypatch.setattr(stick, "_mount_points", lambda: [(str(vol), "cd9660", "/dev/disk4s1")])
+    monkeypatch.setattr(stick, "_usb_disks", lambda: [("/dev/rdisk4", "/dev/rdisk4: SanDisk, 16.0 GB")])
+    monkeypatch.setattr(stick, "probe_iso", lambda *a, **k: None)
+    [t] = stick.discover()
+    assert (t.kind, t.path, t.usable) == ("raw-disk", "/dev/rdisk4", True)
+    assert "1.2.3.4" in t.current

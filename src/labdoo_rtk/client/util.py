@@ -7,7 +7,6 @@ import sys
 log = logging.getLogger(__name__)
 
 IS_LINUX = sys.platform.startswith("linux")
-IS_WINDOWS = sys.platform == "win32"
 
 
 def clean_env():
