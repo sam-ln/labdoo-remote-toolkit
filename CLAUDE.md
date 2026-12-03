@@ -1,0 +1,76 @@
+# CLAUDE.md
+
+Notes for working on the Labdoo Remote Toolkit (`sam-ln/labdoo-remote-toolkit`).
+
+## What it is
+
+A tool for Labdoo volunteers to check, wipe and register many donated laptops at once. Independent, not an official Labdoo product.
+
+- **Server** (`src/labdoo_rtk/server/`, PySide6): runs on the volunteer's computer (Windows, macOS, Linux). Lists the laptops with hardware and test results, wipes their drives remotely, prepares the USB stick (flash the Labtix ISO, write the client config), exports CSV.
+- **Client** (`src/labdoo_rtk/client/`): headless, Linux only, runs on the laptops from a Labtix (antiX) live USB that loads to RAM. Joins Wi-Fi (connman), finds the server, sends reports, runs checks (drives/SMART, battery, Wi-Fi, Bluetooth, stress test) and wipes on command. Its log window on the laptop shows progress.
+- **Firefox extension** (`extension/`): fills the "Create Dootronic" form on platform.labdoo.org with a laptop's data, read from the server's database through a native messaging helper (`labdoo_rtk`, `server/firefox.py`, bundled into the server binary).
+- **Labtix ISO** (`packaging/labtix/build-iso.sh`): Labtix plus the client, bluez, nvme-cli, Atheros firmware, an empty config slot and a boot entry that loads to RAM.
+
+## Layout
+
+- `src/labdoo_rtk/common/`: protocol, discovery (mDNS + UDP beacon), config slot in the ISO, formatting, battery evaluation.
+- `src/labdoo_rtk/server/`: `gui.py` (window, USB dialog, intro), `backend.py` (WebSocket server), `db.py` (SQLite, WAL), `present.py` (texts for list/details/CSV), `flash.py` (USB disks, flashing, Ventoy), `stick.py` (find sticks/ISOs, write config), `firefox.py` (helper + registration), `i18n.py` / `i18n_de.py`, `config.py`.
+- `src/labdoo_rtk/client/`: `main.py`, `collectors/`, `shred.py`, `wifi.py` (incl. Broadcom `wl` build via DKMS).
+- `tests/`: pytest; `tests/windows/raw_stick_check.py` and `tests/macos/stick_check.py` run in CI on real OSes.
+- `docs/`: `MANUAL.md` (user manual with pictures), `ADVANCED.md` (install on antiX, from source, ISO, releases), screenshot scripts with mock data (`mock_server.py`, `*_screenshot.py/js`).
+- `ci/web-ext/`: pinned web-ext with lockfile (`npm ci`), because `npx web-ext@8` once broke on a freshly published dependency.
+
+## Commands
+
+```
+pip install ".[client,server]" pytest
+QT_QPA_PLATFORM=offscreen pytest -q
+python -m labdoo_rtk.server            # server from source
+labdoo-rtk-client --report             # client checks once, JSON
+web-ext lint --source-dir extension --warnings-as-errors
+```
+
+Python 3.9+. Server data: `%APPDATA%\LabdooRTK\`, `~/Library/Application Support/LabdooRTK/`, `~/.config/labdoo-rtk/` (a `labdoo-server.ini` next to the exe wins: portable mode).
+
+## Build and release
+
+- `.github/workflows/build.yml`: tests, client (Linux x86_64/i686 in Debian 11 containers), server (Windows exe, Linux binary, macOS `.app` zip for arm64 on `macos-15` and x86_64 on `macos-15-intel`), extension (lint, pack, sign on tags), ISO (main, tags, manual runs), release.
+- Version lives in `src/labdoo_rtk/__init__.py` and `extension/manifest.json` (must match).
+- `tag.yml`: when the version changes on main, it creates tag `v<version>` and dispatches `build.yml` on the tag.
+- The release job publishes the release directly (not a draft), marks it latest, and writes notes: links to Quick start and the manual, plus the non-merge commits since the previous tag.
+- Extension signing: unlisted on AMO with secrets `AMO_JWT_ISSUER` / `AMO_JWT_SECRET`; retried up to 4 times; extension ID `labdoo-remote-toolkit@sam-ln`.
+- macOS app is ad-hoc signed only (no Apple developer account); users click "Open Anyway" once.
+- Usual flow when asked: "bump X and merge" means bump the version in both files, open a PR, merge it (merge commit), then watch the tag + release build.
+
+## Conventions and preferences
+
+- Texts in the app, README and docs: short, concise, plain, no AI tone. README in English.
+- Server and extension in English and German (`_()` with the English text as key, German in `i18n_de.py`; a test checks completeness and placeholders). Extension: `i18n.js` (`LRTK_DE`, `lrtkT`) and `_locales`. Client stays English only.
+- Accent colour Labdoo orange `#f14e00` (extension `#d84600`). Icon: Labdoo laptop without the globe (CC BY-SA 3.0 attribution in README/About).
+- No guessing in data: e.g. battery voltage shows design and highest measured voltage and uses the higher one; Labdoo IDs are only set automatically when exactly one dootronic has the serial.
+- Only legally redistributable drivers/firmware in the ISO (Debian `non-free-firmware` firmware-atheros is fine; Broadcom `wl` is built on the laptop via DKMS, never shipped as a module).
+- Labdoo form field names follow the English "Create Dootronic" page; the link stays `https://platform.labdoo.org/de/node/add/laptop`.
+- Server, client and extension tolerate each other's missing or extra fields, so mixed versions keep working.
+- When the user says "just locally", don't commit or push.
+
+## Testing notes
+
+- GUI tests run offscreen (`QT_QPA_PLATFORM=offscreen`).
+- The extension was tested in a real Firefox (ESR + geckodriver + selenium) against a mock of the Labdoo form served via `network.dns.localDomains`; the popup is driven through a chrome-context toolbar click.
+- CI checks flashing and configuring on a VHD (Windows, manual `stick_test` input) and on a disk image (macOS, every build; `authopen` is exercised as root).
+- Screenshots in docs use made-up laptops (`docs/mock_server.py`); Qt at `QT_SCALE_FACTOR=1.5`.
+
+## Labdoo website facts
+
+- Labdoo ID: 9 digits with leading zeros (`000067212`); page `https://platform.labdoo.org/content/000067212` (404 if unknown).
+- Public dashboard `https://platform.labdoo.org/content/dootronics-dashboard` (no login, ~66 MB, ~6 MB gzip) holds every dootronic: ID, status, hub, country, serial, model, date. Rows end with a free-text column `id:… status:… serialnumber:… pickmeup:… model:… createddate:…`. About 67,000 entries; ~7,000 placeholder serials ("unknown", "NA", …); ~1,000 serials on several IDs.
+- `robots.txt` disallows crawlers, so downloads only happen on user request and only when "Allow connections to labdoo.org" is on.
+- Statuses: S0 Tagged, S1 Donated (QA pending), S2 Passed QA, S3 Assigned to an edoovillage, S4 Deployed, S5 Waiting for repair/recycling, S6 Recycled, S7/S8 Library, S9 Deployed but not working, T1/T2 In transit, L1 Lost. German names are in `i18n_de.py`.
+
+## History (main decisions)
+
+- 0.7.x: QA sweep, Bluetooth firmware (firmware-atheros), Broadcom via DKMS, real-Firefox extension test, new icon, extension signing.
+- 0.8–0.9: remote "Stop wipe", wipe progress and time left on server and client, quieter client log (debug log in `/tmp/labdoo-rtk-client-debug.log`), discovery that only advertises reachable physical adapters and a client that tries every discovered address and then the configured one, German translation, intro window, README/manual rewrite with screenshots, voltage without guessing.
+- 0.9.2: web-ext pinned with a lockfile after an npm 404 broke the build.
+- 0.10.0: Windows client removed; macOS server added (diskutil, `/dev/rdiskN`, `authopen` password prompt, Ventoy install not possible on macOS, adding to an existing Ventoy stick works).
+- 0.10.1: releases published automatically with setup links and commit list.
