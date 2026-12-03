@@ -342,11 +342,35 @@ jobs:
     permissions:
       contents: write
     steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Release notes
+        run: |
+          TAG="${GITHUB_REF#refs/tags/}"
+          BLOB="https://github.com/${{ github.repository }}/blob/$TAG"
+          PREV=$(git describe --tags --abbrev=0 --match 'v*' "$TAG^" 2>/dev/null || true)
+          {
+            echo "**Setup:** [Quick start]($BLOB/README.md#quick-start) · [User manual]($BLOB/docs/MANUAL.md)"
+            echo
+            if [ -n "$PREV" ]; then
+              echo "## Changes since $PREV"
+              echo
+              git log --no-merges --reverse --pretty='- %s (%h)' "$PREV..$TAG"
+            else
+              echo "## Changes"
+              echo
+              git log --no-merges --reverse --pretty='- %s (%h)' "$TAG"
+            fi
+          } > notes.md
+          cat notes.md
       - uses: actions/download-artifact@v4
         with:
           path: artifacts
           merge-multiple: true
       - uses: softprops/action-gh-release@v2
         with:
-          draft: true
+          draft: false
+          make_latest: true
+          body_path: notes.md
           files: artifacts/*
