@@ -6,6 +6,7 @@ Three kinds of targets:
              .iso the user picks
   raw-disk   a USB stick the ISO was written to directly (dd, Etcher, Rufus
              in DD mode); written through the raw device, needs admin/root
+             (macOS asks for the password when writing)
   slot-file  /boot/labdoo-rtk/client.ini on a mounted FAT stick (Rufus "ISO mode")
 """
 
@@ -21,6 +22,7 @@ from ..common import configslot
 log = logging.getLogger(__name__)
 
 IS_WINDOWS = sys.platform == "win32"
+IS_MAC = sys.platform == "darwin"
 SKIP_DIRS = {"windows", "program files", "program files (x86)", "$recycle.bin", "system volume information", "ventoy"}
 
 
@@ -47,7 +49,9 @@ class Target:
             "slot-file": _("USB stick (files copied)"),
         }[self.kind]
         state = ""
-        if self.error:
+        if self.extra.get("ask") and self.current is None:
+            state = " - " + _("asks for your password")
+        elif self.error:
             state = f" - {_(self.error)}"
         elif configslot.is_filled(self.current or ""):
             ssid = _ini_value(self.current, "wifi", "ssid")
@@ -68,9 +72,13 @@ def _ini_value(text, section, key):
         return None
 
 
-def _open(path, mode, raw=False):
+def _open(path, mode, raw=False, ask=False):
     # Raw devices need unbuffered, sector aligned I/O
-    return open(path, mode, buffering=0) if raw else open(path, mode)
+    if raw:
+        from .flash import open_device
+
+        return open_device(path, mode, ask)
+    return open(path, mode)
 
 
 def probe_iso(path, kind="iso-file", label=None, raw=False):
@@ -82,6 +90,9 @@ def probe_iso(path, kind="iso-file", label=None, raw=False):
                 return None
             current = configslot.read_slot_at(f, off)
     except PermissionError:
+        if IS_MAC and raw:
+            # read and written with the password when writing
+            return Target(kind, path, label or path, extra={"ask": True})
         return Target(kind, path, label or path, error="needs administrator rights" if IS_WINDOWS else "needs root")
     except OSError as exc:
         log.debug("cannot read %s: %s", path, exc)
@@ -124,7 +135,7 @@ def _mount_points():
         else:
             if not mp.startswith(("/media/", "/run/media/", "/mnt/", "/Volumes/")):
                 continue
-        out.append((mp, (p.fstype or "").lower()))
+        out.append((mp, (p.fstype or "").lower(), p.device))
     return out
 
 
@@ -169,6 +180,10 @@ def _usb_disks():
                 disks.append((rf"\\.\PhysicalDrive{d['Number']}", f"disk {d['Number']} {d.get('FriendlyName') or ''} {size:.0f} GB"))
         except Exception as exc:
             log.debug("Get-Disk failed: %s", exc)
+    elif IS_MAC:
+        from . import flash
+
+        disks = [(d.path, d.describe()) for d in flash.usb_disks()]
     elif sys.platform.startswith("linux"):
         try:
             out = subprocess.run(
@@ -184,11 +199,33 @@ def _usb_disks():
     return disks
 
 
+def _mac_raw_target(dev, mp, usb):
+    """macOS mounts the ISO 9660 volume of a stick the image was written to.
+    Its slot file shows the current config; writing goes to the raw disk."""
+    from .flash import mac_whole_disk
+
+    whole = mac_whole_disk(dev or "")
+    path = f"/dev/r{whole}" if whole else None
+    if path not in usb:
+        return None
+    t = probe_slot_file(os.path.join(mp, *configslot.SLOT_PARTS))
+    if t is None:
+        return None
+    return Target("raw-disk", path, usb[path], current=t.current, extra={"ask": True})
+
+
 def discover(extra_isos=()):
     targets = []
     seen = set()
-    for mp, fstype in _mount_points():
-        if fstype != "iso9660":
+    usb = dict(_usb_disks())
+    raw_seen = set()
+    for mp, fstype, dev in _mount_points():
+        if fstype == "cd9660":  # macOS
+            t = _mac_raw_target(dev, mp, usb)
+            if t and t.path not in raw_seen:
+                raw_seen.add(t.path)
+                targets.append(t)
+        elif fstype != "iso9660":
             t = probe_slot_file(os.path.join(mp, *configslot.SLOT_PARTS))
             if t:
                 targets.append(t)
@@ -197,9 +234,12 @@ def discover(extra_isos=()):
             if t and os.path.normcase(iso) not in seen:
                 seen.add(os.path.normcase(iso))
                 targets.append(t)
-    for dev, desc in _usb_disks():
+    for dev, desc in usb.items():
+        if dev in raw_seen:
+            continue
         t = probe_iso(dev, kind="raw-disk", label=desc, raw=True)
-        if t:
+        # macOS without root: only sticks with a Labtix volume (above) are known
+        if t and not (t.extra.get("ask") and t.current is None):
             targets.append(t)
     for iso in extra_isos:
         if os.path.normcase(iso) not in seen:
@@ -216,6 +256,8 @@ def write(target, ini_text):
     if not target.usable:
         raise configslot.SlotError(target.error)
     raw = target.kind == "raw-disk"
+    if raw and IS_MAC:
+        return _write_mac_raw(target, ini_text)
     with _open(target.path, "r+b", raw) as f:
         if target.kind == "slot-file":
             configslot.write_slot_at(f, 0, ini_text)
@@ -225,6 +267,23 @@ def write(target, ini_text):
             if off is None:
                 raise configslot.SlotError("config slot not found any more")
             configslot.write_slot_at(f, off, ini_text)
+    target.current = ini_text
+
+
+def _write_mac_raw(target, ini_text):
+    from . import flash
+
+    disk = "/dev/" + flash.mac_whole_disk(target.path)
+    # macOS refuses raw writes while a volume of the disk is mounted
+    flash._diskutil("unmountDisk", disk, check=True)
+    try:
+        with _open(target.path, "r+b", raw=True, ask=True) as f:
+            off = configslot.find_slot(f)
+            if off is None:
+                raise configslot.SlotError("no Labtix image on this stick")
+            configslot.write_slot_at(f, off, ini_text)
+    finally:
+        flash._diskutil("mountDisk", disk)
     target.current = ini_text
 
 

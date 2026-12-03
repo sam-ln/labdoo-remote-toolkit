@@ -133,3 +133,24 @@ def test_ventoy_add_only_keeps_stick(tmp_path, monkeypatch):
     assert "install" not in calls and "cleanup" in calls
     assert (root / "other.iso").read_bytes() == b"keep"
     assert open(dest, "rb").read() == b"x" * 1000
+
+
+def test_mac_usb_disks():
+    listing = {
+        "AllDisksAndPartitions": [
+            {"DeviceIdentifier": "disk4", "Size": 16008609792,
+             "Partitions": [{"DeviceIdentifier": "disk4s1", "VolumeName": "Ventoy"},
+                            {"DeviceIdentifier": "disk4s2", "VolumeName": "VTOYEFI"}]},
+            {"DeviceIdentifier": "disk5", "Size": 4e9, "Partitions": []},  # SD card reader
+            {"DeviceIdentifier": "disk6", "Size": 5e11, "Partitions": []},  # system on USB
+        ]
+    }
+    info = {
+        "disk4": {"BusProtocol": "USB", "MediaName": "SanDisk Cruzer ", "TotalSize": 16008609792, "Internal": False},
+        "disk5": {"BusProtocol": "Secure Digital", "TotalSize": 4e9},
+        "disk6": {"BusProtocol": "USB", "TotalSize": 5e11},
+    }
+    disks = flash.mac_usb_disks(listing, info.get, boot={"disk6"})
+    assert [(d.path, d.name, d.size, d.ventoy) for d in disks] == [("/dev/rdisk4", "SanDisk Cruzer", 16008609792, True)]
+    assert flash.mac_whole_disk("/dev/rdisk4") == "disk4"
+    assert flash.mac_whole_disk("disk12s1") == "disk12"

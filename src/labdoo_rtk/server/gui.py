@@ -214,6 +214,9 @@ def find_firefox():
         p = shutil.which(name)
         if p:
             return p
+    for p in ("/Applications/Firefox.app", os.path.expanduser("~/Applications/Firefox.app")):
+        if os.path.isdir(p):
+            return p
     for base in (os.environ.get("ProgramFiles"), os.environ.get("ProgramFiles(x86)"), os.environ.get("LOCALAPPDATA")):
         if base:
             p = os.path.join(base, "Mozilla Firefox", "firefox.exe")
@@ -1041,7 +1044,11 @@ class UsbDialog(QDialog):
                 return
         ventoy = self.m_ventoy.isChecked()
         add_only = ventoy and disk.ventoy  # keep Ventoy and the ISOs on it
-        if not stick.is_admin():
+        if ventoy and not add_only and stick.IS_MAC:
+            self._message(_("Ventoy cannot be installed on macOS. Write the image directly, or use a stick that has Ventoy already."), error=True)
+            return
+        # macOS asks for the password itself when the stick is opened
+        if not stick.is_admin() and not stick.IS_MAC:
             self._message(
                 _("Needs administrator rights. Use \"Restart as administrator\".")
                 if stick.IS_WINDOWS
@@ -1542,7 +1549,8 @@ class MainWindow(QMainWindow):
         ff = find_firefox()
         if ff:
             try:
-                subprocess.Popen([ff, url])
+                # a second Firefox process on macOS only says "already running"
+                subprocess.Popen(["open", "-a", ff, url] if ff.endswith(".app") else [ff, url])
                 self.statusBar().showMessage(_("Opened the extension download in Firefox. Open the file there to install it."), 10000)
                 return
             except OSError:

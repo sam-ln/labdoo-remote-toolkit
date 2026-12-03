@@ -216,6 +216,8 @@ DE = {
     "not configured": "nicht eingerichtet",
     "needs administrator rights": "braucht Administratorrechte",
     "needs root": "braucht Root-Rechte",
+    "asks for your password": "fragt nach dem Passwort",
+    "Ventoy cannot be installed on macOS. Write the image directly, or use a stick that has Ventoy already.": "Ventoy lässt sich unter macOS nicht installieren. Das Abbild direkt schreiben oder einen Stick verwenden, auf dem Ventoy schon ist.",
     "read-only": "schreibgeschützt",
     # command dialog
     "Run command": "Befehl ausführen",
