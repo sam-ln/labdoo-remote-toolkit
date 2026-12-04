@@ -604,3 +604,132 @@ def test_speaker_buttons_and_requirement_warning(app, tmp_path, monkeypatch):
     assert w.detail.btn_audible.isChecked() and not w.detail.btn_not_audible.isChecked()
     w.detail.btn_not_audible.click()
     assert db.get("PF0ABCDE")["manual"]["speakers"]["result"] == "fail"
+
+
+def test_markers(app, tmp_path, monkeypatch):
+    db = Database(str(tmp_path / "d.sqlite3"))
+    for s in ("A1", "B2", "C3"):
+        db.touch(s, "h", "10.0.0.5")
+    monkeypatch.setattr(gui.MainWindow, "_startup_labdoo", lambda self: None)
+    w = gui.MainWindow(Cfg(), db, FakeBackend(), gui.Bridge())
+    w.show()
+    # the examples, once per database, in the language of that start
+    names = [m["name"] for m in db.markers()]
+    assert names == ["Waiting for pickup", "Needs power adapter", "Needs replacement battery"]
+    assert all(m["color"] in gui.MARKER_COLORS for m in db.markers())
+    pickup, adapter, battery = (m["id"] for m in db.markers())
+    db.delete_marker(battery)
+    assert db.seed_markers(gui.example_markers()) is False  # not again
+    w.reload()
+    assert [w.marker_filter.itemText(i) for i in range(w.marker_filter.count())] == [
+        "All markers", "Waiting for pickup", "Needs power adapter", "Without marker"]
+
+    # set in the details: the chips
+    w.select_serial("A1")
+    chips = {b.text(): b for b in w.detail.marker_buttons}
+    assert set(chips) == {"Waiting for pickup", "Needs power adapter"} and not w.detail.marker_box.isHidden()
+    chips["Needs power adapter"].click()
+    assert db.get("A1")["markers"] == [adapter]
+    w.select_serial("B2")
+    {b.text(): b for b in w.detail.marker_buttons}["Waiting for pickup"].click()
+    {b.text(): b for b in w.detail.marker_buttons}["Needs power adapter"].click()
+    assert db.get("B2")["markers"] == sorted([pickup, adapter])
+    rows = {r["serial"]: r for r in w.model.rows}
+    assert rows["B2"]["markers"] == sorted([pickup, adapter]) and rows["C3"]["markers"] == []
+    w.grab()  # dots drawn
+
+    def shown():
+        return sorted(w.model.serial_at(w.proxy.mapToSource(w.proxy.index(r, 0)).row()) for r in range(w.proxy.rowCount()))
+
+    # filter by marker, without marker, and by name in the text filter
+    w.marker_filter.setCurrentIndex(w.marker_filter.findData(adapter))
+    assert shown() == ["A1", "B2"]
+    w.marker_filter.setCurrentIndex(w.marker_filter.findData(pickup))
+    assert shown() == ["B2"]
+    w.marker_filter.setCurrentIndex(w.marker_filter.findData(gui.DeviceProxy.NONE))
+    assert shown() == ["C3"]
+    w.marker_filter.setCurrentIndex(0)
+    w.filter.setText("power adapt")
+    assert shown() == ["A1", "B2"]
+    w.filter.setText("")
+
+    # sorting by the column: laptops without markers last
+    w.table.sortByColumn(gui.MARKERS_COL, gui.Qt.AscendingOrder)
+    order = [w.model.serial_at(w.proxy.mapToSource(w.proxy.index(r, 0)).row()) for r in range(3)]
+    assert order[-1] == "C3"
+
+    # CSV
+    names = {m["id"]: m["name"] for m in db.markers()}
+    assert gui.present.csv_row(db.get("B2"), names)["markers"] == "Waiting for pickup; Needs power adapter"
+
+    # new marker from the details: created and set on this laptop
+    class Accept:
+        def __init__(self, parent, existing, name="", color=None, title=None):
+            assert "Waiting for pickup" in existing
+            self.color = color
+
+        def exec(self):
+            return gui.QDialog.Accepted
+
+        def value(self):
+            return "Needs keyboard", self.color
+
+    monkeypatch.setattr(gui, "MarkerEditDialog", Accept)
+    w.select_serial("C3")
+    w.detail.new_marker.emit("C3")
+    kb = next(m for m in db.markers() if m["name"] == "Needs keyboard")
+    assert db.get("C3")["markers"] == [kb["id"]] and kb["color"] == gui.MARKER_COLORS[0]  # first unused colour
+    assert w.marker_filter.findText("Needs keyboard") > 0
+    assert "Needs keyboard" in [b.text() for b in w.detail.marker_buttons]
+
+    # edit and delete: the laptops follow
+    db.update_marker(adapter, "Netzteil fehlt", "#123456")
+    w.reload()
+    assert w.model.marker_names(next(i for i, r in enumerate(w.model.rows) if r["serial"] == "A1")) == ["Netzteil fehlt"]
+    db.delete_marker(adapter)
+    assert db.get("A1")["markers"] == [] and db.get("B2")["markers"] == [pickup]
+    w.reload()
+    assert w.marker_filter.findText("Netzteil fehlt") < 0
+    w.close()
+
+
+def test_marker_dialogs(app, tmp_path, monkeypatch):
+    db = Database(str(tmp_path / "d.sqlite3"))
+    db.touch("A1")
+    a = db.add_marker("Waiting for pickup", gui.MARKER_COLORS[0])
+    db.set_device_markers("A1", [a])
+    dlg = gui.MarkerEditDialog(None, ["Waiting for pickup"])
+    ok = dlg.buttons.button(QtWidgets.QDialogButtonBox.Ok)
+    assert not ok.isEnabled()
+    dlg.name.setText(" waiting FOR pickup ")
+    assert not ok.isEnabled() and dlg.error.text()
+    dlg.name.setText("Needs battery")
+    assert ok.isEnabled()
+    dlg.group.buttons()[6].click()
+    assert dlg.value() == ("Needs battery", gui.MARKER_COLORS[6])
+    monkeypatch.setattr(gui.QColorDialog, "getColor", staticmethod(lambda *a, **k: gui.QColor("#336699")))
+    dlg.custom.click()
+    assert dlg.value()[1] == "#336699" and dlg.custom.isChecked()
+
+    changed = []
+    m = gui.MarkersDialog(None, db, lambda: changed.append(1))
+    assert m.list.count() == 1 and not m.btn_delete.isEnabled()
+    m.list.setCurrentRow(0)
+    monkeypatch.setattr(gui.QMessageBox, "question", staticmethod(lambda *a, **k: gui.QMessageBox.Yes))
+    m.delete()
+    assert m.list.count() == 0 and db.markers() == [] and db.get("A1")["markers"] == [] and changed
+
+
+def test_example_markers_in_german_stay_german(tmp_path):
+    from labdoo_rtk.server import i18n
+
+    db = Database(str(tmp_path / "d.sqlite3"))
+    old = i18n.language()
+    try:
+        i18n.set_language("de")
+        db.seed_markers(gui.example_markers())
+        i18n.set_language("en")
+        db.seed_markers(gui.example_markers())  # a later start in English: nothing changes
+    finally:
+        i18n.set_language(old)
+    assert [m["name"] for m in db.markers()] == ["Wartet auf Abholung", "Benötigt Netzteil", "Benötigt Ersatzakku"]

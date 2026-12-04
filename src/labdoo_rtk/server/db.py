@@ -30,13 +30,24 @@ CREATE TABLE IF NOT EXISTS commands (
     output   TEXT NOT NULL DEFAULT ''
 );
 CREATE INDEX IF NOT EXISTS commands_serial ON commands(serial, ts);
+CREATE TABLE IF NOT EXISTS markers (
+    id       INTEGER PRIMARY KEY AUTOINCREMENT,
+    name     TEXT NOT NULL,
+    color    TEXT NOT NULL,
+    position INTEGER NOT NULL DEFAULT 0
+);
+CREATE TABLE IF NOT EXISTS meta (
+    key   TEXT PRIMARY KEY,
+    value TEXT
+);
 """
 
 # Added later; older databases get them on start.
 # labdoo_model: model of a laptop imported from labdoo.org (no report yet)
 # notes: the user's personal notes, only stored here (never sent anywhere)
 # manual: results of checks done by hand, JSON ({"speakers": {"result": "ok", "time": ...}})
-EXTRA_COLUMNS = ("labdoo_id TEXT", "labdoo_status TEXT", "labdoo_model TEXT", "notes TEXT", "manual TEXT")
+# markers: the user's own markers on this laptop, JSON list of marker ids (only local)
+EXTRA_COLUMNS = ("labdoo_id TEXT", "labdoo_status TEXT", "labdoo_model TEXT", "notes TEXT", "manual TEXT", "markers TEXT")
 
 
 def merge(dst, src):
@@ -80,6 +91,11 @@ class Database:
             d["manual"] = json.loads(d.get("manual") or "{}")
         except ValueError:
             d["manual"] = {}
+        try:
+            ids = json.loads(d.get("markers") or "[]")
+            d["markers"] = [i for i in ids if isinstance(i, int)] if isinstance(ids, list) else []
+        except ValueError:
+            d["markers"] = []
         return d
 
     # devices
@@ -214,6 +230,65 @@ class Database:
             self.conn.execute("DELETE FROM devices WHERE serial=?", (serial,))
             self.conn.execute("DELETE FROM commands WHERE serial=?", (serial,))
             self.conn.commit()
+
+    # markers: the user's own labels for laptops ("Waiting for pickup", ...),
+    # only in this database
+
+    def markers(self):
+        """All markers, in their order: [{"id", "name", "color"}]."""
+        with self.lock:
+            rows = self.conn.execute("SELECT id, name, color FROM markers ORDER BY position, id").fetchall()
+        return [dict(r) for r in rows]
+
+    def add_marker(self, name, color):
+        with self.lock:
+            pos = self.conn.execute("SELECT COALESCE(MAX(position), 0) + 1 FROM markers").fetchone()[0]
+            cur = self.conn.execute("INSERT INTO markers(name, color, position) VALUES(?,?,?)", (name, color, pos))
+            self.conn.commit()
+            return cur.lastrowid
+
+    def update_marker(self, marker_id, name, color):
+        with self.lock:
+            self.conn.execute("UPDATE markers SET name=?, color=? WHERE id=?", (name, color, marker_id))
+            self.conn.commit()
+
+    def delete_marker(self, marker_id):
+        """Deletes the marker and takes it off every laptop."""
+        with self.lock:
+            self.conn.execute("DELETE FROM markers WHERE id=?", (marker_id,))
+            for row in self.conn.execute("SELECT serial, markers FROM devices WHERE markers IS NOT NULL").fetchall():
+                try:
+                    ids = json.loads(row["markers"])
+                except ValueError:
+                    ids = []
+                if marker_id in ids:
+                    self._store_markers(row["serial"], [i for i in ids if i != marker_id])
+            self.conn.commit()
+
+    def marker_count(self, marker_id):
+        """How many laptops have this marker."""
+        return sum(1 for d in self.all() if marker_id in d["markers"])
+
+    def _store_markers(self, serial, ids):
+        self.conn.execute("UPDATE devices SET markers=? WHERE serial=?", (json.dumps(ids) if ids else None, serial))
+
+    def set_device_markers(self, serial, ids):
+        with self.lock:
+            self._store_markers(serial, sorted(set(int(i) for i in ids)))
+            self.conn.commit()
+
+    def seed_markers(self, examples):
+        """The example markers, once per database (in the language of that
+        moment; they are the user's own afterwards). examples: [(name, color)]."""
+        with self.lock:
+            if self.conn.execute("SELECT 1 FROM meta WHERE key='markers_seeded'").fetchone():
+                return False
+            if not self.conn.execute("SELECT 1 FROM markers").fetchone():
+                for i, (name, color) in enumerate(examples, 1):
+                    self.conn.execute("INSERT INTO markers(name, color, position) VALUES(?,?,?)", (name, color, i))
+            self.conn.execute("INSERT INTO meta(key, value) VALUES('markers_seeded', '1')")
+            self.conn.commit()
+            return True
 
     # commands
 
