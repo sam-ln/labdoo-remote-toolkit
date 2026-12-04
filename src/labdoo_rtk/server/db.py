@@ -32,6 +32,10 @@ CREATE TABLE IF NOT EXISTS commands (
 CREATE INDEX IF NOT EXISTS commands_serial ON commands(serial, ts);
 """
 
+# Added later; older databases get them on start.
+# labdoo_model: model of a laptop imported from labdoo.org (no report yet)
+EXTRA_COLUMNS = ("labdoo_id TEXT", "labdoo_status TEXT", "labdoo_model TEXT")
+
 
 def merge(dst, src):
     """Shallow merge of report sections."""
@@ -56,6 +60,10 @@ class Database:
             except sqlite3.DatabaseError:
                 pass
             self.conn.executescript(SCHEMA)
+            have = {r["name"] for r in self.conn.execute("PRAGMA table_info(devices)")}
+            for col in EXTRA_COLUMNS:
+                if col.split()[0] not in have:
+                    self.conn.execute(f"ALTER TABLE devices ADD COLUMN {col}")
             self.conn.commit()
 
     def _row(self, row):
@@ -117,6 +125,51 @@ class Database:
             )
             self.conn.commit()
         return new
+
+    def set_labdoo(self, serial, labdoo_id=None, status=None, clear=False):
+        """Store the Labdoo ID and/or status; clear removes both."""
+        with self.lock:
+            if clear:
+                self.conn.execute("UPDATE devices SET labdoo_id=NULL, labdoo_status=NULL WHERE serial=?", (serial,))
+            else:
+                self.conn.execute(
+                    "UPDATE devices SET labdoo_id=COALESCE(?, labdoo_id), labdoo_status=COALESCE(?, labdoo_status) WHERE serial=?",
+                    (labdoo_id, status, serial),
+                )
+            self.conn.commit()
+
+    def import_device(self, serial, model, labdoo_id, status=None):
+        """A laptop known from labdoo.org that has not connected yet
+        (last_seen stays empty). Returns False if the serial exists."""
+        with self.lock:
+            cur = self.conn.execute(
+                """INSERT INTO devices(serial, first_seen, labdoo_id, labdoo_status, labdoo_model)
+                   VALUES(?,?,?,?,?) ON CONFLICT(serial) DO NOTHING""",
+                (serial, time.time(), labdoo_id, status, model),
+            )
+            self.conn.commit()
+            return cur.rowcount > 0
+
+    def adopt_import(self, serial, same):
+        """A laptop connects for the first time: if exactly one imported
+        laptop (not connected yet) has the same serial in another spelling,
+        it becomes this laptop. same(a, b) compares serials."""
+        with self.lock:
+            if self.conn.execute("SELECT 1 FROM devices WHERE serial=?", (serial,)).fetchone():
+                return False
+            rows = self.conn.execute("SELECT serial FROM devices WHERE last_seen IS NULL AND report='{}'").fetchall()
+            match = [r["serial"] for r in rows if same(r["serial"], serial)]
+            if len(match) != 1:
+                return False
+            self.conn.execute("UPDATE devices SET serial=? WHERE serial=?", (serial, match[0]))
+            self.conn.execute("UPDATE commands SET serial=? WHERE serial=?", (serial, match[0]))
+            self.conn.commit()
+            return True
+
+    def data_version(self):
+        """Changes when another program (the Firefox helper) wrote."""
+        with self.lock:
+            return self.conn.execute("PRAGMA data_version").fetchone()[0]
 
     def get(self, serial):
         with self.lock:

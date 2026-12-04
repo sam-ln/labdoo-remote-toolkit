@@ -18,7 +18,7 @@ import time
 from pathlib import Path
 
 from .. import __version__
-from . import config, present
+from . import config, labdoo, present
 
 HOST_NAME = "labdoo_rtk"
 EXTENSION_ID = "labdoo-remote-toolkit@sam-ln"
@@ -114,7 +114,8 @@ def entry(dev):
     passed, counted, _failed, _running = present.test_counts(results)
     return {
         "serial": dev["serial"],
-        "model": (r.get("system") or {}).get("model") or "",
+        "model": present.model(dev),
+        "labdoo_id": dev.get("labdoo_id") or "",
         "added": present.fmt_time(dev.get("first_seen")),
         "first_seen": dev.get("first_seen") or 0,
         "tests": f"{passed}/{counted}" if counted else "",
@@ -133,6 +134,22 @@ def safe_entry(dev):
 
 
 # ------------------------------------------------------------ database
+
+
+def store_labdoo_id(db_path, serial, labdoo_id, status=None):
+    """Write the Labdoo ID of a laptop; returns the number of laptops changed."""
+    if not os.path.isfile(db_path):
+        raise FileNotFoundError(f"database not found: {db_path}")
+    conn = sqlite3.connect(db_path, timeout=10)
+    try:
+        cur = conn.execute(
+            "UPDATE devices SET labdoo_id=?, labdoo_status=COALESCE(?, labdoo_status) WHERE serial=?",
+            (labdoo_id, status, serial),
+        )
+        conn.commit()
+        return cur.rowcount
+    finally:
+        conn.close()
 
 
 def read_devices(db_path):
@@ -166,6 +183,17 @@ def handle(msg, db_path):
         except (OSError, sqlite3.Error) as exc:
             return {"ok": False, "error": str(exc)}
         return {"ok": True, "version": __version__, "database": db_path, "devices": devices}
+    if cmd == "set_labdoo_id":
+        # the extension saw the page of a dootronic it filled the form for
+        try:
+            lid = labdoo.normalize_id(msg.get("id"))
+            status = str(msg.get("status") or "").upper() or None
+            n = store_labdoo_id(db_path, str(msg.get("serial") or ""), lid, status)
+        except ValueError as exc:
+            return {"ok": False, "error": str(exc)}
+        except (OSError, sqlite3.Error) as exc:
+            return {"ok": False, "error": str(exc)}
+        return {"ok": True, "updated": n}
     return {"ok": False, "error": f"unknown command: {cmd!r}"}
 
 

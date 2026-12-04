@@ -9,6 +9,7 @@ import time
 from .. import __version__
 from ..common import batteryeval, fmt
 from ..common import version as versions
+from . import labdoo
 from .i18n import _, language
 
 log = logging.getLogger(__name__)
@@ -393,7 +394,9 @@ def status(dev, online, progress=None, eta=None):
     stage = dev.get("stage") or ""
     shred = (dev.get("report") or {}).get("shred")
     shredding = online and stage == "shredding"
-    if shredding:
+    if not online and not dev.get("last_seen") and not dev.get("report"):
+        text = _("not connected yet")
+    elif shredding:
         pct = progress if isinstance(progress, (int, float)) else None
         text = _("Wiping {pct} %", pct=f"{pct * 100:.0f}") if pct is not None else _("Wiping")
         left = fmt.fmt_duration(eta)
@@ -432,10 +435,32 @@ def status(dev, online, progress=None, eta=None):
     }
 
 
+def model(dev):
+    """Model from the laptop's report, or as imported from labdoo.org."""
+    return ((dev.get("report") or {}).get("system") or {}).get("model") or dev.get("labdoo_model") or ""
+
+
+def labdoo_status_text(code):
+    """'S1' -> '[S1] Donated, waiting to pass quality assurance'."""
+    name = labdoo.status_name(code)
+    return f"[{code}] {_(name)}" if name else (code or "")
+
+
+def labdoo_values(dev):
+    lid = dev.get("labdoo_id")
+    return {
+        "labdoo_id": labdoo.short_id(lid) if lid else _("untagged"),
+        "labdoo_id_sort": int(lid) if lid else 0,
+        "labdoo_status": dev.get("labdoo_status") or "",
+        "connected": bool(dev.get("last_seen") or dev.get("report")),
+    }
+
+
 @_safe(lambda dev, online, progress=None, eta=None: {
         "online": online,
         "serial": dev["serial"],
         "model": "",
+        **labdoo_values(dev),
         "status": _(UNREADABLE),
         "state": WARN,
         "shredding": False,
@@ -449,7 +474,8 @@ def summary(dev, online, progress=None, eta=None):
     return {
         "online": online,
         "serial": dev["serial"],
-        "model": (r.get("system") or {}).get("model") or "",
+        "model": model(dev),
+        **labdoo_values(dev),
         "status": st["text"],
         "state": st["state"],
         "shredding": st["shredding"],
@@ -691,6 +717,8 @@ CSV_COLUMNS = [
     "stress",
     "wiped",
     "date_added",
+    "labdoo_id",
+    "labdoo_status",
 ]
 
 
@@ -710,7 +738,7 @@ def csv_row(dev):
 
     return {
         "serial": dev["serial"],
-        "model": system.get("model"),
+        "model": model(dev),
         "vendor": system.get("vendor"),
         "year": (r.get("manufacture_year") or {}).get("estimate"),
         "cpu": cpu.get("model"),
@@ -732,4 +760,6 @@ def csv_row(dev):
         "stress": t("stress"),
         "wiped": (("OK" if shred.get("ok") else _("STOPPED") if shred.get("stopped") else _("FAILED")) + " " + (shred.get("finished_at") or "")) if shred else None,
         "date_added": fmt_time(dev.get("first_seen")),
+        "labdoo_id": dev.get("labdoo_id") or "",
+        "labdoo_status": dev.get("labdoo_status") or "",
     }
