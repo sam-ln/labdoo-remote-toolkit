@@ -80,12 +80,13 @@ from . import i18n
 from .i18n import _
 
 COLUMNS = [
-    ("serial", "Serial"),
     ("labdoo_id", "Labdoo ID"),
-    ("model", "Model"),
     ("labdoo_status", "Labdoo status"),
+    ("model", "Model"),
+    ("serial", "Serial"),
     ("status", "Status"),
 ]
+COLUMN_WIDTHS = {"labdoo_id": 80, "labdoo_status": 95, "model": 220, "serial": 150}
 STATUS_COL = [k for k, _l in COLUMNS].index("status")
 
 GREEN = QColor("#2e7d32")
@@ -1538,8 +1539,9 @@ class MainWindow(QMainWindow):
         h = self.table.horizontalHeader()
         h.setSectionResizeMode(QHeaderView.Interactive)
         h.setStretchLastSection(True)
-        for col, width in enumerate((150, 80, 220, 90)):
-            h.resizeSection(col, width)
+        for col, (key, _l) in enumerate(COLUMNS):
+            if key in COLUMN_WIDTHS:
+                h.resizeSection(col, COLUMN_WIDTHS[key])
 
         self.filter = QLineEdit()
         self.filter.setPlaceholderText(_("Filter (serial, model, status ...)"))
