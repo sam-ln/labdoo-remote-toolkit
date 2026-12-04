@@ -306,8 +306,9 @@ PAGE = """<!doctype html>
       <svg viewBox="0 0 240 160" fill="none" stroke="currentColor" stroke-width="4" stroke-linejoin="round" stroke-linecap="round" aria-hidden="true">
         <rect x="44" y="14" width="152" height="100" rx="8"/>
         <path d="M20 128h200l-12 18H32z"/>
-        <path d="M100 52h10l6-9h18l6 9h10a5 5 0 0 1 5 5v28a5 5 0 0 1-5 5h-50a5 5 0 0 1-5-5V57a5 5 0 0 1 5-5z"/>
-        <circle cx="125" cy="71" r="10"/>
+        <!-- camera centred in the screen (44..196 x 14..114, centre 120/64) -->
+        <path d="M95 50h10l6-8h18l6 8h10a5 5 0 0 1 5 5v26a5 5 0 0 1-5 5h-50a5 5 0 0 1-5-5V55a5 5 0 0 1 5-5z"/>
+        <circle cx="120" cy="68" r="10"/>
       </svg>
       <span>{empty}</span>
     </span>
