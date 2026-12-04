@@ -297,3 +297,68 @@ def test_labdoo_column_and_details(app, tmp_path, monkeypatch):
     assert "Labdoo ID: 000067212" in text and "[S1]" in text
     w._open_on_labdoo(w.table.currentIndex())
     assert opened == ["https://platform.labdoo.org/content/000067212"]
+
+
+def test_labdoo_import_dialog(app, tmp_path, monkeypatch):
+    from labdoo_rtk.server import labdoo
+
+    db = Database(str(tmp_path / "d.sqlite3"))
+    db.touch("PF0ABCDE", "h", "10.0.0.5")
+    db.update_report("PF0ABCDE", copy.deepcopy(SAMPLE))
+    cfg = Cfg()
+    cfg.path = str(tmp_path / "s.ini")
+    (tmp_path / "s.ini").write_text("[server]\n")
+    cfg.labdoo_online = True
+    cfg.labdoo_user = ""
+    entries = [
+        {"id": f"0000672{n:02d}", "status": "S1", "serial": f"SER{n}", "model": f"Model {n}", "created": "2026-12-01"}
+        for n in (10, 11, 12, 13)
+    ] + [{"id": "000012345", "status": "S2", "serial": "PF0ABCDE", "model": "ThinkPad", "created": "2020-01-01"}]
+    monkeypatch.setattr(labdoo, "fetch_user", lambda uid: sorted(entries, key=lambda e: e["id"], reverse=True))
+
+    def run(dlg):
+        while dlg.job is not None:
+            dlg.job.wait(50)
+            app.processEvents()
+
+    d = gui.LabdooImportDialog(None, cfg, db)
+    d.tabs.setCurrentIndex(1)
+    d.user.setText("7575")
+    d.load_user()
+    run(d)
+    assert cfg.labdoo_user == "7575" and "labdoo_user = 7575" in (tmp_path / "s.ini").read_text()
+    assert d.table.rowCount() == 5 and d.table.item(0, 0).text() == "67213"
+    # already in the list: grey
+    assert d.table.item(4, 3).foreground().color() == gui.GREY
+    # "all older than this" from 67211
+    d.table.setCurrentCell(2, 0)
+    d.select_from(newer=False)
+    assert [d._entry_at(r)["id"] for r in d._selected_rows()] == ["000067211", "000067210", "000012345"]
+    assert d.btn_import.text() == "Import 3"
+    d.select_from(newer=True)
+    assert len(d._selected_rows()) == 3 and d._entry_at(d._selected_rows()[0])["id"] == "000067213"
+    d.table.selectAll()
+    assert d.btn_import.text() == "Import 5"
+    d.do_import()
+    assert d.result() == gui.QDialog.Accepted and len(d.entries) == 5
+
+    w = gui.MainWindow(cfg, db, FakeBackend(), gui.Bridge())
+    shown = []
+    monkeypatch.setattr(gui.QMessageBox, "information", lambda *a: shown.append(a[2]))
+    w.import_entries(d.entries, ["000099999"])
+    assert db.get("SER12")["labdoo_id"] == "000067212" and db.get("PF0ABCDE")["labdoo_id"] == "000012345"
+    assert "4 laptop(s) imported" in shown[0] and "1 already in the list" in shown[0] and "99999" in shown[0]
+
+    # by IDs: pages are read one by one
+    monkeypatch.setattr(labdoo, "fetch_entry", lambda lid: {"id": lid, "serial": "NEW1", "model": "X", "status": "S0"}
+                        if lid == "000000777" else None)
+    d = gui.LabdooImportDialog(None, cfg, db)
+    assert d.tabs.currentIndex() == 1  # the last user is remembered
+    d.tabs.setCurrentIndex(0)
+    d.ids.setPlainText("abc")
+    d.do_import()
+    assert "Not a Labdoo ID: abc" in d.status.text()
+    d.ids.setPlainText("777, 778")
+    d.do_import()
+    run(d)
+    assert [e["serial"] for e in d.entries] == ["NEW1"] and d.missing == ["000000778"]

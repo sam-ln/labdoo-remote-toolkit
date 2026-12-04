@@ -4,19 +4,22 @@ import csv
 import json
 import logging
 import os
+import re
 import subprocess
 import tempfile
 
 from PySide6.QtCore import (
     QAbstractTableModel,
+    QItemSelection,
     QItemSelectionModel,
     QModelIndex,
     QObject,
+    QRegularExpression,
     QSortFilterProxyModel,
-    Qt,
     QThread,
     QTimer,
     QUrl,
+    Qt,
     Signal,
 )
 from PySide6.QtGui import (
@@ -31,17 +34,18 @@ from PySide6.QtGui import (
     QKeySequence,
     QPainter,
     QPixmap,
+    QRegularExpressionValidator,
 )
 from PySide6.QtWidgets import (
     QAbstractItemView,
     QApplication,
+    QButtonGroup,
     QCheckBox,
     QComboBox,
     QDialog,
     QDialogButtonBox,
     QFileDialog,
     QFormLayout,
-    QButtonGroup,
     QFrame,
     QGroupBox,
     QHBoxLayout,
@@ -54,18 +58,19 @@ from PySide6.QtWidgets import (
     QMessageBox,
     QPlainTextEdit,
     QProgressBar,
-    QInputDialog,
     QPushButton,
     QRadioButton,
     QScrollArea,
     QSpinBox,
     QSplitter,
     QStyle,
-    QStyledItemDelegate,
     QStyleOption,
     QStyleOptionProgressBar,
-    QTableView,
+    QStyledItemDelegate,
     QTabWidget,
+    QTableView,
+    QTableWidget,
+    QTableWidgetItem,
     QToolButton,
     QVBoxLayout,
     QWidget,
@@ -770,6 +775,286 @@ class Job(QThread):
             self.finished_with.emit(None, _("Cancelled."))
         except Exception as exc:
             self.finished_with.emit(None, str(exc) or type(exc).__name__)
+
+
+class LabdooImportDialog(QDialog):
+    """Import dootronics from labdoo.org: a list of Labdoo IDs, or all
+    dootronics of one user, picked from a list. After exec(), entries holds
+    the dootronics to import and missing the IDs that were not found."""
+
+    COLS = ("Labdoo ID", "Labdoo status", "Model", "Serial", "Created")
+
+    def __init__(self, parent, cfg, db):
+        super().__init__(parent)
+        self.cfg = cfg
+        self.db = db
+        self.job = None
+        self.user_entries = []
+        self.entries, self.missing = [], []
+        self.setWindowTitle(_("Import from Labdoo"))
+        self.resize(820, 560)
+        lay = QVBoxLayout(self)
+
+        self.tabs = QTabWidget()
+        # ---- by Labdoo IDs
+        ids = QWidget()
+        il = QVBoxLayout(ids)
+        il.addWidget(QLabel(_("One or more Labdoo IDs, separated by spaces, commas or new lines. Leading zeros are optional.")))
+        self.ids = QPlainTextEdit()
+        self.ids.setPlaceholderText("67212, 67213\n000067220")
+        self.ids.textChanged.connect(self._update_buttons)
+        il.addWidget(self.ids, 1)
+        self.tabs.addTab(ids, _("Labdoo IDs"))
+
+        # ---- all of a user
+        user = QWidget()
+        ul = QVBoxLayout(user)
+        row = QHBoxLayout()
+        row.addWidget(QLabel(_("User ID:")))
+        self.user = QLineEdit(getattr(cfg, "labdoo_user", "") or "")
+        self.user.setValidator(QRegularExpressionValidator(QRegularExpression(r"\d{0,10}")))
+        self.user.setFixedWidth(self.user.fontMetrics().horizontalAdvance("0" * 14))
+        self.user.returnPressed.connect(self.load_user)
+        self.btn_load = QPushButton(_("Load"))
+        self.btn_load.setAutoDefault(False)
+        self.btn_load.clicked.connect(self.load_user)
+        row.addWidget(self.user)
+        row.addWidget(self.btn_load)
+        hint = QLabel(_("The number in the link to the user's profile, e.g. 7575 in platform.labdoo.org/user/7575."))
+        hint.setStyleSheet("color: #666;")
+        hint.setWordWrap(True)
+        row.addWidget(hint, 1)
+        ul.addLayout(row)
+
+        self.table = QTableWidget(0, len(self.COLS))
+        self.table.setHorizontalHeaderLabels([_(c) for c in self.COLS])
+        self.table.setSelectionBehavior(QAbstractItemView.SelectRows)
+        self.table.setSelectionMode(QAbstractItemView.ExtendedSelection)
+        self.table.setEditTriggers(QAbstractItemView.NoEditTriggers)
+        self.table.verticalHeader().setVisible(False)
+        self.table.setAlternatingRowColors(True)
+        self.table.setContextMenuPolicy(Qt.ActionsContextMenu)
+        h = self.table.horizontalHeader()
+        h.setStretchLastSection(True)
+        for col, width in enumerate((90, 110, 260, 170)):
+            h.resizeSection(col, width)
+        self.table.itemSelectionChanged.connect(self._update_buttons)
+        ul.addWidget(self.table, 1)
+
+        sel = QHBoxLayout()
+        self.btn_all = QPushButton(_("Select all"))
+        self.btn_none = QPushButton(_("Select none"))
+        self.btn_newer = QPushButton(_("All newer than this"))
+        self.btn_older = QPushButton(_("All older than this"))
+        self.btn_newer.setToolTip(_("Selects this dootronic and all with a higher Labdoo ID"))
+        self.btn_older.setToolTip(_("Selects this dootronic and all with a lower Labdoo ID"))
+        for b, fn in (
+            (self.btn_all, self.table.selectAll),
+            (self.btn_none, self.table.clearSelection),
+            (self.btn_newer, lambda: self.select_from(newer=True)),
+            (self.btn_older, lambda: self.select_from(newer=False)),
+        ):
+            b.setAutoDefault(False)
+            b.clicked.connect(fn)
+            sel.addWidget(b)
+            act = QAction(b.text(), self.table)
+            act.triggered.connect(fn)
+            self.table.addAction(act)
+        sel.addStretch(1)
+        tip = QLabel(_("Shift+click selects a range, Ctrl+click adds single ones."))
+        tip.setStyleSheet("color: #666;")
+        sel.addWidget(tip)
+        ul.addLayout(sel)
+        self.tabs.addTab(user, _("All of a user"))
+        self.tabs.currentChanged.connect(self._update_buttons)
+        lay.addWidget(self.tabs, 1)
+
+        self.status = QLabel()
+        self.status.setWordWrap(True)
+        lay.addWidget(self.status)
+        bottom = QHBoxLayout()
+        bottom.addStretch(1)
+        self.btn_import = QPushButton(_("Import"))
+        self.btn_import.setAutoDefault(False)
+        self.btn_import.clicked.connect(self.do_import)
+        self.btn_cancel = QPushButton(_("Cancel"))
+        self.btn_cancel.setAutoDefault(False)
+        self.btn_cancel.clicked.connect(self.reject)
+        bottom.addWidget(self.btn_import)
+        bottom.addWidget(self.btn_cancel)
+        lay.addLayout(bottom)
+        if self.user.text():
+            self.tabs.setCurrentIndex(1)
+        self._update_buttons()
+
+    # -- helpers
+
+    def _known(self):
+        """Serials and Labdoo IDs already in the server's list."""
+        devs = self.db.all()
+        return [d["serial"] for d in devs], {d.get("labdoo_id") for d in devs if d.get("labdoo_id")}
+
+    def _selected_rows(self):
+        return sorted({i.row() for i in self.table.selectionModel().selectedRows()})
+
+    def _entry_at(self, row):
+        item = self.table.item(row, 0)
+        return item.data(Qt.UserRole) if item else None
+
+    def _update_buttons(self):
+        busy = self.job is not None
+        if self.tabs.currentIndex() == 0:
+            n = len(re.findall(r"[^\s,;]+", self.ids.toPlainText()))
+            enabled = n > 0
+            self.btn_import.setText(_("Import"))
+        else:
+            n = len(self._selected_rows())
+            enabled = n > 0
+            self.btn_import.setText(_("Import {n}", n=n) if n else _("Import"))
+        self.btn_import.setEnabled(enabled and not busy)
+        has_rows = self.table.rowCount() > 0
+        current = self.table.currentRow() >= 0
+        for b in (self.btn_all, self.btn_none):
+            b.setEnabled(has_rows and not busy)
+        for b in (self.btn_newer, self.btn_older):
+            b.setEnabled(has_rows and current and not busy)
+        self.btn_load.setEnabled(not busy)
+        for a, b in zip(self.table.actions(), (self.btn_all, self.btn_none, self.btn_newer, self.btn_older)):
+            a.setEnabled(b.isEnabled())
+
+    def _run(self, fn, done, text):
+        self.job = Job(fn)
+        self.job.finished_with.connect(lambda r, e: self._job_done(done, r, e))
+        self.status.setStyleSheet("")
+        self.status.setText(text)
+        QGuiApplication.setOverrideCursor(Qt.BusyCursor)
+        self._update_buttons()
+        self.job.start()
+
+    def _job_done(self, done, result, error):
+        self.job.wait()
+        self.job = None
+        QGuiApplication.restoreOverrideCursor()
+        self.status.setText("")
+        self._update_buttons()
+        done(result, error)
+
+    def _error(self, text):
+        self.status.setStyleSheet("color: #c62828;")
+        self.status.setText(text)
+
+    def reject(self):
+        if self.job is None:
+            super().reject()
+
+    def closeEvent(self, event):
+        if self.job is not None:
+            event.ignore()
+            return
+        super().closeEvent(event)
+
+    # -- user list
+
+    def load_user(self):
+        uid = self.user.text().strip()
+        if not uid or self.job is not None:
+            return
+        self._run(lambda progress, cancel: labdoo.fetch_user(uid), lambda r, e: self._user_loaded(uid, r, e),
+                  _("Loading the dootronics of user {id} from labdoo.org …", id=uid))
+
+    def _user_loaded(self, uid, entries, error):
+        if error:
+            self._error(error)
+            return
+        if uid != getattr(self.cfg, "labdoo_user", ""):
+            try:
+                server_config.set_value(self.cfg.path, "labdoo_user", uid)
+                self.cfg.labdoo_user = uid
+            except OSError:
+                pass
+        self.user_entries = entries
+        serials, ids = self._known()
+        self.table.setSortingEnabled(False)
+        self.table.clearContents()
+        self.table.setRowCount(len(entries))
+        for r, e in enumerate(entries):
+            known = e["id"] in ids or any(labdoo.same_serial(s, e.get("serial") or "") for s in serials)
+            values = (
+                labdoo.short_id(e["id"]),
+                e.get("status") or "",
+                e.get("model") or "",
+                e.get("serial") or "",
+                e.get("created") or "",
+            )
+            for c, v in enumerate(values):
+                item = QTableWidgetItem(v)
+                if c == 0:
+                    item.setData(Qt.UserRole, e)
+                    item.setData(Qt.DisplayRole, int(e["id"]))
+                if c == 1 and v:
+                    item.setToolTip(present.labdoo_status_text(v))
+                if known:
+                    item.setForeground(QBrush(GREY))
+                    item.setToolTip(_("Already in the list; importing updates its Labdoo ID and status"))
+                self.table.setItem(r, c, item)
+        self.table.setSortingEnabled(True)
+        self.table.sortItems(0, Qt.DescendingOrder)
+        if entries:
+            self.table.setCurrentCell(0, 0, QItemSelectionModel.NoUpdate)
+            self.status.setStyleSheet("")
+            self.status.setText(_("{n} dootronics of user {id}. Select the ones to import.", n=len(entries), id=uid))
+        else:
+            self._error(_("No dootronics found for user {id}.", id=uid))
+        self._update_buttons()
+
+    def select_from(self, newer):
+        """Select the current dootronic and all newer (higher ID) or older ones."""
+        cur = self._entry_at(self.table.currentRow())
+        if not cur:
+            return
+        sm = self.table.selectionModel()
+        sel = QItemSelection()
+        for r in range(self.table.rowCount()):
+            e = self._entry_at(r)
+            if e and (e["id"] >= cur["id"] if newer else e["id"] <= cur["id"]):
+                sel.select(self.table.model().index(r, 0), self.table.model().index(r, len(self.COLS) - 1))
+        sm.select(sel, QItemSelectionModel.ClearAndSelect)
+
+    # -- import
+
+    def do_import(self):
+        if self.tabs.currentIndex() == 1:
+            self.entries = [self._entry_at(r) for r in self._selected_rows()]
+            self.missing = []
+            if self.entries:
+                self.accept()
+            return
+        try:
+            ids = labdoo.parse_ids(self.ids.toPlainText())
+        except ValueError as exc:
+            self._error(_("Not a Labdoo ID: {value}", value=str(exc)))
+            return
+        if not ids:
+            return
+
+        def work(progress, cancel):
+            found, missing = [], []
+            for i, lid in enumerate(ids):
+                if cancel():
+                    break
+                progress(lid, i / len(ids))
+                e = labdoo.fetch_entry(lid)
+                (found.append(e) if e else missing.append(lid))
+            return found, missing
+
+        self._run(work, self._ids_loaded, _("Loading {n} dootronic(s) from labdoo.org …", n=len(ids)))
+
+    def _ids_loaded(self, result, error):
+        if error:
+            self._error(error)
+            return
+        self.entries, self.missing = result
+        self.accept()
 
 
 def load_usb_state(path):
@@ -1847,43 +2132,47 @@ class MainWindow(QMainWindow):
         QMessageBox.information(self, _("Update Labdoo data"), "\n".join(lines))
 
     def import_labdoo(self):
-        text, ok = QInputDialog.getText(self, _("Import from Labdoo"), _("Labdoo ID:"))
-        if not ok or not text.strip():
+        dlg = LabdooImportDialog(self, self.cfg, self.db)
+        if dlg.exec() != QDialog.Accepted:
             return
-        try:
-            lid = labdoo.normalize_id(text)
-        except ValueError:
-            QMessageBox.warning(self, _("Import from Labdoo"), _("A Labdoo ID is a number with up to 9 digits."))
-            return
-        self._labdoo_run(
-            lambda progress, cancel: labdoo.fetch_entry(lid),
-            lambda e, err: self._labdoo_imported(lid, e, err),
-            _("Loading {id} from labdoo.org …", id=lid),
-        )
+        self.import_entries(dlg.entries, dlg.missing)
 
-    def _labdoo_imported(self, lid, entry, error):
-        title = _("Import from Labdoo")
-        if error:
-            QMessageBox.warning(self, title, error)
-            return
-        if entry is None:
-            QMessageBox.warning(self, title, _("Labdoo ID {id} was not found.", id=lid))
-            return
-        serial = (entry.get("serial") or "").strip()
-        if not labdoo.serial_keys(serial):
-            QMessageBox.warning(self, title, _("Labdoo ID {id} has no serial number on labdoo.org.", id=lid))
-            return
-        known = next((d for d in self.db.all() if labdoo.same_serial(d["serial"], serial)), None)
-        if known:
-            self.db.set_labdoo(known["serial"], lid, entry.get("status") or None)
-            message = _("{serial} is already in the list; its Labdoo ID is now {id}.", serial=known["serial"], id=lid)
-            serial = known["serial"]
-        else:
-            self.db.import_device(serial, entry.get("model") or "", lid, entry.get("status") or None)
-            message = _("Imported {id} ({serial}). It appears in grey until the laptop connects.", id=lid, serial=serial)
+    def import_entries(self, entries, missing=()):
+        """Add dootronics from labdoo.org to the list. A laptop that is in
+        the list already gets the Labdoo ID and status."""
+        imported, updated, no_serial = [], [], []
+        devs = self.db.all()
+        for e in entries:
+            lid = e["id"]
+            serial = (e.get("serial") or "").strip()
+            if not labdoo.serial_keys(serial):
+                no_serial.append(labdoo.short_id(lid))
+                continue
+            known = next((d for d in devs if labdoo.same_serial(d["serial"], serial)), None)
+            if known:
+                self.db.set_labdoo(known["serial"], lid, e.get("status") or None)
+                updated.append(known["serial"])
+            else:
+                self.db.import_device(serial, e.get("model") or "", lid, e.get("status") or None)
+                devs.append({"serial": serial})
+                imported.append(serial)
         self.reload()
-        self.select_serial(serial)
-        self.statusBar().showMessage(message, 10000)
+        last = (imported or updated or [None])[-1]
+        if last:
+            self.select_serial(last)
+        lines = []
+        if imported:
+            lines.append(_("{n} laptop(s) imported. They appear in grey until they connect.", n=len(imported)))
+        if updated:
+            lines.append(_("{n} already in the list; Labdoo ID and status updated.", n=len(updated)))
+        if no_serial:
+            lines.append(_("No serial number on labdoo.org: {ids}", ids=", ".join(no_serial)))
+        if missing:
+            lines.append(_("Not found: {ids}", ids=", ".join(labdoo.short_id(i) for i in missing)))
+        if no_serial or missing or len(entries) > 1:
+            QMessageBox.information(self, _("Import from Labdoo"), "\n".join(lines) or _("Nothing imported."))
+        elif lines:
+            self.statusBar().showMessage(lines[0], 10000)
 
     def select_serial(self, serial):
         for row in range(self.proxy.rowCount()):

@@ -138,3 +138,26 @@ def test_old_database_gets_columns(tmp_path):
     db.set_labdoo("OLD1", "000000001")
     assert db.get("OLD1")["labdoo_id"] == "000000001"
     assert os.path.isfile(path)
+
+
+def test_parse_ids():
+    assert labdoo.parse_ids("67212, 67213\n000067212; https://platform.labdoo.org/content/000000500") == [
+        "000067212", "000067213", "000000500"]
+    assert labdoo.parse_ids("  ") == []
+    with pytest.raises(ValueError, match="abc"):
+        labdoo.parse_ids("67212 abc")
+
+
+def test_fetch_user():
+    urls = []
+
+    def get(url, timeout=0):
+        urls.append(url)
+        return dashboard(LIST)
+
+    entries = labdoo.fetch_user("7575", get=get)
+    assert urls == ["https://platform.labdoo.org/content/dootronics-dashboard?u=7575"]
+    assert [e["id"] for e in entries][:2] == ["000067212", "000067208"]  # newest first
+    assert labdoo.fetch_user("1", get=lambda url, timeout=0: dashboard([])) == []
+    with pytest.raises(ValueError):
+        labdoo.fetch_user("7575&x=1", get=get)

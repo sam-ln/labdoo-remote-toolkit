@@ -38,6 +38,7 @@ class ServerConfig:
     language: str = ""  # "", "en" or "de"; "" follows the system
     show_intro: bool = True
     labdoo_online: bool = False  # may download from platform.labdoo.org
+    labdoo_user: str = ""  # last user ID in "Import from Labdoo"
 
 
 def new_token():
@@ -110,6 +111,7 @@ def load(path=None):
                 "language": "",
                 "show_intro": "yes",
                 "labdoo_online": "no",
+                "labdoo_user": "",
             }
         }
     )
@@ -131,6 +133,7 @@ def load(path=None):
         language=(s.get("language") or "").strip().lower(),
         show_intro=_bool(s.get("show_intro"), True),
         labdoo_online=_bool(s.get("labdoo_online"), False),
+        labdoo_user=(s.get("labdoo_user") or "").strip(),
     )
 
 

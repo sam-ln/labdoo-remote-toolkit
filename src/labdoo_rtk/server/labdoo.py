@@ -148,7 +148,7 @@ def _get(url_, timeout=120):
     return data.decode("utf-8", "replace")
 
 
-def parse_dashboard(text):
+def parse_dashboard(text, allow_empty=False):
     """Entries of the dashboard page: the table data is a JavaScript array
     whose rows end with a free-text column 'id:... status:... serialnumber:...
     pickmeup:... model:... createddate:...'."""
@@ -170,7 +170,7 @@ def parse_dashboard(text):
             f = re.search(pat, row, re.S)
             e[key] = html.unescape(f.group(1).strip()) if f else ""
         entries.append(e)
-    if not entries:
+    if not entries and not allow_empty:
         raise LabdooError("unexpected page from labdoo.org (no dootronics found)")
     return entries
 
@@ -232,6 +232,43 @@ def parse_page(page, labdoo_id):
         "model": _field(page, "model"),
         "status": status.group(1) if status else "",
     }
+
+
+def parse_ids(text):
+    """Labdoo IDs from text (separated by spaces, commas, semicolons or
+    lines), normalized and without repeats. Raises ValueError naming the
+    first entry that is no ID."""
+    out = []
+    for word in re.split(r"[\s,;]+", text or ""):
+        if not word:
+            continue
+        # a pasted link to a dootronic's page
+        m = re.search(r"/content/(\d{1,9})\b", word)
+        if m:
+            word = m.group(1)
+        try:
+            lid = normalize_id(word)
+        except ValueError:
+            raise ValueError(word) from None
+        if lid not in out:
+            out.append(lid)
+    return out
+
+
+def user_url(user_id):
+    return f"{DASHBOARD}?u={user_id}"
+
+
+def fetch_user(user_id, get=_get):
+    """The dootronics of one labdoo.org user (the dashboard filtered by
+    owner), newest first. An unknown user gives an empty list."""
+    user_id = str(user_id).strip()
+    if not user_id.isdigit():
+        raise ValueError(user_id)
+    text = get(user_url(user_id), timeout=120)
+    if text is None:
+        raise LabdooError("the dootronics list was not found on labdoo.org")
+    return sorted(parse_dashboard(text, allow_empty=True), key=lambda e: e["id"], reverse=True)
 
 
 def fetch_entry(labdoo_id, get=_get):

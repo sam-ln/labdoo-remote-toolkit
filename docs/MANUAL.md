@@ -186,7 +186,9 @@ Turn on **Settings → Load information from labdoo.org** (off by default). The 
 
 - **In the details**, the Information tab has a Labdoo section with the ID (all 9 digits, e.g. `000067212`) and the full status name. **View on Labdoo website** opens the laptop's page. Double-clicking a laptop in the list does the same. A laptop without an ID shows **Tag on labdoo.org** instead (see [Firefox extension](#use)).
 - **Update Labdoo data** loads the list of all dootronics from platform.labdoo.org (about 6 MB) and fills in the ID and status of every laptop whose serial number is on it. When a serial number belongs to several dootronics (entered twice), nothing is guessed: the message lists them, and you set the right one with **Import from Labdoo…**. The list is kept, so a laptop that connects later gets its ID right away.
-- **Import from Labdoo…** adds a laptop by its Labdoo ID, with only its serial number, model and status. It stays grey until the laptop itself connects. If the laptop is already in the list, it gets this ID.
+- **Import from Labdoo…** adds laptops from labdoo.org with only their serial number, model, Labdoo ID and status. They stay grey until the laptop itself connects. A laptop that is already in the list gets the ID and status. Two ways:
+  - **Labdoo IDs:** type or paste one or more IDs (separated by spaces, commas or new lines; links to a dootronic's page work too).
+  - **All of a user:** enter a user ID (the number in the link to the profile, e.g. 7575) and click **Load**. The list shows that user's dootronics, newest first; the ones already in the server are grey. Select with click, Shift+click (range) and Ctrl+click (single ones), or with **Select all**, **All newer than this** and **All older than this** (from the clicked row, by Labdoo ID). Then click **Import**. The user ID is remembered.
 - **Firefox extension:** after you fill the form with the extension and save it on the website, the new Labdoo ID is stored with the laptop in the server.
 
 ## Settings, data and versions
