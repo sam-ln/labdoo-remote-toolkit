@@ -324,10 +324,10 @@ def test_labdoo_import_dialog(app, tmp_path, monkeypatch):
 
     d = gui.LabdooImportDialog(None, cfg, db)
     d.tabs.setCurrentIndex(1)
-    d.user.setText("7575")
+    d.user.setText("999999")
     d.load_user()
     run(d)
-    assert cfg.labdoo_user == "7575" and "labdoo_user = 7575" in (tmp_path / "s.ini").read_text()
+    assert cfg.labdoo_user == "999999" and "labdoo_user = 999999" in (tmp_path / "s.ini").read_text()
     assert d.table.rowCount() == 5 and d.table.item(0, 0).text() == "67213"
     # already in the list: grey
     assert d.table.item(4, 3).foreground().color() == gui.GREY

@@ -155,12 +155,12 @@ def test_fetch_user():
         urls.append(url)
         return dashboard(LIST)
 
-    entries = labdoo.fetch_user("7575", get=get)
-    assert urls == ["https://platform.labdoo.org/content/dootronics-dashboard?u=7575"]
+    entries = labdoo.fetch_user("999999", get=get)
+    assert urls == ["https://platform.labdoo.org/content/dootronics-dashboard?u=999999"]
     assert [e["id"] for e in entries][:2] == ["000067212", "000067208"]  # newest first
     assert labdoo.fetch_user("1", get=lambda url, timeout=0: dashboard([])) == []
     with pytest.raises(ValueError):
-        labdoo.fetch_user("7575&x=1", get=get)
+        labdoo.fetch_user("999999&x=1", get=get)
 
 
 def test_get_errors(monkeypatch):
