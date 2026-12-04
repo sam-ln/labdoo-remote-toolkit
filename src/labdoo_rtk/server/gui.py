@@ -96,7 +96,7 @@ COLUMNS = [
     ("serial", "Serial"),
     ("status", "Status"),
 ]
-COLUMN_WIDTHS = {"labdoo_id": 80, "labdoo_status": 95, "model": 220, "serial": 150}
+COLUMN_WIDTHS = {"labdoo_id": 75, "labdoo_status": 85, "model": 190, "serial": 125}
 STATUS_COL = [k for k, _l in COLUMNS].index("status")
 
 GREEN = QColor("#2e7d32")
@@ -194,7 +194,7 @@ class DeviceModel(QAbstractTableModel):
             if key == "labdoo_id":
                 return row["labdoo_id_sort"]
             return row[key]
-        if role == Qt.DecorationRole and key == "serial":
+        if role == Qt.DecorationRole and key == "status" and row["connected"]:
             return self.icons[row["online"]]
         if role == Qt.ForegroundRole:
             # imported from labdoo.org, never connected
@@ -268,10 +268,18 @@ class StatusDelegate(QStyledItemDelegate):
             return super().paint(painter, option, index)
         if option.state & QStyle.State_Selected:
             painter.fillRect(option.rect, option.palette.highlight())
+        # the online dot, as in the other rows, then the bar
+        icon = index.data(Qt.DecorationRole)
+        size = option.decorationSize.width() if option.decorationSize.isValid() else 16
+        left = 0
+        if isinstance(icon, QIcon):
+            r = option.rect
+            icon.paint(painter, r.x() + 4, r.y() + (r.height() - size) // 2, size, size)
+            left = size + 6
         bar = QStyleOptionProgressBar()
         bar.fontMetrics = option.fontMetrics
         bar.palette = option.palette
-        bar.rect = option.rect.adjusted(2, 3, -2, -3)
+        bar.rect = option.rect.adjusted(2 + left, 3, -2, -3)
         bar.minimum = 0
         bar.textVisible = True
         # the bar text is the whole status, so the test score stays visible;
@@ -2045,7 +2053,7 @@ class MainWindow(QMainWindow):
         split.addWidget(self.detail)
         split.setStretchFactor(0, 1)
         split.setStretchFactor(1, 1)
-        split.setSizes([680, 720])
+        split.setSizes([800, 600])
         self.setCentralWidget(split)
 
         self._menu()

@@ -293,6 +293,13 @@ def test_labdoo_column_and_details(app, tmp_path, monkeypatch):
     assert not w.table.isColumnHidden(col["labdoo_id"]) and w.btn_labdoo_update.isVisibleTo(w)
     titles = [b.title() for b in w.detail.findChildren(QtWidgets.QGroupBox) if not b.isHidden()]
     assert "Labdoo" in titles and w.detail.labdoo_view.isVisibleTo(w.detail)
+    sections = gui.present.info_sections(db.get("C02NK77BG086"), False, labdoo_on=True)
+    assert sections[0][0] == "Labdoo"
+    # the online dot sits in the status column, not at the serial
+    r = rows["PF0ABCDE"]
+    assert m.data(m.index(r, col["serial"]), gui.Qt.DecorationRole) is None
+    assert m.data(m.index(r, col["status"]), gui.Qt.DecorationRole) is not None
+    assert "online" not in m.data(m.index(r, col["status"])) and "offline" not in m.data(m.index(r, col["status"]))
     assert not w.detail.labdoo_tag.isVisibleTo(w.detail)  # it has an ID
     text = gui.present.as_text(db.get("C02NK77BG086"), False, True)
     assert "Labdoo ID: 000067212" in text and "[S1]" in text

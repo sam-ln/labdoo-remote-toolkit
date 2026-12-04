@@ -401,6 +401,15 @@ STAGE_TEXT = {
 }
 
 
+def status_text_with_online(dev, online, progress=None):
+    """Status text for the details and copied text, where no dot shows
+    whether the laptop is online."""
+    text = status(dev, online, progress)["text"]
+    if not online and (dev.get("last_seen") or dev.get("report")):
+        text = _("offline") + " · " + text
+    return text
+
+
 def status(dev, online, progress=None, eta=None):
     """Values for the status column: text, overall state, shred progress."""
     results = tests(dev, online)
@@ -420,10 +429,11 @@ def status(dev, online, progress=None, eta=None):
             text += " · " + _("{t} left", t=left)
         text += f" · {score}"
     elif not online:
-        text = _("offline")
+        # online or not shows as the dot in the list
+        text = score
         if dev.get("lost_during"):
-            text = _("OFFLINE, lost during {stage}", stage=_(STAGE_TEXT.get(dev["lost_during"], dev["lost_during"])))
-        text += f" · {score}"
+            lost = _("Connection lost during {stage}", stage=_(STAGE_TEXT.get(dev["lost_during"], dev["lost_during"])))
+            text = f"{lost} · {score}"
     elif stage in ("collecting", "stress_test"):
         detail = dev.get("stage_detail") or ""
         text = f"{_(STAGE_TEXT[stage])}{': ' + detail if detail else ''} · {score}"
@@ -585,7 +595,7 @@ def info_sections(dev, online, progress=None, labdoo_on=False):
         # IP address and client version only while the laptop is connected
         row(
             _("Status"),
-            status(dev, online, progress)["text"],
+            status_text_with_online(dev, online, progress),
             [(_("IP address"), dev.get("ip")), (_("Client version"), client_version_text(r.get("client_version")))]
             if online
             else None,
@@ -664,7 +674,8 @@ def info_sections(dev, online, progress=None, labdoo_on=False):
     if labdoo_on:
         lid = dev.get("labdoo_id")
         code = dev.get("labdoo_status")
-        out.append(
+        out.insert(
+            0,
             (
                 "Labdoo",
                 [

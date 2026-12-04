@@ -243,7 +243,7 @@ DE = {
     "wipe failed": "Löschen fehlgeschlagen",
     "shutting down": "fährt herunter",
     "{passed}/{counted} passed": "{passed}/{counted} bestanden",
-    "OFFLINE, lost during {stage}": "OFFLINE, Verbindung verloren bei: {stage}",
+    "Connection lost during {stage}": "Verbindung verloren bei: {stage}",
     "data not readable (different version?)": "Daten nicht lesbar (andere Version?)",
     # tests
     "Drives": "Laufwerke",

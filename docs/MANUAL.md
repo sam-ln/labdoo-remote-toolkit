@@ -85,7 +85,7 @@ The laptop and the server computer must be in the same network. The laptop finds
 
 ### The list
 
-Each laptop appears with its serial number, model and status. A green dot means the laptop is connected now; grey means it is off or gone. The list keeps every laptop until you delete it, also after a restart of the server. Type in the filter field to search by serial number, model or status; click a column header to sort.
+Each laptop appears with its serial number, model and status. The dot in the status column is green while the laptop is connected and grey when it is off or gone. The list keeps every laptop until you delete it, also after a restart of the server. Type in the filter field to search by serial number, model or status; click a column header to sort.
 
 | Status | Meaning |
 |---|---|
@@ -94,7 +94,7 @@ Each laptop appears with its serial number, model and status. A green dot means 
 | `testing: …` (blue) | the checks are running |
 | `Wiping 37 % · ~1 h 6 min left` | the drives are being wiped |
 | `wiped` / `WIPE FAILED` / `WIPE STOPPED` | result of the last wipe |
-| `offline, lost during stress test` | the connection broke during a check — often a sign of overheating or a crash |
+| `Connection lost during stress test` | the connection broke during a check — often a sign of overheating or a crash |
 
 Select several laptops with Ctrl or Shift to send a command to all of them.
 

@@ -81,7 +81,10 @@ def test_present_dedicated_gpu_and_failures():
     assert results["bluetooth"]["state"] == present.NA
     assert results["stress"]["state"] == present.FAIL
     st = present.status(dev, False)
-    assert st["text"].startswith("OFFLINE, lost during stress test") and "2/4 passed" in st["text"]
+    assert st["text"].startswith("Connection lost during stress test") and "2/4 passed" in st["text"]
+    assert "offline" not in st["text"]
+    status_row = [x for x in dict(present.info_sections(dev, False))["Device"] if x["label"] == "Status"]
+    assert status_row and status_row[0]["value"].startswith("offline · Connection lost")
     assert st["state"] == present.FAIL
 
 
