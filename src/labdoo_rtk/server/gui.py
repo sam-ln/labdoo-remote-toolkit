@@ -583,7 +583,7 @@ class DetailPanel(QWidget):
             return  # only the progress changed, keep the widgets
         self.signature = sig
         model = present.model(dev)
-        self.title.setText(f"{model or _('Unknown model')}  ·  {dev['serial']}")
+        self.title.setText(f"{model or _('Unknown model')} - {dev['serial']}")
         bars = (self.info_scroll.verticalScrollBar().value(), self.tests_scroll.verticalScrollBar().value())
 
         self._clear(self.info_layout)
@@ -660,7 +660,7 @@ class DetailPanel(QWidget):
                 self.wipe_bar.setFormat(_("Wiping {pct} %", pct=f"{progress * 100:.1f}"))
             left = fmt.fmt_duration(eta)
             self.wipe_label.setText(
-                " · ".join(
+                " - ".join(
                     x
                     for x in (dev.get("stage_detail"), _("{t} left", t=left) if left else _("about to estimate the time left"))
                     if x
@@ -2450,7 +2450,7 @@ class MainWindow(QMainWindow):
         ips = ", ".join(local_ipv4_addresses()) or "?"
         self.server_label.setText(
             _(
-                "Listening on {ips} port {port}  ·  {online} online / {total} devices",
+                "Listening on {ips} port {port} - {online} online / {total} devices",
                 ips=ips,
                 port=self.cfg.port,
                 online=online,

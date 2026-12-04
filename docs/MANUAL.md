@@ -92,7 +92,7 @@ Each laptop appears with its serial number, model and status. The dot in the sta
 | `5/5 passed` | all checks done and passed (green) |
 | `4/5 passed` (red) | a check failed; hover the line to see which |
 | `testing: …` (blue) | the checks are running |
-| `Wiping 37 % · ~1 h 6 min left` | the drives are being wiped |
+| `Wiping 37 % - ~1 h 6 min left` | the drives are being wiped |
 | `wiped` / `WIPE FAILED` / `WIPE STOPPED` | result of the last wipe |
 | `Connection lost during stress test` | the connection broke during a check — often a sign of overheating or a crash |
 

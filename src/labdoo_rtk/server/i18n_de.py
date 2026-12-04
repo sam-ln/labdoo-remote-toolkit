@@ -44,8 +44,8 @@ DE = {
     "Icon based on the Labdoo logo, © Labdoo.org, CC BY-SA 3.0 (globe removed, redrawn).": (
         "Symbol nach dem Labdoo-Logo, © Labdoo.org, CC BY-SA 3.0 (ohne Weltkugel, neu gezeichnet)."
     ),
-    "Listening on {ips} port {port}  ·  {online} online / {total} devices": (
-        "Erreichbar unter {ips} Port {port}  ·  {online} online / {total} Geräte"
+    "Listening on {ips} port {port} - {online} online / {total} devices": (
+        "Erreichbar unter {ips} Port {port} - {online} online / {total} Geräte"
     ),
     "⚠ {serial} runs client {client}, server {server} is outdated": (
         "⚠ {serial} nutzt Client {client}, Server {server} ist veraltet"

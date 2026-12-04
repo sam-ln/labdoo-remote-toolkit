@@ -84,7 +84,7 @@ def test_present_dedicated_gpu_and_failures():
     assert st["text"].startswith("Connection lost during stress test") and "2/4 passed" in st["text"]
     assert "offline" not in st["text"]
     status_row = [x for x in dict(present.info_sections(dev, False))["Device"] if x["label"] == "Status"]
-    assert status_row and status_row[0]["value"].startswith("offline · Connection lost")
+    assert status_row and status_row[0]["value"].startswith("offline - Connection lost")
     assert st["state"] == present.FAIL
 
 
@@ -94,8 +94,8 @@ def test_status_running_and_wiping():
     assert st["state"] == present.RUNNING and st["text"].startswith("testing: drives and SMART")
     dev["stage"] = "shredding"
     st = present.status(dev, True, 0.42)
-    assert st["shredding"] and st["progress"] == 0.42 and st["text"].startswith("Wiping 42 % · ") and "passed" in st["text"]
-    assert present.status(dev, True, None)["text"].startswith("Wiping · ")
+    assert st["shredding"] and st["progress"] == 0.42 and st["text"].startswith("Wiping 42 % - ") and "passed" in st["text"]
+    assert present.status(dev, True, None)["text"].startswith("Wiping - ")
 
 
 def test_present_empty_report():

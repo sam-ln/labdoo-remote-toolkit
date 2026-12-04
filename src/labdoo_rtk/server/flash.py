@@ -76,7 +76,7 @@ class Disk:
     def describe(self):
         size = f"{self.size / 1e9:.1f} GB" if self.size else "? GB"
         dev = f"disk {self.number}" if self.number >= 0 else self.path
-        return f"{dev}: {self.name or 'USB disk'}, {size}" + (" · Ventoy" if self.ventoy else "")
+        return f"{dev}: {self.name or 'USB disk'}, {size}" + (" - Ventoy" if self.ventoy else "")
 
     @property
     def looks_like_hdd(self):

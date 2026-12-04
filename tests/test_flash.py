@@ -116,7 +116,7 @@ def test_ventoy_detection():
     assert flash.is_ventoy([None, "vtoyefi"])
     assert not flash.is_ventoy(["Labtix", "EFI"])
     assert not flash.is_ventoy(None)
-    assert flash.Disk("/dev/sdb", -1, "Stick", 32_000_000_000, True).describe().endswith("· Ventoy")
+    assert flash.Disk("/dev/sdb", -1, "Stick", 32_000_000_000, True).describe().endswith("- Ventoy")
 
 
 def test_ventoy_add_only_keeps_stick(tmp_path, monkeypatch):

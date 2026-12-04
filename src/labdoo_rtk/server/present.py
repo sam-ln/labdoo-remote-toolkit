@@ -406,7 +406,7 @@ def status_text_with_online(dev, online, progress=None):
     whether the laptop is online."""
     text = status(dev, online, progress)["text"]
     if not online and (dev.get("last_seen") or dev.get("report")):
-        text = _("offline") + " · " + text
+        text = _("offline") + " - " + text
     return text
 
 
@@ -426,23 +426,23 @@ def status(dev, online, progress=None, eta=None):
         text = _("Wiping {pct} %", pct=f"{pct * 100:.0f}") if pct is not None else _("Wiping")
         left = fmt.fmt_duration(eta)
         if left:
-            text += " · " + _("{t} left", t=left)
-        text += f" · {score}"
+            text += " - " + _("{t} left", t=left)
+        text += f" - {score}"
     elif not online:
         # online or not shows as the dot in the list
         text = score
         if dev.get("lost_during"):
             lost = _("Connection lost during {stage}", stage=_(STAGE_TEXT.get(dev["lost_during"], dev["lost_during"])))
-            text = f"{lost} · {score}"
+            text = f"{lost} - {score}"
     elif stage in ("collecting", "stress_test"):
         detail = dev.get("stage_detail") or ""
-        text = f"{_(STAGE_TEXT[stage])}{': ' + detail if detail else ''} · {score}"
+        text = f"{_(STAGE_TEXT[stage])}{': ' + detail if detail else ''} - {score}"
     elif stage == "shutting_down":
         text = _("shutting down")
     else:
         text = score
     if shred and not shredding:
-        text += " · " + wipe_text(shred, upper=True)
+        text += " - " + wipe_text(shred, upper=True)
     if failed or (shred and not shred.get("ok")) or dev.get("lost_during"):
         state = FAIL
     elif running or (online and stage in RUNNING_STAGES):

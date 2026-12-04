@@ -45,6 +45,7 @@ Python 3.9+. Server data: `%APPDATA%\LabdooRTK\`, `~/Library/Application Support
 ## Conventions and preferences
 
 - Texts in the app, README and docs: short, concise, plain, no AI tone. README in English.
+- Separators in texts: " - " (hyphen) or a tab, never "·" or an em dash.
 - Server and extension in English and German (`_()` with the English text as key, German in `i18n_de.py`; a test checks completeness and placeholders). Extension: `i18n.js` (`LRTK_DE`, `lrtkT`) and `_locales`. Client stays English only.
 - Accent colour Labdoo orange `#f14e00` (extension `#d84600`). Icon: Labdoo laptop without the globe (CC BY-SA 3.0 attribution in README/About).
 - No guessing in data: e.g. battery voltage shows design and highest measured voltage and uses the higher one; Labdoo IDs are only set automatically when exactly one dootronic has the serial.
