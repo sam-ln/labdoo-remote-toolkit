@@ -210,6 +210,8 @@ class DeviceModel(QAbstractTableModel):
             if not row["connected"]:
                 return _("Imported from labdoo.org, not connected yet")
             tip = _("online") if row["online"] else _("offline")
+            if key == "status" and row["shredding"]:
+                tip = row["status"]  # the progress bar may cut it short
             if row["problems"]:
                 tip += "\n" + "\n".join(row["problems"])
             return tip
@@ -265,11 +267,14 @@ class StatusDelegate(QStyledItemDelegate):
         if option.state & QStyle.State_Selected:
             painter.fillRect(option.rect, option.palette.highlight())
         bar = QStyleOptionProgressBar()
+        bar.fontMetrics = option.fontMetrics
+        bar.palette = option.palette
         bar.rect = option.rect.adjusted(2, 3, -2, -3)
         bar.minimum = 0
         bar.textVisible = True
-        # the bar text is the whole status, so the test score stays visible
-        bar.text = row["status"]
+        # the bar text is the whole status, so the test score stays visible;
+        # shortened to the cell, or it runs into the other columns
+        bar.text = option.fontMetrics.elidedText(row["status"], Qt.ElideRight, max(0, bar.rect.width() - 8))
         if row["progress"] is None:
             bar.maximum = 0  # busy indicator
             bar.progress = 0
@@ -277,7 +282,10 @@ class StatusDelegate(QStyledItemDelegate):
             bar.maximum = 1000
             bar.progress = int(row["progress"] * 1000)
         bar.state = QStyle.State_Enabled | QStyle.State_Horizontal
+        painter.save()
+        painter.setClipRect(option.rect)
         QApplication.style().drawControl(QStyle.CE_ProgressBar, bar, painter)
+        painter.restore()
 
 
 # ---------------------------------------------------------------- detail panel
