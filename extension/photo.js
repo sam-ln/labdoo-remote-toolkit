@@ -26,13 +26,17 @@
   // The laptop the form is for: shown on the phone
   function info() {
     const lid = (document.title.match(/\b(\d{9})\b/) || [])[1] || "";
+    const hasForm = !!form();
+    const slot = !!fileInput();
     return {
-      form: !!form(),
-      slot: !!fileInput(),
+      form: hasForm,
+      slot,
       target: {
         model: value("edit-field-model-und-0-value"),
         serial: value("edit-field-serial-number-und-0-value"),
         labdoo_id: lid,
+        // shown on the phone: ready, or waiting for a form / a free image field
+        state: !hasForm ? "no_form" : slot ? "ready" : "no_slot",
       },
     };
   }

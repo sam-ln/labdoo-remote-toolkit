@@ -166,6 +166,7 @@ function show(id, on) {
 
 function photoTargetText(t) {
   t = t || {};
+  if (t.state === "no_form") return lrtkT("No form open: the phone waits for “Create Dootronic” or an edit page.");
   return [t.model, t.serial].filter(Boolean).join(" - ") || lrtkT("the laptop in this form (model not filled in yet)");
 }
 

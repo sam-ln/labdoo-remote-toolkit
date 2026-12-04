@@ -95,6 +95,8 @@ var LRTK_DE = {
   "Picture from the phone added to the image field.": "Bild vom Handy in das Bildfeld eingefügt.",
   // options
   "Photos from the phone": "Fotos vom Handy",
+  "No form open: the phone waits for “Create Dootronic” or an edit page.":
+    "Kein Formular geöffnet: Das Handy wartet auf „Dootronic erstellen“ oder eine Bearbeiten-Seite.",
   "Ask before starting the web server for photos": "Vor dem Start des Webservers für Fotos fragen",
 };
 

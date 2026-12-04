@@ -595,6 +595,15 @@ DE = {
     "The picture is too large": "Das Bild ist zu groß",
     "The web server on the computer has stopped.": "Der Webserver auf dem Computer wurde beendet.",
     "Use this picture": "Dieses Bild verwenden",
+    "Take or choose a picture of the laptop": "Foto des Laptops aufnehmen oder auswählen",
+    "Waiting for the computer": "Warten auf den Computer",
+    "Open “Create Dootronic” or the edit page of a dootronic in Firefox on the computer.": (
+        "Auf dem Computer in Firefox „Dootronic erstellen“ oder die Bearbeiten-Seite eines Dootronics öffnen."
+    ),
+    "The form has a picture already": "Das Formular hat schon ein Bild",
+    "To add another one, remove the picture in the form on the computer.": "Für ein weiteres Bild das Bild im Formular auf dem Computer entfernen.",
+    "No form open on the computer.": "Auf dem Computer ist kein Formular geöffnet.",
+    "The form on the computer has a picture already.": "Das Formular auf dem Computer hat schon ein Bild.",
     "Labtix by Labdoo volunteers (installers by thomsen, sanitize scripts by Javier Prieto Sabugo), based on antiX Linux by anticapitalista and the antiX team.": (
         "Labtix von Labdoo-Helfern (Installer von thomsen, Sanitize-Skripte von Javier Prieto Sabugo), basiert auf antiX Linux von anticapitalista und dem antiX-Team."
     ),
