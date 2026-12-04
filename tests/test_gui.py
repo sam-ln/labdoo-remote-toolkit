@@ -99,8 +99,15 @@ def test_main_window(app, tmp_path, monkeypatch):
 
 
 def test_shred_dialog(app):
+    # hard disks only: 3 random passes, no SSD option
     dlg = gui.ShredDialog(None, [("S", "Model", ["sda: 500 GB HDD"])])
-    assert dlg.params() == {"passes": 2, "pattern": "random", "zero_pass": False, "secure_erase": False, "shutdown": True}
+    assert dlg.params() == {"passes": 3, "pattern": "random", "zero_pass": False, "secure_erase": False, "shutdown": True}
+    assert not dlg.secure.isVisibleTo(dlg)
+    dlg.secure.setChecked(True)
+    assert dlg.params()["secure_erase"] is False
+    # with an SSD
+    dlg = gui.ShredDialog(None, [("S", "Model", ["nvme0n1: 256 GB NVMe SSD"])], ssd=True)
+    assert dlg.secure.isVisibleTo(dlg) and "may cause a restart" in dlg.secure.text()
     dlg.pattern.setCurrentIndex(1)
     dlg.zero_pass.setChecked(True)
     dlg.secure.setChecked(True)

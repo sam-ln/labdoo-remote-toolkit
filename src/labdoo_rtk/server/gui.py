@@ -738,7 +738,7 @@ class DetailPanel(QWidget):
 
 
 def describe_shred(p):
-    passes = p.get("passes", 2)
+    passes = p.get("passes", 3)
     txt = f"{passes}x " + (_("zeros") if p.get("pattern") == "zeros" else _("random data"))
     if p.get("zero_pass"):
         txt += _(" + zero pass")
@@ -751,7 +751,10 @@ def describe_shred(p):
 
 
 class ShredDialog(QDialog):
-    def __init__(self, parent, targets):
+    """ssd: a laptop to wipe has an SSD (NVMe, SATA SSD or eMMC); only
+    then the built-in erase is offered."""
+
+    def __init__(self, parent, targets, ssd=False):
         super().__init__(parent)
         self.setWindowTitle(_("Wipe drives"))
         lay = QVBoxLayout(self)
@@ -768,7 +771,7 @@ class ShredDialog(QDialog):
         form = QFormLayout(box)
         self.passes = QSpinBox()
         self.passes.setRange(1, 35)
-        self.passes.setValue(2)
+        self.passes.setValue(3)  # as Labdoo's Labtix
         form.addRow(_("Passes:"), self.passes)
         self.pattern = QComboBox()
         self.pattern.addItem(_("Random data"), "random")
@@ -779,8 +782,10 @@ class ShredDialog(QDialog):
         self.pattern.currentIndexChanged.connect(
             lambda _: self.zero_pass.setEnabled(self.pattern.currentData() == "random")
         )
-        self.secure = QCheckBox(_("Use the drive's built-in erase on SSDs"))
-        self.secure.setToolTip(_("SATA SSDs: the laptop may suspend for a few seconds to unlock the drive."))
+        self.secure = QCheckBox(_("Use the drive's built-in erase on SSDs (may cause a restart)"))
+        self.secure.setToolTip(
+            _("SATA SSDs: the laptop may suspend for a few seconds to unlock the drive. Some laptops restart instead.")
+        )
         form.addRow(_("SSDs:"), self.secure)
         hint = QLabel(
             _(
@@ -790,6 +795,9 @@ class ShredDialog(QDialog):
         )
         hint.setStyleSheet("color: palette(dark);")
         form.addRow("", hint)
+        self.ssd = bool(ssd)
+        for w in (self.secure, hint):
+            form.setRowVisible(w, self.ssd)
         lay.addWidget(box)
 
         warn = QLabel(_("This cannot be undone."))
@@ -819,7 +827,7 @@ class ShredDialog(QDialog):
             "passes": self.passes.value(),
             "pattern": pattern,
             "zero_pass": self.zero_pass.isChecked() and pattern == "random",
-            "secure_erase": self.secure.isChecked(),
+            "secure_erase": self.ssd and self.secure.isChecked(),
             "shutdown": self.shutdown.isChecked(),
         }
 
@@ -2629,16 +2637,15 @@ class MainWindow(QMainWindow):
         if not serials:
             return
         targets = []
+        ssd = False
         for s in serials:
             dev = self.db.get(s) or {}
             r = dev.get("report") or {}
-            disks = [
-                f"{d['name']}: {d.get('size')} {d.get('type')} {d.get('model') or ''}"
-                for d in (r.get("storage") or {}).get("disks") or []
-                if d.get("shred_target")
-            ]
+            drives = [d for d in (r.get("storage") or {}).get("disks") or [] if d.get("shred_target")]
+            ssd = ssd or any((d.get("type") or "HDD") != "HDD" for d in drives)
+            disks = [f"{d['name']}: {d.get('size')} {d.get('type')} {d.get('model') or ''}" for d in drives]
             targets.append((s, (r.get("system") or {}).get("model"), disks or [_("(drive list not reported yet)")]))
-        dlg = ShredDialog(self, targets)
+        dlg = ShredDialog(self, targets, ssd=ssd)
         if dlg.exec() == QDialog.Accepted:
             self._send(serials, "shred", **dlg.params())
 

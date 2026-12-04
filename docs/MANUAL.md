@@ -125,9 +125,9 @@ Select one or more connected laptops and click **Wipe drives…**.
 ![Wipe dialog](manual/wipe-dialog.png)
 
 - The dialog lists every drive that will be wiped. The USB stick is never touched, and a laptop refuses to wipe when it cannot tell which drive it started from.
-- **Passes / Write:** by default every drive is overwritten twice with random data. More passes take longer; one pass is enough for modern drives.
+- **Passes / Write:** by default every drive is overwritten 3 times with random data, as Labdoo's Labtix does. More passes take longer.
 - **Finish with a pass of zeros:** the drive ends up blank.
-- **Use the drive's built-in erase on SSDs:** uses the SSD's own erase command, which also reaches areas overwriting cannot. Faster and more thorough on SSDs; drives without it are overwritten instead. A laptop may go to sleep for a few seconds to unlock its SSD.
+- **Use the drive's built-in erase on SSDs:** only shown when a selected laptop has an SSD. Uses the SSD's own erase command, which also reaches areas overwriting cannot. Faster and more thorough on SSDs; drives without it are overwritten instead. A laptop may go to sleep for a few seconds to unlock its SSD; some restart instead.
 - **Shut down after the wipe:** switches the laptop off when it is done and everything went well.
 - Type `SHRED` to confirm. This cannot be undone.
 

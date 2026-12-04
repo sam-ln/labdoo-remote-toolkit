@@ -2,11 +2,11 @@ from labdoo_rtk.client import shred
 
 
 def test_options_defaults_and_limits():
-    assert shred.options({}) == {"passes": 2, "pattern": "random", "zero_pass": False, "secure_erase": False}
+    assert shred.options({}) == {"passes": 3, "pattern": "random", "zero_pass": False, "secure_erase": False}
     o = shred.options({"passes": 99, "pattern": "zeros", "zero_pass": True, "secure_erase": True})
     assert o == {"passes": 35, "pattern": "zeros", "zero_pass": False, "secure_erase": True}
-    assert shred.options({"passes": "x", "pattern": "bogus"})["passes"] == 2
-    assert shred.describe(shred.options({})) == "2x random data"
+    assert shred.options({"passes": "x", "pattern": "bogus"})["passes"] == 3
+    assert shred.describe(shred.options({})) == "3x random data"
 
 
 def test_shred_progress():
@@ -59,8 +59,8 @@ def test_overwrite_progress(monkeypatch):
     assert prog == [0.0, 0.25, 0.5, 0.75]
     seen.clear()
     rc, method = shred.overwrite({"path": "/dev/x"}, shred.options({"zero_pass": True}), print, prog.append)
-    assert seen == [["shred", "-v", "-n", "2", "-z", "/dev/x"]]
-    assert method == "overwrite 2x random + zeros"
+    assert seen == [["shred", "-v", "-n", "3", "-z", "/dev/x"]]
+    assert method == "overwrite 3x random + zeros"
 
 
 def test_partition_matching():

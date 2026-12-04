@@ -1,6 +1,7 @@
 """Wipe all internal drives except the boot device.
 
-Default: overwrite every drive with random data, 2 passes (shred). The
+Default: overwrite every drive with random data, 3 passes (shred, as
+Labdoo's Labtix does). The
 server can change the number of passes, write zeros instead of random
 data, add a final zero pass, and ask for the drive's built-in erase on
 SSDs:
@@ -26,7 +27,7 @@ from .util import IS_LINUX, clean_env, run, which
 
 log = logging.getLogger(__name__)
 
-DEFAULTS = {"passes": 2, "pattern": "random", "zero_pass": False, "secure_erase": False}
+DEFAULTS = {"passes": 3, "pattern": "random", "zero_pass": False, "secure_erase": False}
 ATA_PASSWORD = "labdoo"
 
 

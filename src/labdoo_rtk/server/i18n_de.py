@@ -99,9 +99,12 @@ DE = {
     "Zeros": "Nullen",
     "Write:": "Schreiben:",
     "Finish with a pass of zeros": "Zum Schluss einmal mit Nullen überschreiben",
-    "Use the drive's built-in erase on SSDs": "Bei SSDs das laufwerksinterne Löschen verwenden",
-    "SATA SSDs: the laptop may suspend for a few seconds to unlock the drive.": (
-        "SATA-SSDs: Der Laptop geht eventuell für ein paar Sekunden in den Ruhezustand, um das Laufwerk freizugeben."
+    "Use the drive's built-in erase on SSDs (may cause a restart)": (
+        "Bei SSDs das laufwerksinterne Löschen verwenden (kann einen Neustart auslösen)"
+    ),
+    "SATA SSDs: the laptop may suspend for a few seconds to unlock the drive. Some laptops restart instead.": (
+        "SATA-SSDs: Der Laptop geht eventuell für ein paar Sekunden in den Ruhezustand, um das Laufwerk freizugeben. "
+        "Manche Laptops starten stattdessen neu."
     ),
     "SSDs:": "SSDs:",
     "NVMe format, ATA Secure Erase or eMMC secure discard; also clears spare areas.\n"
