@@ -8,6 +8,7 @@ import re
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 
 from PySide6.QtCore import (
@@ -18,7 +19,6 @@ from PySide6.QtCore import (
     QObject,
     QRegularExpression,
     QSortFilterProxyModel,
-    QThread,
     QTimer,
     QUrl,
     Qt,
@@ -882,8 +882,11 @@ class ShredDialog(QDialog):
         }
 
 
-class Job(QThread):
-    """Runs fn(progress, cancel) in a thread. progress(phase, fraction)."""
+class Job(QObject):
+    """Runs fn(progress, cancel) in a thread. progress(phase, fraction).
+    The signals arrive in the GUI thread. A Python daemon thread, not a
+    QThread: quitting while a download still runs must not abort the
+    program ("QThread: Destroyed while thread is still running")."""
 
     progressed = Signal(str, float)
     finished_with = Signal(object, str)
@@ -893,6 +896,20 @@ class Job(QThread):
         self.fn = fn
         self.cancelled = False
         self.exc = None  # the exception, if fn failed
+        self.thread = threading.Thread(target=self.run, daemon=True)
+
+    def start(self):
+        self.thread.start()
+
+    def wait(self, msecs=None):
+        """Wait for the thread (msecs: at most this long); True when it ended."""
+        if self.thread.ident is None:
+            return True
+        self.thread.join(None if msecs is None else msecs / 1000)
+        return not self.thread.is_alive()
+
+    def isRunning(self):
+        return self.thread.is_alive()
 
     def run(self):
         try:
