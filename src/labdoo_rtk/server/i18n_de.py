@@ -394,6 +394,9 @@ DE = {
     "View on Labdoo website": "Auf der Labdoo-Website ansehen",
     "A Labdoo ID is a number with up to 9 digits.": "Eine Labdoo-ID ist eine Zahl mit bis zu 9 Ziffern.",
     "Update Labdoo data": "Labdoo-Daten aktualisieren",
+    "Labdoo data updated: {n} Labdoo ID(s) found, {m} status(es) updated.": (
+        "Labdoo-Daten aktualisiert: {n} Labdoo-ID(s) gefunden, {m} Status aktualisiert."
+    ),
     "Tag on labdoo.org": "Auf labdoo.org taggen",
     "Opens Create Dootronic on labdoo.org; with the Firefox extension the form is filled in with this laptop": (
         "Öffnet „Dootronic erstellen“ auf labdoo.org; mit der Firefox-Erweiterung wird das Formular mit diesem Laptop ausgefüllt"

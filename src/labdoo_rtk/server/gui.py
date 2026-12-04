@@ -1976,6 +1976,7 @@ class MainWindow(QMainWindow):
             QTimer.singleShot(300, lambda: self.generate_client_config(state=state))
         else:
             QTimer.singleShot(300, self._first_dialogs)
+        QTimer.singleShot(500, self._startup_labdoo)
 
     def _first_dialogs(self):
         """At start: ask once about labdoo.org, then the intro or, on the
@@ -2149,41 +2150,62 @@ class MainWindow(QMainWindow):
         if dev and dev.get("labdoo_id"):
             QDesktopServices.openUrl(QUrl(labdoo.url(dev["labdoo_id"])))
 
-    def _labdoo_run(self, fn, done, text):
+    def _labdoo_run(self, fn, done, text, quiet=False):
+        """quiet: no busy cursor (a background update at start)."""
         if self.labdoo_job is not None:
             return
         self.labdoo_job = Job(fn)
-        self.labdoo_job.finished_with.connect(lambda r, e: self._labdoo_finished(done, r, e))
+        self.labdoo_job.finished_with.connect(lambda r, e: self._labdoo_finished(done, r, e, quiet))
         for b in (self.btn_labdoo_update, self.btn_labdoo_import):
             b.setEnabled(False)
         self.statusBar().showMessage(text)
-        QGuiApplication.setOverrideCursor(Qt.BusyCursor)
+        if not quiet:
+            QGuiApplication.setOverrideCursor(Qt.BusyCursor)
         self.labdoo_job.start()
 
-    def _labdoo_finished(self, done, result, error):
+    def _labdoo_finished(self, done, result, error, quiet=False):
         self.labdoo_job.wait()
         exc, self.labdoo_job = self.labdoo_job.exc, None
         if error:
             error = labdoo_error_text(exc, error)
-        QGuiApplication.restoreOverrideCursor()
+        if not quiet:
+            QGuiApplication.restoreOverrideCursor()
         for b in (self.btn_labdoo_update, self.btn_labdoo_import):
             b.setEnabled(True)
         self.statusBar().clearMessage()
         done(result, error)
 
-    def update_labdoo(self):
+    def update_labdoo(self, quiet=False):
+        """Load the dootronics list and fill in IDs and statuses. quiet (at
+        start): the result and errors go to the status bar, no dialogs."""
         self._labdoo_run(
             lambda progress, cancel: labdoo.download_list(),
-            self._labdoo_updated,
+            lambda index, error: self._labdoo_updated(index, error, quiet),
             _("Loading the list of dootronics from labdoo.org …"),
+            quiet,
         )
 
-    def _labdoo_updated(self, index, error):
+    def _startup_labdoo(self):
+        """Update the Labdoo data at start when loading from labdoo.org is on
+        (on the very first start, answering the question does it)."""
+        if getattr(self.cfg, "labdoo_online", False) and getattr(self.cfg, "labdoo_asked", True):
+            self.update_labdoo(quiet=True)
+
+    def _labdoo_updated(self, index, error, quiet=False):
         if error:
-            QMessageBox.warning(self, _("Update Labdoo data"), error)
+            if quiet:
+                self.statusBar().showMessage(error.replace("\n", " "), 30000)
+            else:
+                QMessageBox.warning(self, _("Update Labdoo data"), error)
             return
         done = labdoo.apply(self.db, index)
         self.reload()
+        if quiet:
+            self.statusBar().showMessage(
+                _("Labdoo data updated: {n} Labdoo ID(s) found, {m} status(es) updated.", n=len(done["ids"]), m=done["statuses"]),
+                15000,
+            )
+            return
         lines = [
             _("{n} Labdoo ID(s) found, {m} status(es) updated.", n=len(done["ids"]), m=done["statuses"]),
             _("{n} laptop(s) not found on labdoo.org (untagged).", n=done["untagged"]),

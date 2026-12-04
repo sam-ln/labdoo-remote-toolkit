@@ -343,6 +343,7 @@ def test_labdoo_import_dialog(app, tmp_path, monkeypatch):
     d.do_import()
     assert d.result() == gui.QDialog.Accepted and len(d.entries) == 5
 
+    monkeypatch.setattr(gui.MainWindow, "_startup_labdoo", lambda self: None)
     w = gui.MainWindow(cfg, db, FakeBackend(), gui.Bridge())
     shown = []
     monkeypatch.setattr(gui.QMessageBox, "information", lambda *a: shown.append(a[2]))
@@ -392,3 +393,18 @@ def test_ask_labdoo_online_once(app, tmp_path, monkeypatch):
     assert config.load(str(path)).labdoo_asked is True
     gui.MainWindow.ask_labdoo_online(w)
     assert len(asked) == 1
+
+
+def test_labdoo_update_at_start(app, monkeypatch):
+    w = QtWidgets.QWidget()
+    w.cfg = Cfg()
+    calls = []
+    w.update_labdoo = lambda quiet=False: calls.append(quiet)
+    w.cfg.labdoo_online, w.cfg.labdoo_asked = False, True
+    gui.MainWindow._startup_labdoo(w)
+    w.cfg.labdoo_online, w.cfg.labdoo_asked = True, False  # the first-start question loads it
+    gui.MainWindow._startup_labdoo(w)
+    assert calls == []
+    w.cfg.labdoo_asked = True
+    gui.MainWindow._startup_labdoo(w)
+    assert calls == [True]
