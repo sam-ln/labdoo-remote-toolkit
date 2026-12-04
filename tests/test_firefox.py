@@ -181,3 +181,12 @@ def test_volts_is_the_higher_battery_voltage():
     # both shown, the higher one highlighted
     rows = {k: (v, bold) for k, v, bold in present._battery_test({"report": report(14.4, 12.1, 16.6)}, True)["details"]}
     assert rows["Design voltage"] == ("14.4 V", False) and rows["Highest measured voltage"] == ("16.6 V", True)
+
+
+def test_personal_notes_stay_local(tmp_path):
+    db = _db(tmp_path)
+    db.set_notes("PF0ABCDE", "SECRET-NOTE: keyboard sticky")
+    assert db.get("PF0ABCDE")["notes"] == "SECRET-NOTE: keyboard sticky"
+    assert "SECRET-NOTE" not in json.dumps(firefox.handle({"cmd": "list"}, db.path))
+    firefox.request_fill(db.path, "PF0ABCDE")
+    assert "SECRET-NOTE" not in json.dumps(firefox.handle({"cmd": "take_fill"}, db.path))

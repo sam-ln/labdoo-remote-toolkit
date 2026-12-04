@@ -5,6 +5,9 @@ small buffer. While it runs we sample temperatures, clock speed and the
 kernel's thermal throttle counters. If the machine freezes or reboots during
 this test, the server sees the connection drop while the stage is
 "stress_test" and marks the device accordingly.
+
+Limits follow Labdoo's Labtix guide: 60 s full load, up to 75 C is
+acceptable, at 80 C the test stops and the cooling needs work.
 """
 
 import glob
@@ -15,6 +18,9 @@ import time
 from ..util import IS_LINUX, read_int
 
 log = logging.getLogger(__name__)
+
+WARN_TEMP = 75.0  # above: warning (Labdoo: acceptable maximum under full load)
+STOP_TEMP = 80.0  # from here: stop, failed (Labtix stops its stress test here)
 
 
 def _burn(stop_event, mem_mb):
@@ -89,8 +95,11 @@ def _cur_freq_mhz():
         return None
 
 
-def run_stress(seconds=180, critical_temp=95.0, progress=None, mem_mb=32):
+def run_stress(seconds=60, critical_temp=STOP_TEMP, progress=None, mem_mb=32):
     import psutil
+
+    # older configs said 95 C; Labdoo stops at 80 C
+    critical_temp = min(float(critical_temp or STOP_TEMP), STOP_TEMP)
 
     n = psutil.cpu_count(logical=True) or 1
     # Keep RAM use modest on 1-2 GB machines
@@ -162,8 +171,8 @@ def run_stress(seconds=180, critical_temp=95.0, progress=None, mem_mb=32):
     warnings = []
     if throttle_events:
         warnings.append(f"{throttle_events} thermal throttle events")
-    if max_temp is not None and max_temp >= critical_temp - 10:
-        warnings.append(f"high temperature {max_temp:.0f} C")
+    if max_temp is not None and max_temp > WARN_TEMP:
+        warnings.append(f"high temperature {max_temp:.0f} C (over {WARN_TEMP:.0f} C)")
     if not temps:
         warnings.append("no temperature sensor readable")
 

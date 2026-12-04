@@ -44,8 +44,8 @@ DE = {
     "Icon based on the Labdoo logo, © Labdoo.org, CC BY-SA 3.0 (globe removed, redrawn).": (
         "Symbol nach dem Labdoo-Logo, © Labdoo.org, CC BY-SA 3.0 (ohne Weltkugel, neu gezeichnet)."
     ),
-    "Listening on {ips} port {port}  ·  {online} online / {total} devices": (
-        "Erreichbar unter {ips} Port {port}  ·  {online} online / {total} Geräte"
+    "Listening on {ips} port {port} - {online} online / {total} devices": (
+        "Erreichbar unter {ips} Port {port} - {online} online / {total} Geräte"
     ),
     "⚠ {serial} runs client {client}, server {server} is outdated": (
         "⚠ {serial} nutzt Client {client}, Server {server} ist veraltet"
@@ -99,9 +99,12 @@ DE = {
     "Zeros": "Nullen",
     "Write:": "Schreiben:",
     "Finish with a pass of zeros": "Zum Schluss einmal mit Nullen überschreiben",
-    "Use the drive's built-in erase on SSDs": "Bei SSDs das laufwerksinterne Löschen verwenden",
-    "SATA SSDs: the laptop may suspend for a few seconds to unlock the drive.": (
-        "SATA-SSDs: Der Laptop geht eventuell für ein paar Sekunden in den Ruhezustand, um das Laufwerk freizugeben."
+    "Use the drive's built-in erase on SSDs (may cause a restart)": (
+        "Bei SSDs das laufwerksinterne Löschen verwenden (kann einen Neustart auslösen)"
+    ),
+    "SATA SSDs: the laptop may suspend for a few seconds to unlock the drive. Some laptops restart instead.": (
+        "SATA-SSDs: Der Laptop geht eventuell für ein paar Sekunden in den Ruhezustand, um das Laufwerk freizugeben. "
+        "Manche Laptops starten stattdessen neu."
     ),
     "SSDs:": "SSDs:",
     "NVMe format, ATA Secure Erase or eMMC secure discard; also clears spare areas.\n"
@@ -243,7 +246,7 @@ DE = {
     "wipe failed": "Löschen fehlgeschlagen",
     "shutting down": "fährt herunter",
     "{passed}/{counted} passed": "{passed}/{counted} bestanden",
-    "OFFLINE, lost during {stage}": "OFFLINE, Verbindung verloren bei: {stage}",
+    "Connection lost during {stage}": "Verbindung verloren bei: {stage}",
     "data not readable (different version?)": "Daten nicht lesbar (andere Version?)",
     # tests
     "Drives": "Laufwerke",
@@ -394,6 +397,9 @@ DE = {
     "View on Labdoo website": "Auf der Labdoo-Website ansehen",
     "A Labdoo ID is a number with up to 9 digits.": "Eine Labdoo-ID ist eine Zahl mit bis zu 9 Ziffern.",
     "Update Labdoo data": "Labdoo-Daten aktualisieren",
+    "Labdoo data updated: {n} Labdoo ID(s) found, {m} status(es) updated.": (
+        "Labdoo-Daten aktualisiert: {n} Labdoo-ID(s) gefunden, {m} Status aktualisiert."
+    ),
     "Tag on labdoo.org": "Auf labdoo.org taggen",
     "Opens Create Dootronic on labdoo.org; with the Firefox extension the form is filled in with this laptop": (
         "Öffnet „Dootronic erstellen“ auf labdoo.org; mit der Firefox-Erweiterung wird das Formular mit diesem Laptop ausgefüllt"
@@ -419,8 +425,8 @@ DE = {
     "All of a user": "Alle eines Benutzers",
     "User ID:": "Benutzer-ID:",
     "Load": "Laden",
-    "The number in the link to the user's profile, e.g. 7575 in platform.labdoo.org/user/7575.": (
-        "Die Nummer im Link zum Profil, z. B. 7575 in platform.labdoo.org/user/7575."
+    "The number in the link to the user's profile, e.g. 0001 in platform.labdoo.org/user/0001.": (
+        "Die Nummer im Link zum Profil, z. B. 0001 in platform.labdoo.org/user/0001."
     ),
     "Created": "Erstellt",
     "Select all": "Alle auswählen",
@@ -455,6 +461,76 @@ DE = {
     "labdoo.org sent a page this version cannot read. The site may have changed; please report it.": (
         "labdoo.org hat eine Seite geschickt, die diese Version nicht lesen kann. Die Seite hat sich eventuell geändert; bitte melden."
     ),
+    "Don't ask again": "Nicht mehr fragen",
+    "Ask before deleting records": "Vor dem Löschen von Einträgen fragen",
+    "You can turn the question back on in Settings → Ask before deleting records.": (
+        "Die Frage lässt sich unter Einstellungen → Vor dem Löschen von Einträgen fragen wieder einschalten."
+    ),
+    "Removes the selected laptops from the list (Del key)": "Entfernt die ausgewählten Laptops aus der Liste (Entf-Taste)",
+    "Personal notes": "Persönliche Notizen",
+    "Personal note, only stored on your computer": "Persönliche Notiz, die nur auf deinem Computer gespeichert wird",
+    "Could not save the notes: {error}": "Notizen konnten nicht gespeichert werden: {error}",
+    "Quick start": "Schnellstart",
+    "User manual": "Handbuch",
+    # Labdoo minimum requirements, manufacturing year
+    "32-bit CPU: the Labdoo system needs 64-bit": "32-Bit-CPU: Das Labdoo-System braucht 64 Bit",
+    "About {n} years old: Labdoo takes laptops up to 12 years": "Etwa {n} Jahre alt: Labdoo nimmt Laptops bis 12 Jahre",
+    "Less than 3 GB: Labdoo needs at least 3 GB, better 4 GB": "Weniger als 3 GB: Labdoo braucht mindestens 3 GB, besser 4 GB",
+    "No internal drive": "Kein internes Laufwerk",
+    "Single-core CPU: too old for Labdoo": "Single-Core-CPU: zu alt für Labdoo",
+    "Smaller than 120 GB: Labdoo needs at least 120 GB": "Kleiner als 120 GB: Labdoo braucht mindestens 120 GB",
+    "Sold with Windows 7 or older: Labdoo takes laptops sold with Windows 8 or newer": (
+        "Mit Windows 7 oder älter verkauft: Labdoo nimmt Laptops, die mit Windows 8 oder neuer verkauft wurden"
+    ),
+    "Below Labdoo's minimum requirements": "Unter den Mindestanforderungen von Labdoo",
+    "Based on": "Grundlage",
+    "BIOS date": "BIOS-Datum",
+    "Battery made": "Akku hergestellt",
+    "CPU launched": "CPU erschienen",
+    "Display panel made": "Display hergestellt",
+    "week {n}": "Woche {n}",
+    "{year} or later": "{year} oder später",
+    "Original Windows": "Windows ab Werk",
+    "Windows 8 or newer": "Windows 8 oder neuer",
+    "Windows 7 or older": "Windows 7 oder älter",
+    "display panel": "Display",
+    "battery": "Akku",
+    "CPU launch, earliest possible": "Erscheinen der CPU, frühestens",
+    "BIOS date, rough": "BIOS-Datum, grob",
+    # stress test, battery
+    "{t} °C under load, more than {limit} °C": "{t} °C unter Last, mehr als {limit} °C",
+    "{t} °C under load: the cooling needs cleaning or new thermal paste (limit {limit} °C)": (
+        "{t} °C unter Last: Kühlung reinigen oder Wärmeleitpaste erneuern (Grenze {limit} °C)"
+    ),
+    "only {v} % of its original capacity left": "nur noch {v} % der ursprünglichen Kapazität",
+    # speaker test
+    "Speakers": "Lautsprecher",
+    "Play sound": "Ton abspielen",
+    "Plays a short sound at 35 % volume, first on the left, then on the right speaker": (
+        "Spielt einen kurzen Ton mit 35 % Lautstärke, erst auf dem linken, dann auf dem rechten Lautsprecher"
+    ),
+    "Audible": "Hörbar",
+    "Not audible": "Nicht hörbar",
+    "Optional: play a sound and say whether it was audible": "Optional: Ton abspielen und angeben, ob er hörbar war",
+    "Checked on": "Geprüft am",
+    "{serial} plays a sound: first left, then right.": "{serial} spielt einen Ton: erst links, dann rechts.",
+    "Print labels": "Etiketten drucken",
+    "Print labels…": "Etiketten drucken…",
+    "Print labels of {n}": "Etiketten von {n} drucken",
+    "Print the Labdoo labels of the selected laptops. With none selected, choose them in a list.": (
+        "Druckt die Labdoo-Etiketten der ausgewählten Laptops. Ist keiner ausgewählt, werden sie in einer Liste ausgewählt."
+    ),
+    "Select the laptops whose labels you want to print. The labels open on labdoo.org in the browser; print them from there.": (
+        "Laptops auswählen, deren Etiketten gedruckt werden sollen. Die Etiketten öffnen sich auf labdoo.org im Browser und werden dort gedruckt."
+    ),
+    "{n} laptop(s) without Labdoo ID are not listed.": "{n} Laptop(s) ohne Labdoo-ID werden nicht angezeigt.",
+    "None of the selected laptops has a Labdoo ID yet. Tag them on labdoo.org first.": (
+        "Keiner der ausgewählten Laptops hat schon eine Labdoo-ID. Zuerst auf labdoo.org taggen."
+    ),
+    "Opened the labels of {n} laptop(s) in the browser. Print them from there.": (
+        "Etiketten von {n} Laptop(s) im Browser geöffnet. Von dort drucken."
+    ),
+    "{n} without Labdoo ID skipped.": "{n} ohne Labdoo-ID übersprungen.",
     "Import from Labdoo…": "Von Labdoo importieren…",
     "Add a laptop from labdoo.org by its Labdoo ID": "Laptop anhand seiner Labdoo-ID von labdoo.org hinzufügen",
     "Loading the list of dootronics from labdoo.org …": "Liste der Dootronics wird von labdoo.org geladen …",
@@ -474,4 +550,35 @@ DE = {
     "In transit going to an edoovillage": "Im Transit, auf dem Weg zu einem Edoovillage",
     "In transit going to a recycling factory": "Im Transit, auf dem Weg zum Recycling",
     "Dootronic was lost": "Laptop ging verloren",
+    # drives
+    "SMART attribute {n} below its limit": "SMART-Wert {n} unter dem Grenzwert",
+    "SMART health check failed": "SMART-Gesundheitsprüfung fehlgeschlagen",
+    "SMART not available": "SMART nicht verfügbar",
+    "failed": "fehlgeschlagen",
+    "interrupted": "unterbrochen",
+    "not available": "nicht verfügbar",
+    "not finished": "nicht beendet",
+    "not supported by the drive": "vom Laufwerk nicht unterstützt",
+    "passed": "bestanden",
+    "self-test failed": "Selbsttest fehlgeschlagen",
+    "self-test running": "Selbsttest läuft",
+    "the drive reports a critical condition": "das Laufwerk meldet einen kritischen Zustand",
+    "the drive reports a warning": "das Laufwerk meldet eine Warnung",
+    "trouble spinning up ({n} retries)": "Probleme beim Anlaufen ({n} Wiederholungen)",
+    "very slow: {v} MB/s while wiping": "sehr langsam: {v} MB/s beim Löschen",
+    "worn out, {n} % of its rated life used": "verschlissen, {n} % der Lebensdauer verbraucht",
+    "{n} % of its rated life used": "{n} % der Lebensdauer verbraucht",
+    "{n} ({m} before the wipe)": "{n} ({m} vor dem Löschen)",
+    "{n} I/O errors during the wipe": "{n} Ein-/Ausgabefehler beim Löschen",
+    "{n} errors in the drive's error log": "{n} Fehler im Fehlerprotokoll des Laufwerks",
+    "{n} error log": "{n} Fehlerprotokoll",
+    "{n} problems": "{n} Probleme",
+    "{n} reallocated sectors, {new} new during the wipe": "{n} umgelagerte Sektoren, {new} neu beim Löschen",
+    "{n} self-test": "{n} Selbsttest",
+    "{n} transfer errors": "{n} Übertragungsfehler",
+    "{n} transfer errors (connector or cable)": "{n} Übertragungsfehler (Stecker oder Kabel)",
+    "{n} uncorrectable errors": "{n} nicht korrigierbare Fehler",
+    "{n} unreadable sectors": "{n} unlesbare Sektoren",
+    "{n} unreadable sectors left after the wipe": "{n} unlesbare Sektoren nach dem Löschen",
+    "{n} wipe speed": "{n} Geschwindigkeit beim Löschen",
 }

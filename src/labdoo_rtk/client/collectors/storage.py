@@ -5,6 +5,7 @@ import json
 import logging
 import os
 import re
+import time
 
 from ..util import IS_LINUX, read_file, run
 
@@ -143,22 +144,33 @@ def boot_disks(devices=None):
     return boot
 
 
-def _smart(path, is_nvme):
-    rc, out, err = run(["smartctl", "-j", "-H", "-A", "-i", path], timeout=60)
+def _smartctl(args, path, dtype=None):
+    """Run smartctl -j with args; returns (rc, data dict or None, raw text)."""
+    rc, out, err = run(["smartctl", "-j"] + (["-d", dtype] if dtype else []) + args + [path], timeout=60)
+    try:
+        return rc, json.loads(out), out
+    except ValueError:
+        return rc, None, (err or out)
+
+
+def smart(path, is_nvme):
+    """SMART health and the values the server judges."""
+    # SATA: also the error log and the device statistics (wear of SSDs)
+    extra = [] if is_nvme else ["-l", "error", "-l", "devstat"]
+    rc, data, raw = _smartctl(["-H", "-A", "-i"] + extra, path)
     if rc == 127:
         return {"available": False, "error": "smartctl not installed"}
-    try:
-        data = json.loads(out)
-    except ValueError:
-        return {"available": False, "error": (err or out).strip()[:200]}
+    if data is None:
+        return {"available": False, "error": (raw or "").strip()[:200]}
+    dtype = None
     if rc & 0b11 and "smart_status" not in data:
         # bit 0: command line, bit 1: device open failed; try USB bridges
-        rc2, out2, _ = run(["smartctl", "-j", "-d", "sat", "-H", "-A", "-i", path], timeout=60)
-        try:
-            data = json.loads(out2)
-        except ValueError:
-            pass
+        _rc2, data2, _ = _smartctl(["-H", "-A", "-i"] + extra, path, "sat")
+        if data2 is not None:
+            data, dtype = data2, "sat"
     res = {"available": "smart_status" in data}
+    if dtype:
+        res["device_type"] = dtype
     if "smart_status" in data:
         res["passed"] = bool(data["smart_status"].get("passed"))
     msgs = [m.get("string") for m in data.get("smartctl", {}).get("messages", []) if m.get("string")]
@@ -178,6 +190,7 @@ def _smart(path, is_nvme):
         attrs[a.get("id")] = a
     watch = {
         5: "reallocated_sectors",
+        10: "spin_retries",
         187: "reported_uncorrectable",
         188: "command_timeout",
         197: "pending_sectors",
@@ -189,10 +202,12 @@ def _smart(path, is_nvme):
         if aid in attrs:
             raw = attrs[aid].get("raw", {}).get("value", 0)
             res[key] = raw
-            if aid in (5, 187, 197, 198) and raw:
+            if aid in (5, 10, 187, 197, 198) and raw:
                 warn.append(f"{key}={raw}")
-        if aid in attrs and attrs[aid].get("when_failed"):
-            warn.append(f"attribute {aid} failed ({attrs[aid]['when_failed']})")
+    for aid, a in attrs.items():
+        if a.get("when_failed"):
+            res.setdefault("failed_attributes", []).append(aid)
+            warn.append(f"attribute {aid} failed ({a['when_failed']})")
     # Wear indicator on SATA SSDs (vendor specific)
     for aid in (177, 231, 233, 202, 169):
         if aid in attrs:
@@ -203,18 +218,29 @@ def _smart(path, is_nvme):
             }
             break
 
+    # errors the drive logged itself (SATA)
+    log_summary = (data.get("ata_smart_error_log") or {}).get("summary") or {}
+    if isinstance(log_summary.get("count"), int):
+        res["error_log_count"] = log_summary["count"]
+    # standard wear indicator of SATA SSDs (device statistics)
+    for page in (data.get("ata_device_statistics") or {}).get("pages") or []:
+        for entry in page.get("table") or []:
+            if entry.get("name") == "Percentage Used Endurance Indicator" and isinstance(entry.get("value"), int):
+                res["percentage_used"] = entry["value"]
+
     nv = data.get("nvme_smart_health_information_log")
     if nv:
         res["percentage_used"] = nv.get("percentage_used")
         res["media_errors"] = nv.get("media_errors")
         res["critical_warning"] = nv.get("critical_warning")
         res["available_spare"] = nv.get("available_spare")
+        res["error_log_entries"] = nv.get("num_err_log_entries")
         if nv.get("critical_warning"):
             warn.append(f"critical_warning={nv['critical_warning']}")
         if nv.get("media_errors"):
             warn.append(f"media_errors={nv['media_errors']}")
-        if (nv.get("percentage_used") or 0) >= 100:
-            warn.append("NVMe wear >= 100%")
+    if (res.get("percentage_used") or 0) >= 90:
+        warn.append(f"wear {res['percentage_used']} %")
     res["warnings"] = warn
     if res.get("available"):
         res["verdict"] = "FAILED" if not res.get("passed") else ("WARNING" if warn else "OK")
@@ -299,7 +325,7 @@ def collect(exclude_usb=False):
         if d["is_boot_device"]:
             d["smart"] = {"verdict": "skipped (boot device)"}
         else:
-            d["smart"] = _smart(d["path"], d["type"].startswith("NVMe"))
+            d["smart"] = smart(d["path"], d["type"].startswith("NVMe"))
     boot = [d["name"] for d in disks if d["is_boot_device"]]
     internal = [d for d in disks if not d["is_boot_device"]]
     return {
@@ -308,3 +334,122 @@ def collect(exclude_usb=False):
         "internal_total_bytes": sum(d["size_bytes"] for d in internal),
         "internal_total": human_size(sum(d["size_bytes"] for d in internal)),
     }
+
+
+# ---------------------------------------------------------------- self-test
+
+# ATA self-test status (upper 4 bits of the status byte)
+ATA_SELFTEST = {
+    0: "passed",
+    1: "aborted",  # by the host
+    2: "aborted",  # interrupted by a reset
+    3: "failed",  # fatal error
+    4: "failed",
+    5: "failed",  # electrical
+    6: "failed",  # servo/seek
+    7: "failed",  # read failure
+    8: "failed",  # handling damage
+}
+# NVMe self-test result codes
+NVME_SELFTEST = {0: "passed", 1: "aborted", 2: "aborted", 3: "aborted", 4: "aborted", 5: "failed", 6: "failed", 7: "failed", 8: "aborted", 9: "aborted"}
+SELFTEST_TIMEOUT_MIN = 15
+
+
+def selftest_targets(storage_report):
+    """Internal drives whose SMART can be read (the stick is skipped)."""
+    return [
+        d for d in (storage_report or {}).get("disks") or []
+        if not d.get("is_boot_device") and (d.get("smart") or {}).get("available")
+    ]
+
+
+def _selftest_state(path, dtype):
+    """(running, remaining percent, data) from the drive's capabilities and self-test log."""
+    _rc, data, _ = _smartctl(["-c", "-l", "selftest"], path, dtype)
+    data = data or {}
+    st = (data.get("ata_smart_data") or {}).get("self_test") or {}
+    status = (st.get("status") or {}).get("value")
+    if isinstance(status, int) and status >> 4 == 0xF:
+        return True, st["status"].get("remaining_percent"), data
+    nv = data.get("nvme_self_test_log") or {}
+    if (nv.get("current_self_test_operation") or {}).get("value"):
+        done = nv.get("current_self_test_completion_percent")
+        return True, (100 - done) if isinstance(done, int) else None, data
+    return False, None, data
+
+
+def _selftest_result(data, start_hours):
+    """Result of the newest short self-test in the log, if it is from this run."""
+    ata = ((data.get("ata_smart_self_test_log") or {}).get("standard") or {}).get("table") or []
+    if ata:
+        e = ata[0]
+        hours = e.get("lifetime_hours")
+        if start_hours is not None and start_hours > 0xFFFF:
+            start_hours &= 0xFFFF  # the ATA log keeps 16 bits of the hours
+        if start_hours is not None and isinstance(hours, int) and hours < start_hours:
+            return None
+        status = e.get("status") or {}
+        res = {"result": ATA_SELFTEST.get((status.get("value") or 0) >> 4, "failed"), "text": status.get("string")}
+        if e.get("lba") is not None and res["result"] == "failed":
+            res["first_error_lba"] = e["lba"]
+        return res
+    nv = (data.get("nvme_self_test_log") or {}).get("table") or []
+    if nv:
+        e = nv[0]
+        hours = e.get("power_on_hours")
+        if start_hours is not None and isinstance(hours, int) and hours < start_hours:
+            return None
+        code = (e.get("self_test_result") or {}).get("value")
+        res = {"result": NVME_SELFTEST.get(code, "failed"), "text": (e.get("self_test_result") or {}).get("string")}
+        if e.get("lba") is not None and res["result"] == "failed":
+            res["first_error_lba"] = e["lba"]
+        return res
+    return None
+
+
+def start_selftests(disks, say=lambda s: None):
+    """Start the short SMART self-test on each drive. The drive tests
+    itself (a read scan of part of the surface, 1-2 minutes); the
+    computer can do other things meanwhile. Returns the running tests."""
+    running = []
+    for d in disks:
+        s = d.get("smart") or {}
+        dtype = s.get("device_type")
+        rc, data, raw = _smartctl(["-t", "short"], d["path"], dtype)
+        msgs = " ".join(m.get("string", "") for m in ((data or {}).get("smartctl") or {}).get("messages") or [])
+        entry = {"disk": d["name"], "serial": d.get("serial"), "path": d["path"], "device_type": dtype,
+                 "start_hours": s.get("power_on_hours"), "started": time.monotonic()}
+        if rc & 0b111 or "not supported" in msgs.lower():
+            entry.update(result="unsupported", text=(msgs or raw or f"smartctl rc={rc}").strip()[:200])
+            say(f"{d['name']}: self-test not possible ({entry['text']})")
+        else:
+            say(f"{d['name']}: short self-test started")
+        running.append(entry)
+    return running
+
+
+def wait_selftests(running, progress=lambda pct: None, timeout_min=SELFTEST_TIMEOUT_MIN, poll_s=10, sleep=time.sleep):
+    """Wait for the self-tests from start_selftests and return their results
+    (list of dicts: disk, serial, result, text, first_error_lba)."""
+    deadline = time.monotonic() + timeout_min * 60
+    pending = [e for e in running if "result" not in e]
+    while pending:
+        remaining = []
+        for e in pending:
+            busy, left, data = _selftest_state(e["path"], e["device_type"])
+            if busy:
+                remaining.append(left if isinstance(left, int) else 100)
+                continue
+            res = _selftest_result(data, e.get("start_hours"))
+            e.update(res or {"result": "aborted", "text": "no result in the self-test log"})
+        pending = [e for e in pending if "result" not in e]
+        if not pending:
+            break
+        if time.monotonic() > deadline:
+            for e in pending:
+                e.update(result="timeout", text=f"not finished after {timeout_min} min")
+            break
+        progress(100 - max(remaining) if remaining else None)
+        sleep(poll_s)
+    keep = ("disk", "serial", "result", "text", "first_error_lba")
+    return [{k: e[k] for k in keep if e.get(k) is not None} for e in running]

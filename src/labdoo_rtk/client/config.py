@@ -32,11 +32,11 @@ DEFAULTS = {
         "interface": "",
     },
     "checks": {
-        "stress_seconds": "180",
+        "stress_seconds": "60",
         "bluetooth_scan_seconds": "8",
         "assumed_load_watts": "10",
         "battery_update_interval": "60",
-        "critical_temp_c": "95",
+        "critical_temp_c": "80",
     },
     "shred": {
         "exclude_usb": "yes",

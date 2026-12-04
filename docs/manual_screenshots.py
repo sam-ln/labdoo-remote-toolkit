@@ -88,6 +88,7 @@ dlg = gui.ShredDialog(
         ("PF0KX3LM", "ThinkPad T470 (20HD0001GE)", ["nvme0n1: 256 GB NVMe SSD SAMSUNG MZVLW256HEHP"]),
         ("CN0X7K2D", "Dell Latitude E7470", ["sda: 128 GB SSD SanDisk X400"]),
     ],
+    ssd=True,
 )
 save(dlg, "wipe-dialog.png")
 

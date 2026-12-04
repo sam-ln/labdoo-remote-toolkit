@@ -73,3 +73,15 @@ def test_discharge_trend():
     b = {"name": "BAT9", "charge_percent": 78, "now_mah": 2900}
     t = battery._discharge_trend(b, False, now=300)
     assert t["minutes"] == 5 and t["delta_percent"] == -2 and t["delta_mah"] == -100
+
+
+def test_capacity_limit_20_percent():
+    worn = dict(GOOD, health_percent=18.5, charge_trend=SEEN)
+    verdict, reasons = evaluate(worn)
+    assert verdict == "defect" and "only 18.5 % of its original capacity left" in reasons
+    # 25 %: weak, but above Labdoo's limit, also when an older client called it defect
+    old = dict(GOOD, health_percent=25, charge_trend=SEEN, reported_defect=True,
+               defect_reasons=["only 25% of design capacity left"])
+    assert evaluate(old) == ("ok", [])
+    assert battery._judge(dict(GOOD, health_percent=25))[0] is False
+    assert battery._judge(dict(GOOD, health_percent=19))[0] is True

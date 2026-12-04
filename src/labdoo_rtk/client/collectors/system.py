@@ -222,9 +222,10 @@ def memory_info():
     }
 
 
-def _edid_years():
-    """Manufacture year of the internal panel from its EDID."""
-    years = []
+def _edid_dates():
+    """(year, week) of the internal panel(s) from the EDID; week is None
+    when the EDID gives only a model year."""
+    dates = []
     for path in glob.glob("/sys/class/drm/card*-*/edid"):
         conn = path.split("/")[-2].lower()
         if not any(k in conn for k in ("edp", "lvds", "dsi")):
@@ -235,45 +236,48 @@ def _edid_years():
         except OSError:
             continue
         if len(edid) >= 18 and edid[:8] == b"\x00\xff\xff\xff\xff\xff\xff\x00":
-            # byte 16 = week (0xFF means byte 17 is the model year, which
-            # is just as useful here), byte 17 = year - 1990
+            # byte 16 = week (1-54; 0 = unknown, 0xFF = byte 17 is the model
+            # year), byte 17 = year - 1990
             year = edid[17] + 1990
+            week = edid[16] if 1 <= edid[16] <= 54 else None
             if 1995 <= year <= 2100:
-                years.append(year)
-    return years
+                dates.append((year, week))
+    return dates
 
 
-def manufacture_year(bios_date, battery_year=None):
-    """Best guess of the manufacturing year.
+def windows_license():
+    """Windows key stored in the firmware (ACPI table): "MSDM" for laptops
+    sold with Windows 8 or newer, "SLIC" for Windows 7/Vista, else None."""
+    if not IS_LINUX:
+        return None
+    for table in ("MSDM", "SLIC"):
+        if os.path.exists(f"/sys/firmware/acpi/tables/{table}"):
+            return table
+    return None
 
-    Sources, from most to least reliable:
-      * EDID of the built-in panel (panel production year)
-      * battery manufacture date (wrong if the battery was replaced)
-      * BIOS release date (wrong if the BIOS was updated)
-    """
+
+def manufacture_year(bios_date, battery_year=None, cpu_model=None):
+    """Best guess of the manufacturing year, see common.age."""
+    from ..common import age
+
     sources = {}
-    edid = _edid_years() if IS_LINUX else []
+    edid = _edid_dates() if IS_LINUX else []
     if edid:
-        sources["panel_edid"] = min(edid)
+        year, week = min(edid)
+        sources["panel_edid"] = year
+        if week:
+            sources["panel_week"] = week
     if battery_year:
         sources["battery"] = battery_year
-    bios_year = None
     if bios_date:
         m = re.search(r"(19|20)\d\d", bios_date)
         if m:
-            bios_year = int(m.group(0))
-            sources["bios_date"] = bios_year
-    estimate = None
-    basis = None
-    for key in ("panel_edid", "battery", "bios_date"):
-        if key in sources:
-            estimate, basis = sources[key], key
-            break
-    # A BIOS older than the panel means the panel was replaced; a BIOS
-    # can only be newer than the machine, so use it as an upper bound.
-    if estimate and bios_year and bios_year < estimate:
-        estimate, basis = bios_year, "bios_date"
-    return {"estimate": estimate, "basis": basis, "sources": sources}
+            sources["bios_date"] = int(m.group(0))
+    cpu_year = age.cpu_launch_year(cpu_model)
+    if cpu_year:
+        sources["cpu"] = cpu_year
+    estimate, basis, _low = age.estimate(sources, cpu_model)
+    return {"estimate": estimate, "basis": basis, "sources": sources, "windows_license": windows_license()}
 
 
 def network_identity():

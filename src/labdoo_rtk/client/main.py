@@ -19,7 +19,7 @@ import time
 from .. import __version__
 from ..common import discovery, fmt, protocol
 from ..common import version as versions
-from . import checks, config, shred, wifi
+from . import checks, config, shred, sound, wifi
 from .collectors import battery, system
 from .util import IS_LINUX, clean_env, info_once
 
@@ -81,16 +81,16 @@ class Client:
 
     # ------------------------------------------------------------ checks
 
-    def start_checks(self):
+    def start_checks(self, tests=True):
         if self.checks_thread and self.checks_thread.is_alive():
             return False
-        self.checks_thread = threading.Thread(target=self._run_checks, daemon=True)
+        self.checks_thread = threading.Thread(target=self._run_checks, args=(tests,), daemon=True)
         self.checks_thread.start()
         return True
 
-    def _run_checks(self):
+    def _run_checks(self, tests=True):
         try:
-            checks.run_all(self.cfg, self.serial_info, self.wifi_iface, self.set_stage, self.send_report)
+            checks.run_all(self.cfg, self.serial_info, self.wifi_iface, self.set_stage, self.send_report, tests)
         except Exception as exc:
             log.exception("checks failed")
             self.set_stage("done", f"checks aborted: {exc}")
@@ -138,6 +138,7 @@ class Client:
             "reboot": lambda m: self._cmd_power(m, reboot=True),
             "recheck": self._cmd_recheck,
             "stop_shred": self._cmd_stop_shred,
+            "play_sound": self._cmd_play_sound,
         }.get(action)
         if target is None:
             self.send("cmd_done", id=cid, rc=None, error=f"unknown action {action}")
@@ -291,6 +292,15 @@ class Client:
         if not shred.power_off(reboot=reboot):
             self.send("cmd_output", id=msg["id"], text="power off command failed")
 
+    def _cmd_play_sound(self, msg):
+        cid = msg["id"]
+        out = self._out(cid)
+        log.info("speaker test: a chime on the left, then on the right speaker")
+        ok, err = sound.speaker_test(lambda t: out(t + "\n"))
+        if not ok:
+            log.warning("speaker test: %s", err)
+        self.send("cmd_done", id=cid, rc=0 if ok else 1, error=err)
+
     def _cmd_recheck(self, msg):
         if self.start_checks():
             self.send("cmd_done", id=msg["id"], rc=0, error=None)
@@ -411,7 +421,9 @@ class Client:
         if not self.started:
             self.started = True
             step("Hardware checks")
-            self.start_checks()
+            # a laptop the server has tested before only sends its information;
+            # "Re-run checks" on the server runs the tests again
+            self.start_checks(tests=not reply.get("tested"))
         await self._pump(ws)
         return "closed"
 
@@ -461,6 +473,10 @@ def _summary(key, value):
             return "battery " + (", ".join(f"{b.get('full_mah')} mAh, defect {b.get('reported_defect')}" for b in bats) or "none")
         if key in ("wifi", "bluetooth"):
             return f"{key} works={v.get('working')} ({v.get('detail')})"
+        if key == "drive_selftest":
+            if v.get("running"):
+                return "drive self-test started"
+            return "drive self-test " + (", ".join(f"{d.get('disk')} {d.get('result')}" for d in v.get("disks", [])) or "none")
         if key == "stress":
             return f"stress test {v.get('verdict')}"
         if key == "gpu":
@@ -470,7 +486,10 @@ def _summary(key, value):
         if key == "manufacture_year":
             return f"year {v.get('estimate')}"
         if key == "shred":
-            return f"shred ok={v.get('ok')}"
+            return f"shred ok={v.get('ok')}" + "".join(
+                f", {d.get('disk')} {d.get('mb_per_s')} MB/s" + (f" {d['io_errors']} I/O errors" if d.get("io_errors") else "")
+                for d in v.get("disks", []) if d.get("mb_per_s")
+            )
     except Exception:
         pass
     return key if isinstance(value, dict) else f"{key} {value}"

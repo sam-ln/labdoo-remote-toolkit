@@ -99,8 +99,15 @@ def test_main_window(app, tmp_path, monkeypatch):
 
 
 def test_shred_dialog(app):
+    # hard disks only: 3 random passes, no SSD option
     dlg = gui.ShredDialog(None, [("S", "Model", ["sda: 500 GB HDD"])])
-    assert dlg.params() == {"passes": 2, "pattern": "random", "zero_pass": False, "secure_erase": False, "shutdown": True}
+    assert dlg.params() == {"passes": 3, "pattern": "random", "zero_pass": False, "secure_erase": False, "shutdown": True}
+    assert not dlg.secure.isVisibleTo(dlg)
+    dlg.secure.setChecked(True)
+    assert dlg.params()["secure_erase"] is False
+    # with an SSD
+    dlg = gui.ShredDialog(None, [("S", "Model", ["nvme0n1: 256 GB NVMe SSD"])], ssd=True)
+    assert dlg.secure.isVisibleTo(dlg) and "may cause a restart" in dlg.secure.text()
     dlg.pattern.setCurrentIndex(1)
     dlg.zero_pass.setChecked(True)
     dlg.secure.setChecked(True)
@@ -267,8 +274,8 @@ def test_labdoo_column_and_details(app, tmp_path, monkeypatch):
     w.select_serial("C02NK77BG086")
     titles = [b.title() for b in w.detail.findChildren(QtWidgets.QGroupBox)]
     assert "Labdoo" not in titles
-    # tagged: "View on Labdoo website" (opening the page is not a server connection)
-    assert w.detail.labdoo_view.isVisibleTo(w.detail) and not w.detail.labdoo_tag.isVisibleTo(w.detail)
+    # tagged: no "View on Labdoo website" while off, and no "Tag" either
+    assert not w.detail.labdoo_view.isVisibleTo(w.detail) and not w.detail.labdoo_tag.isVisibleTo(w.detail)
     opened = []
     monkeypatch.setattr(gui.QDesktopServices, "openUrl", lambda url: opened.append(url.toString()))
     w._open_on_labdoo(w.table.currentIndex())
@@ -293,6 +300,13 @@ def test_labdoo_column_and_details(app, tmp_path, monkeypatch):
     assert not w.table.isColumnHidden(col["labdoo_id"]) and w.btn_labdoo_update.isVisibleTo(w)
     titles = [b.title() for b in w.detail.findChildren(QtWidgets.QGroupBox) if not b.isHidden()]
     assert "Labdoo" in titles and w.detail.labdoo_view.isVisibleTo(w.detail)
+    sections = gui.present.info_sections(db.get("C02NK77BG086"), False, labdoo_on=True)
+    assert sections[0][0] == "Labdoo"
+    # the online dot sits in the status column, not at the serial
+    r = rows["PF0ABCDE"]
+    assert m.data(m.index(r, col["serial"]), gui.Qt.DecorationRole) is None
+    assert m.data(m.index(r, col["status"]), gui.Qt.DecorationRole) is not None
+    assert "online" not in m.data(m.index(r, col["status"])) and "offline" not in m.data(m.index(r, col["status"]))
     assert not w.detail.labdoo_tag.isVisibleTo(w.detail)  # it has an ID
     text = gui.present.as_text(db.get("C02NK77BG086"), False, True)
     assert "Labdoo ID: 000067212" in text and "[S1]" in text
@@ -324,10 +338,10 @@ def test_labdoo_import_dialog(app, tmp_path, monkeypatch):
 
     d = gui.LabdooImportDialog(None, cfg, db)
     d.tabs.setCurrentIndex(1)
-    d.user.setText("7575")
+    d.user.setText("999999")
     d.load_user()
     run(d)
-    assert cfg.labdoo_user == "7575" and "labdoo_user = 7575" in (tmp_path / "s.ini").read_text()
+    assert cfg.labdoo_user == "999999" and "labdoo_user = 999999" in (tmp_path / "s.ini").read_text()
     assert d.table.rowCount() == 5 and d.table.item(0, 0).text() == "67213"
     # already in the list: grey
     assert d.table.item(4, 3).foreground().color() == gui.GREY
@@ -343,6 +357,7 @@ def test_labdoo_import_dialog(app, tmp_path, monkeypatch):
     d.do_import()
     assert d.result() == gui.QDialog.Accepted and len(d.entries) == 5
 
+    monkeypatch.setattr(gui.MainWindow, "_startup_labdoo", lambda self: None)
     w = gui.MainWindow(cfg, db, FakeBackend(), gui.Bridge())
     shown = []
     monkeypatch.setattr(gui.QMessageBox, "information", lambda *a: shown.append(a[2]))
@@ -392,3 +407,187 @@ def test_ask_labdoo_online_once(app, tmp_path, monkeypatch):
     assert config.load(str(path)).labdoo_asked is True
     gui.MainWindow.ask_labdoo_online(w)
     assert len(asked) == 1
+
+
+def test_labdoo_update_at_start(app, monkeypatch):
+    w = QtWidgets.QWidget()
+    w.cfg = Cfg()
+    calls = []
+    w.update_labdoo = lambda quiet=False: calls.append(quiet)
+    w.cfg.labdoo_online, w.cfg.labdoo_asked = False, True
+    gui.MainWindow._startup_labdoo(w)
+    w.cfg.labdoo_online, w.cfg.labdoo_asked = True, False  # the first-start question loads it
+    gui.MainWindow._startup_labdoo(w)
+    assert calls == []
+    w.cfg.labdoo_asked = True
+    gui.MainWindow._startup_labdoo(w)
+    assert calls == [True]
+
+
+def test_print_labels(app, tmp_path, monkeypatch):
+    db = Database(str(tmp_path / "d.sqlite3"))
+    for n, serial in enumerate(("A1", "B2", "C3", "D4")):
+        db.touch(serial, "h", "10.0.0.5")
+        if serial != "D4":
+            db.set_labdoo(serial, f"0000672{10 + n}", "S1")
+    cfg = Cfg()
+    cfg.labdoo_online = True
+    monkeypatch.setattr(gui.MainWindow, "_startup_labdoo", lambda self: None)
+    w = gui.MainWindow(cfg, db, FakeBackend(), gui.Bridge())
+    opened = []
+    monkeypatch.setattr(gui.QDesktopServices, "openUrl", lambda u: opened.append(u.toString()))
+    assert not w.btn_labels.isHidden()
+
+    # selected laptops: their labels on one page, untagged ones skipped
+    w.table.selectAll()
+    w.print_labels()
+    assert len(opened) == 1 and opened[0].count("id=") == 3 and "id=000067212" in opened[0]
+    assert "1 without Labdoo ID skipped" in w.statusBar().currentMessage()
+
+    # nothing selected: choose in the dialog
+    w.table.clearSelection()
+    picked = {}
+
+    def fake_exec(dlg):
+        picked["rows"] = dlg.pick.table.rowCount()
+        assert "1 laptop(s) without Labdoo ID" in dlg.findChildren(QtWidgets.QLabel)[0].text()
+        assert not dlg.btn_print.isEnabled()
+        dlg.pick.table.setCurrentCell(1, 0)  # 67211, sorted newest first
+        dlg.pick.select_from(newer=False)
+        assert dlg.btn_print.text() == "Print labels of 2"
+        dlg.do_print()
+        return dlg.result()
+
+    monkeypatch.setattr(gui.PrintLabelsDialog, "exec", fake_exec)
+    opened.clear()
+    w.print_labels()
+    assert picked["rows"] == 3
+    assert opened == ["https://platform.labdoo.org/content/tag-one-dooject?id=000067211&id=000067210"]
+
+
+def test_delete_key_and_dont_ask(app, tmp_path, monkeypatch):
+    from PySide6.QtTest import QTest
+
+    db = Database(str(tmp_path / "d.sqlite3"))
+    for s in ("A1", "B2", "C3"):
+        db.touch(s, "h", "10.0.0.5")
+    cfg = Cfg()
+    cfg.path = str(tmp_path / "s.ini")
+    (tmp_path / "s.ini").write_text("[server]\n")
+    cfg.confirm_delete = True
+    monkeypatch.setattr(gui.MainWindow, "_startup_labdoo", lambda self: None)
+    for old in app.topLevelWidgets():  # other tests' windows must not hold the focus
+        old.close()
+    w = gui.MainWindow(cfg, db, FakeBackend(), gui.Bridge())
+    w.show()
+    w.activateWindow()
+    QtWidgets.QApplication.processEvents()
+    asked = []
+
+    def answer(reply, tick):
+        def fake_exec(box):
+            asked.append(box.text())
+            box.checkBox().setChecked(tick)
+            return reply
+        monkeypatch.setattr(gui.QMessageBox, "exec", fake_exec)
+
+    # No: nothing deleted
+    answer(gui.QMessageBox.No, True)
+    w.select_serial("A1")
+    w.table.setFocus()
+    QTest.keyClick(w.table, gui.Qt.Key_Delete)
+    assert asked and "A1" in asked[0] and db.get("A1") and cfg.confirm_delete
+
+    # Yes with "Don't ask again": deleted, setting stored and shown in the menu
+    answer(gui.QMessageBox.Yes, True)
+    w.select_serial("A1")
+    QTest.keyClick(w.table, gui.Qt.Key_Delete)
+    assert db.get("A1") is None and cfg.confirm_delete is False
+    assert "confirm_delete = no" in (tmp_path / "s.ini").read_text() and not w.act_confirm_delete.isChecked()
+
+    # no more question
+    asked.clear()
+    w.select_serial("B2")
+    QTest.keyClick(w.table, gui.Qt.Key_Delete)
+    assert asked == [] and db.get("B2") is None
+
+    # Del in the filter field edits the text, it does not delete
+    w.select_serial("C3")
+    w.filter.setText("x")
+    w.filter.setFocus()
+    w.filter.setCursorPosition(0)
+    QTest.keyClick(w.filter, gui.Qt.Key_Delete)
+    assert db.get("C3") and w.filter.text() == ""
+
+    w.act_confirm_delete.setChecked(True)
+    assert cfg.confirm_delete is True
+    w.close()
+
+
+def test_personal_notes(app, tmp_path, monkeypatch):
+    db = Database(str(tmp_path / "d.sqlite3"))
+    for s in ("A1", "B2"):
+        db.touch(s, "h", "10.0.0.5")
+    cfg = Cfg()
+    monkeypatch.setattr(gui.MainWindow, "_startup_labdoo", lambda self: None)
+    w = gui.MainWindow(cfg, db, FakeBackend(), gui.Bridge())
+    notes = w.detail.notes
+    assert w.detail.notes_box.isHidden()
+    w.select_serial("A1")
+    assert not w.detail.notes_box.isHidden() and notes.toPlainText() == ""
+    notes.setPlainText("Akku tauschen")
+    # a reload while typing keeps the text
+    w.reload()
+    w.show_detail("A1")
+    assert notes.toPlainText() == "Akku tauschen" and db.get("A1")["notes"] is None
+    # switching to another laptop saves right away
+    w.select_serial("B2")
+    assert db.get("A1")["notes"] == "Akku tauschen" and notes.toPlainText() == ""
+    notes.setPlainText("Lüfter laut")
+    w.detail.notes_timer.timeout.emit()  # the short pause after typing
+    assert db.get("B2")["notes"] == "Lüfter laut"
+    w.select_serial("A1")
+    assert notes.toPlainText() == "Akku tauschen"
+    # not in "Copy all", but in the CSV
+    assert "Akku" not in gui.present.as_text(db.get("A1"), False)
+    assert gui.present.csv_row(db.get("A1"))["notes"] == "Akku tauschen"
+    notes.setPlainText("")
+    w.close()  # saves pending notes
+    assert db.get("A1")["notes"] is None
+
+
+def test_help_links(app, tmp_path, monkeypatch):
+    db = Database(str(tmp_path / "d.sqlite3"))
+    monkeypatch.setattr(gui.MainWindow, "_startup_labdoo", lambda self: None)
+    w = gui.MainWindow(Cfg(), db, FakeBackend(), gui.Bridge())
+    opened = []
+    monkeypatch.setattr(gui.QDesktopServices, "openUrl", lambda u: opened.append(u.toString()))
+    help_menu = [m for m in w.menuBar().actions() if m.text() == "&Help"][0].menu()
+    acts = {a.text(): a for a in help_menu.actions()}
+    acts["Quick start"].trigger()
+    acts["User manual"].trigger()
+    assert opened == [gui.QUICK_START_URL, gui.MANUAL_URL]
+
+
+def test_speaker_buttons_and_requirement_warning(app, tmp_path, monkeypatch):
+    db = Database(str(tmp_path / "d.sqlite3"))
+    db.touch("PF0ABCDE", "h", "10.0.0.5")
+    r = copy.deepcopy(SAMPLE)
+    r["memory"]["installed_mb"] = 2048
+    db.update_report("PF0ABCDE", r)
+    monkeypatch.setattr(gui.MainWindow, "_startup_labdoo", lambda self: None)
+    backend = FakeBackend()
+    w = gui.MainWindow(Cfg(), db, backend, gui.Bridge())
+    w.select_serial("PF0ABCDE")
+    # yellow warning under RAM
+    warns = [x for x in w.detail.findChildren(QtWidgets.QWidget, "requirement_warning")]
+    assert len(warns) == 1 and "3 GB" in warns[0].findChildren(QtWidgets.QLabel)[1].text()
+    # speakers: play, then audible
+    assert w.detail.btn_play_sound.isEnabled()
+    w.detail.btn_play_sound.click()
+    assert backend.sent[-1][:2] == ("PF0ABCDE", "play_sound")
+    w.detail.btn_audible.click()
+    assert db.get("PF0ABCDE")["manual"]["speakers"]["result"] == "ok"
+    assert w.detail.btn_audible.isChecked() and not w.detail.btn_not_audible.isChecked()
+    w.detail.btn_not_audible.click()
+    assert db.get("PF0ABCDE")["manual"]["speakers"]["result"] == "fail"

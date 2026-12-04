@@ -85,22 +85,33 @@ The laptop and the server computer must be in the same network. The laptop finds
 
 ### The list
 
-Each laptop appears with its serial number, model and status. A green dot means the laptop is connected now; grey means it is off or gone. The list keeps every laptop until you delete it, also after a restart of the server. Type in the filter field to search by serial number, model or status; click a column header to sort.
+Each laptop appears with its serial number, model and status. The dot in the status column is green while the laptop is connected and grey when it is off or gone. The list keeps every laptop until you delete it, also after a restart of the server. Type in the filter field to search by serial number, model or status; click a column header to sort.
 
 | Status | Meaning |
 |---|---|
 | `5/5 passed` | all checks done and passed (green) |
 | `4/5 passed` (red) | a check failed; hover the line to see which |
 | `testing: …` (blue) | the checks are running |
-| `Wiping 37 % · ~1 h 6 min left` | the drives are being wiped |
+| `Wiping 37 % - ~1 h 6 min left` | the drives are being wiped |
 | `wiped` / `WIPE FAILED` / `WIPE STOPPED` | result of the last wipe |
-| `offline, lost during stress test` | the connection broke during a check — often a sign of overheating or a crash |
+| `Connection lost during stress test` | the connection broke during a check — often a sign of overheating or a crash |
 
 Select several laptops with Ctrl or Shift to send a command to all of them.
 
 ### Information
 
 The Information tab shows the device and its hardware. Rows with an arrow open on click: the model's product number and BIOS, CPU name and threads, each RAM module, battery details, each drive, and, while the laptop is connected, its IP address and client version under **Status**. Hover any value and click **Copy** to copy it; **Copy all** copies everything as text, **Copy JSON** the raw data.
+
+**Labdoo's minimum requirements** are checked per value. If one is not met, a yellow ⚠ with the reason appears below it; there is no overall verdict, you decide.
+
+- **CPU:** at least two cores and 64-bit (the Labdoo system is 64-bit only).
+- **RAM:** at least 3 GB, better 4 GB.
+- **Storage:** at least 120 GB internal.
+- **Manufacturing year:** at most 12 years old, and sold with Windows 8 or newer. Laptops sold with Windows 8 or later carry the Windows key in the firmware; a Windows 7 key there means the laptop is older.
+
+The **manufacturing year** comes from the production date of the built-in display panel. A panel date before the CPU came out is impossible and is skipped; then the battery's production date is used, if the battery reports one. Without either, the year the CPU came out is shown as "2016 or later", and only as a last resort the BIOS date (BIOS updates make it newer). Open the row to see all dates.
+
+**Personal notes** below the tabs are for your own notes on the laptop. They are saved automatically, only on this computer, and are never sent to labdoo.org or put into the Labdoo form. The CSV export includes them.
 
 Under **Battery** you find the battery's **design voltage** and the **highest voltage measured** since the laptop started (it rises while the battery charges). The higher of the two is shown in bold and goes into the Labdoo form.
 
@@ -110,11 +121,14 @@ Under **Battery** you find the battery's **design voltage** and the **highest vo
 
 Each test has a check mark, a red X, or a dash when it does not apply. Click a test for its details.
 
-- **Drives:** the SMART health of every internal drive (power-on hours, reallocated sectors, wear on SSDs). The boot stick is left out.
-- **Battery:** passes only once its charge is seen rising on AC or falling on battery. Until then it shows a yellow **?**; a full battery needs the charger unplugged for a few minutes. It fails when the laptop reports it as defect, below 10 Wh capacity, under 30 minutes estimated runtime, or with no charge increase after 5 minutes on AC. Unplugging also gives a measured runtime instead of an estimate.
+The tests run once when a laptop connects for the first time. When a laptop the list has tested before starts again (for example after the wipe), it only reads its information; **Re-run checks** runs the tests again.
+
+- **Drives:** every internal drive runs its short SMART self-test (1-2 minutes, while the other checks go on), and its SMART values are read. The boot stick is left out. The test fails when SMART or the self-test fails, the drive reports a critical condition or an SSD has used up its rated life. It warns at reallocated, unreadable or uncorrectable sectors, media errors, trouble spinning up, 90 % of an SSD's rated life used, 10 or more errors in the drive's error log, or 50 or more transfer errors (connector or cable). After a wipe the drive is judged again: SMART is read once more, I/O errors during the wipe and unreadable sectors left after it fail the drive, new reallocated sectors and an average speed under 20 MB/s (5 MB/s on eMMC) give a warning.
+- **Battery:** passes only once its charge is seen rising on AC or falling on battery. Until then it shows a yellow **?**; a full battery needs the charger unplugged for a few minutes. It fails when the laptop reports it as defect, below 20 % of its original capacity (Labdoo's limit for replacing it), below 10 Wh capacity, under 30 minutes estimated runtime, or with no charge increase after 5 minutes on AC. Unplugging also gives a measured runtime instead of an estimate.
 - **Wi-Fi:** the laptop connected or found networks.
 - **Bluetooth:** the adapter switches on (the details show how many devices nearby it saw). Does not count when the laptop has no Bluetooth; fails when hardware is there but has no driver or is switched off.
-- **Stress test:** 3 minutes of full CPU load; fails when the CPU overheats.
+- **Stress test:** 1 minute of full CPU load, as in Labdoo's Labtix. Up to 75 °C is fine, above that it shows a warning; at 80 °C the test stops and fails: clean the fan or renew the thermal paste.
+- **Speakers** (optional, does not count): click **Play sound**. The laptop plays a short chime at 35 % volume, first on the left, then on the right speaker. Then click **Audible** or **Not audible**.
 
 ## Wipe the drives
 
@@ -123,9 +137,9 @@ Select one or more connected laptops and click **Wipe drives…**.
 ![Wipe dialog](manual/wipe-dialog.png)
 
 - The dialog lists every drive that will be wiped. The USB stick is never touched, and a laptop refuses to wipe when it cannot tell which drive it started from.
-- **Passes / Write:** by default every drive is overwritten twice with random data. More passes take longer; one pass is enough for modern drives.
+- **Passes / Write:** by default every drive is overwritten 3 times with random data, as Labdoo's Labtix does. More passes take longer.
 - **Finish with a pass of zeros:** the drive ends up blank.
-- **Use the drive's built-in erase on SSDs:** uses the SSD's own erase command, which also reaches areas overwriting cannot. Faster and more thorough on SSDs; drives without it are overwritten instead. A laptop may go to sleep for a few seconds to unlock its SSD.
+- **Use the drive's built-in erase on SSDs:** only shown when a selected laptop has an SSD. Uses the SSD's own erase command, which also reaches areas overwriting cannot. Faster and more thorough on SSDs; drives without it are overwritten instead. A laptop may go to sleep for a few seconds to unlock its SSD; some restart instead.
 - **Shut down after the wipe:** switches the laptop off when it is done and everything went well.
 - Type `SHRED` to confirm. This cannot be undone.
 
@@ -145,9 +159,9 @@ After the wipe, the result per drive is under **Wipe** in the Information tab, a
 
   ![Command log with output](manual/command-log.png)
 
-- **Re-run checks** runs all hardware checks again, for example after plugging in a charger.
+- **Re-run checks** runs all hardware checks and tests again, for example after plugging in a charger.
 - **Reboot** / **Shut down** restart or switch off the laptops.
-- **Delete record** removes the laptops from the list (a connected laptop reappears with its next report).
+- **Delete record** (or the Del key in the list) removes the laptops from the list (a connected laptop reappears with its next report). The question before it has a **Don't ask again** box; turn it back on in **Settings → Ask before deleting records**.
 - **File → Export CSV…** saves all laptops as a table for Excel or LibreOffice.
 
 ## Fill the Labdoo form with the Firefox extension
@@ -185,10 +199,11 @@ The language of the extension can be chosen at the top of this page.
 At the first start the server asks whether to load information from labdoo.org; later you change it in **Settings → Load information from labdoo.org** (off unless you said yes). The server then loads the Labdoo data right away, and the list shows each laptop's **Labdoo ID** (without the leading zeros) and its **Labdoo status** (S0, S1, …). A laptop without an ID shows "untagged". When the setting is off, the server never connects to labdoo.org, and the Labdoo columns, buttons and details are hidden.
 
 - **In the details**, the Information tab has a Labdoo section with the ID (all 9 digits, e.g. `000067212`) and the full status name. **View on Labdoo website** opens the laptop's page. Double-clicking a laptop in the list does the same. A laptop without an ID shows **Tag on labdoo.org** instead (see [Firefox extension](#use)).
-- **Update Labdoo data** loads the list of all dootronics from platform.labdoo.org (about 6 MB) and fills in the ID and status of every laptop whose serial number is on it. When a serial number belongs to several dootronics (entered twice), nothing is guessed: the message lists them, and you set the right one with **Import from Labdoo…**. The list is kept, so a laptop that connects later gets its ID right away.
+- **Update Labdoo data** loads the list of all dootronics from platform.labdoo.org (about 6 MB) and fills in the ID and status of every laptop whose serial number is on it. When a serial number belongs to several dootronics (entered twice), nothing is guessed: the message lists them, and you set the right one with **Import from Labdoo…**. The list is kept, so a laptop that connects later gets its ID right away. While the setting is on, this also happens at every start of the server, in the background; the result shows in the status bar.
 - **Import from Labdoo…** adds laptops from labdoo.org with only their serial number, model, Labdoo ID and status. They stay grey until the laptop itself connects. A laptop that is already in the list gets the ID and status. Two ways:
   - **Labdoo IDs:** type or paste one or more IDs (separated by spaces, commas or new lines; links to a dootronic's page work too).
-  - **All of a user:** enter a user ID (the number in the link to the profile, e.g. 7575) and click **Load**. The list shows that user's dootronics, newest first; the ones already in the server are grey. Select with click, Shift+click (range) and Ctrl+click (single ones), or with **Select all**, **All newer than this** and **All older than this** (from the clicked row, by Labdoo ID). Then click **Import**. The user ID is remembered.
+  - **All of a user:** enter a user ID (the number in the link to the profile, e.g. 0001) and click **Load**. The list shows that user's dootronics, newest first; the ones already in the server are grey. Select with click, Shift+click (range) and Ctrl+click (single ones), or with **Select all**, **All newer than this** and **All older than this** (from the clicked row, by Labdoo ID). Then click **Import**. The user ID is remembered.
+- **Print labels…** opens Labdoo's label page in the browser with the three labels (device, power adapter, battery compartment) of every selected laptop on one page; print them from there. Laptops without a Labdoo ID are skipped. With no laptop selected, a list of all laptops with a Labdoo ID opens; select them the same way as in the import (Shift+click, Ctrl+click, **Select all**, **All newer than this**, **All older than this**) and click **Print labels**. More than 100 laptops open on several pages.
 - **Firefox extension:** after you fill the form with the extension and save it on the website, the new Labdoo ID is stored with the laptop in the server.
 
 ## Settings, data and versions

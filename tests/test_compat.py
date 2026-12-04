@@ -100,7 +100,7 @@ def test_german_status_and_info():
         assert i18n.set_language("de") == "de"
         r = copy.deepcopy(SAMPLE)
         st = present.status(_dev(r), True, 0.5, 600)
-        assert st["text"].startswith("Löscht 50 % · noch ~10 min") or "bestanden" in st["text"]
+        assert st["text"].startswith("Löscht 50 % - noch ~10 min") or "bestanden" in st["text"]
         rows = {x["label"]: x for _s, rs in present.info_sections(_dev(r), True) for x in rs}
         assert "Seriennummer" in rows and "Baujahr" in rows
         assert "(7. Generation)" in rows["CPU"]["value"]

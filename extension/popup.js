@@ -106,7 +106,7 @@ function render() {
     const r2 = document.createElement("div");
     r2.className = "row2";
     r2.append(text("span", "", d.serial));
-    r2.append(text("span", "", [d.tests && lrtkT("{tests} passed", { tests: d.tests }), d.added].filter(Boolean).join(" · ")));
+    r2.append(text("span", "", [d.tests && lrtkT("{tests} passed", { tests: d.tests }), d.added].filter(Boolean).join(" - ")));
     li.append(r1, r2);
     if (!onForm) li.classList.add("busy");
     li.onclick = () => fill(d);

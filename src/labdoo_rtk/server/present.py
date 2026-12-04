@@ -7,7 +7,7 @@ import re
 import time
 
 from .. import __version__
-from ..common import batteryeval, fmt
+from ..common import age, batteryeval, fmt
 from ..common import version as versions
 from . import labdoo
 from .i18n import _, language
@@ -73,12 +73,93 @@ def _pairs(items):
     return out
 
 
-def row(label, value, children=None):
+def row(label, value, children=None, warning=None):
     """One line in the information tab. children are (label, value) pairs
     shown when the row is expanded; a third element {"bold": True}
-    highlights the value."""
+    highlights the value. warning: short text shown below the row with a
+    yellow warning sign (Labdoo minimum requirements)."""
     kids = _pairs(children)
-    return {"label": label, "value": None if value in (None, "") else str(value), "children": kids}
+    warnings = [w for w in (warning if isinstance(warning, (list, tuple)) else [warning]) if w]
+    return {"label": label, "value": None if value in (None, "") else str(value), "children": kids, "warnings": warnings}
+
+
+# ---------------------------------------------------------------- Labdoo minimum requirements
+# From the Labdoo FAQ and the Labtix guide: at least 3 GB RAM (4 GB better),
+# at least 120 GB disk, at most 12 years old, sold with Windows 8 or newer,
+# 64-bit and more than one core (the Labdoo system is 64-bit only).
+
+MIN_RAM_MB = 2800  # 3 GB, with what the firmware reserves
+MIN_DISK_BYTES = 120 * 10 ** 9
+MAX_AGE_YEARS = 12
+
+
+def manufacture_info(r):
+    """(year, basis, sources) from a report, also for reports of older
+    clients (the CPU launch year is worked out here)."""
+    y = r.get("manufacture_year") or {}
+    sources = dict(y.get("sources") or {})
+    cpu_model = (r.get("cpu") or {}).get("model")
+    cpu_year = age.cpu_launch_year(cpu_model)
+    if cpu_year:
+        sources["cpu"] = cpu_year
+    year, basis, _low = age.estimate(sources, cpu_model)
+    return year, basis, sources
+
+
+def requirement_warnings(r, now_year=None):
+    """{row key: warning text} for values below Labdoo's minimum."""
+    now_year = now_year or time.localtime().tm_year
+    out = {}
+    cpu = r.get("cpu") or {}
+    if cpu.get("cores") == 1:
+        out["cpu"] = _("Single-core CPU: too old for Labdoo")
+    elif cpu.get("flags_64bit") is False:
+        out["cpu"] = _("32-bit CPU: the Labdoo system needs 64-bit")
+    mb = (r.get("memory") or {}).get("installed_mb")
+    if isinstance(mb, (int, float)) and mb < MIN_RAM_MB:
+        out["ram"] = _("Less than 3 GB: Labdoo needs at least 3 GB, better 4 GB")
+    st = r.get("storage") or {}
+    total = st.get("internal_total_bytes")
+    if st.get("disks") is not None and not internal_disks(r):
+        out["storage"] = _("No internal drive")
+    elif isinstance(total, (int, float)) and total < MIN_DISK_BYTES:
+        out["storage"] = _("Smaller than 120 GB: Labdoo needs at least 120 GB")
+    year, basis, _s = manufacture_info(r)
+    if year and now_year - year > MAX_AGE_YEARS:
+        out["year"] = _("About {n} years old: Labdoo takes laptops up to 12 years", n=now_year - year)
+    if (r.get("manufacture_year") or {}).get("windows_license") == "SLIC":
+        out["windows"] = _("Sold with Windows 7 or older: Labdoo takes laptops sold with Windows 8 or newer")
+    return out
+
+
+BASIS_TEXT = {
+    "panel_edid": "display panel",
+    "battery": "battery",
+    "cpu": "CPU launch, earliest possible",
+    "bios_date": "BIOS date, rough",
+}
+
+
+def year_row(r, warning=None):
+    year, basis, sources = manufacture_info(r)
+    value = None
+    if year:
+        value = _("{year} or later", year=year) if basis == "cpu" else str(year)
+    week = sources.get("panel_week")
+    lic = (r.get("manufacture_year") or {}).get("windows_license")
+    return row(
+        _("Manufacturing year"),
+        value,
+        [
+            (_("Based on"), _(BASIS_TEXT[basis]) if basis in BASIS_TEXT else None),
+            (_("Display panel made"), _join(sources.get("panel_edid"), _("week {n}", n=week) if week else None, sep=", ")),
+            (_("Battery made"), sources.get("battery")),
+            (_("CPU launched"), sources.get("cpu")),
+            (_("BIOS date"), sources.get("bios_date")),
+            (_("Original Windows"), {"MSDM": _("Windows 8 or newer"), "SLIC": _("Windows 7 or older")}.get(lic)),
+        ],
+        warning,
+    )
 
 
 def present_batteries(report):
@@ -117,6 +198,139 @@ def _missing(dev, online, name, waiting=None):
     return MISSING, _("not run")
 
 
+# Drive limits
+WEAR_WARN = 90  # % of the rated write endurance used
+WEAR_FAIL = 100
+ERROR_LOG_WARN = 10  # errors in the drive's own error log (SATA)
+CRC_WARN = 50  # transfer errors: connector or cable
+SLOW_MB_S = 20  # average write speed while wiping; eMMC: SLOW_MB_S_EMMC
+SLOW_MB_S_EMMC = 5
+WEAR_ATTRIBUTE = re.compile(r"Wear_Leveling|Life_Left|Wearout|Lifetime_Remain|Remaining_Lifetime", re.I)
+
+
+def _num(x):
+    return x if isinstance(x, (int, float)) and not isinstance(x, bool) else None
+
+
+def wear_used(s):
+    """% of the rated endurance used: the standard value (NVMe, SATA device
+    statistics) or, for older reports, 100 minus a vendor's life-left attribute."""
+    used = _num(s.get("percentage_used"))
+    if used is not None:
+        return used
+    a = s.get("wear_attribute") or {}
+    norm = _num(a.get("normalized"))
+    if norm is not None and 0 <= norm <= 100 and WEAR_ATTRIBUTE.search(a.get("name") or ""):
+        return 100 - norm
+    return None
+
+
+def _same_disk(d, rec):
+    if d.get("serial") and rec.get("serial"):
+        return d["serial"] == rec["serial"]
+    return (d.get("name") or None) == (rec.get("disk") or rec.get("name"))
+
+
+def _record_for(d, records):
+    return next((x for x in records or [] if isinstance(x, dict) and _same_disk(d, x)), None)
+
+
+def drive_findings(d, selftest=None, wipe=None):
+    """Problems of one drive as [(state, text)]: SMART before and after the
+    wipe, the self-test and the wipe itself."""
+    out = []
+    before = d.get("smart") or {}
+    after = (wipe or {}).get("smart_after") or {}
+    cur = after if after.get("available") else before
+    if not before.get("available") and not after.get("available"):
+        return [(WARN, _("SMART not available"))]
+    if before.get("passed") is False or before.get("verdict") == "FAILED" or after.get("passed") is False:
+        out.append((FAIL, _("SMART health check failed")))
+    crit = _num(cur.get("critical_warning")) or 0
+    if crit & 0x0D:  # spare used up, reliability degraded, read-only
+        out.append((FAIL, _("the drive reports a critical condition")))
+    elif crit:
+        out.append((WARN, _("the drive reports a warning")))
+    if (selftest or {}).get("result") == "failed":
+        out.append((FAIL, _("self-test failed")))
+
+    io = _num((wipe or {}).get("io_errors")) or 0
+    if io:
+        out.append((FAIL, _("{n} I/O errors during the wipe", n=io)))
+
+    pending = _num(cur.get("pending_sectors")) or 0
+    if pending and after.get("available"):
+        out.append((FAIL, _("{n} unreadable sectors left after the wipe", n=pending)))
+    elif pending:
+        out.append((WARN, _("{n} unreadable sectors", n=pending)))
+    realloc = _num(cur.get("reallocated_sectors")) or 0
+    grown = realloc - (_num(before.get("reallocated_sectors")) or 0) if after.get("available") else 0
+    if realloc and grown > 0:
+        out.append((WARN, _("{n} reallocated sectors, {new} new during the wipe", n=realloc, new=grown)))
+    elif realloc:
+        out.append((WARN, _("{n} reallocated sectors", n=realloc)))
+    unc = max(_num(cur.get("offline_uncorrectable")) or 0, _num(cur.get("reported_uncorrectable")) or 0)
+    if unc:
+        out.append((WARN, _("{n} uncorrectable errors", n=unc)))
+    media = _num(cur.get("media_errors")) or 0
+    if media:
+        out.append((WARN, _("{n} media errors", n=media)))
+    if _num(cur.get("spin_retries")):
+        out.append((WARN, _("trouble spinning up ({n} retries)", n=cur["spin_retries"])))
+    if (_num(cur.get("crc_errors")) or 0) >= CRC_WARN:
+        out.append((WARN, _("{n} transfer errors (connector or cable)", n=cur["crc_errors"])))
+    if (_num(cur.get("error_log_count")) or 0) >= ERROR_LOG_WARN:
+        out.append((WARN, _("{n} errors in the drive's error log", n=cur["error_log_count"])))
+    failed_attrs = list(cur.get("failed_attributes") or [])
+    for w in cur.get("warnings") or []:  # older clients
+        m = re.match(r"attribute (\d+) failed", str(w))
+        if m and int(m.group(1)) not in failed_attrs:
+            failed_attrs.append(int(m.group(1)))
+    for a in failed_attrs:
+        out.append((WARN, _("SMART attribute {n} below its limit", n=a)))
+
+    used = wear_used(cur)
+    if used is not None and used >= WEAR_FAIL:
+        out.append((FAIL, _("worn out, {n} % of its rated life used", n=f"{used:g}")))
+    elif used is not None and used >= WEAR_WARN:
+        out.append((WARN, _("{n} % of its rated life used", n=f"{used:g}")))
+
+    speed = _num((wipe or {}).get("mb_per_s"))
+    limit = SLOW_MB_S_EMMC if d.get("type") == "eMMC" else SLOW_MB_S
+    if speed is not None and speed < limit:
+        out.append((WARN, _("very slow: {v} MB/s while wiping", v=f"{speed:g}")))
+    return out
+
+
+def _selftest_text(result):
+    return {
+        "passed": _("passed"),
+        "aborted": _("interrupted"),
+        "timeout": _("not finished"),
+        "unsupported": _("not supported by the drive"),
+    }.get(result, result)
+
+
+def _selftest_value(st, rec, running):
+    if rec:
+        if rec.get("result") == "failed":
+            return _join(_("failed"), f"({rec['text']})" if rec.get("text") else None)
+        return _selftest_text(rec.get("result"))
+    if st.get("running"):
+        return _("running") if running else _("not finished")
+    return None
+
+
+def _before_after(before, after, after_known):
+    """'5' or '7 (5 before the wipe)'."""
+    now = after if after_known else before
+    if now is None:
+        return None
+    if after_known and before is not None and before != after:
+        return _("{n} ({m} before the wipe)", n=now, m=before)
+    return now
+
+
 def _drives_test(dev, online):
     r = dev.get("report") or {}
     name = _("Drives")
@@ -129,38 +343,59 @@ def _drives_test(dev, online):
     disks = internal_disks(r)
     if not disks:
         return _test("drives", name, FAIL, _("no internal drive found"))
+    selftest = r.get("drive_selftest") if isinstance(r.get("drive_selftest"), dict) else {}
+    running = bool(selftest.get("running")) and online and (dev.get("stage") or "connected") in RUNNING_STAGES
+    shred = r.get("shred") if isinstance(r.get("shred"), dict) else {}
     details = []
-    worst = PASS
-    bad = []
+    found = []
     for d in disks:
         s = d.get("smart") or {}
-        v = s.get("verdict") or "unavailable"
+        rec = _record_for(d, selftest.get("disks"))
+        wipe = _record_for(d, shred.get("disks"))
+        after = (wipe or {}).get("smart_after") or {}
+        known = bool(after.get("available"))
+        cur = after if known else s
         n = d.get("name") or _("disk")
+        problems = drive_findings(d, rec, wipe)
+        found += [(state, f"{n}: {text}") for state, text in problems]
+        health = s.get("passed") if s.get("available") else None
+        if known:
+            health = health is not False and after.get("passed") is not False
         details += [
             (n, _join(d.get("size"), d.get("type"), d.get("model"))),
-            (f"{n} SMART", v),
+            (f"{n} SMART", {True: "OK", False: _("FAILED")}.get(health, _("not available"))),
+            (_("{n} self-test", n=n), _selftest_value(selftest, rec, running)),
             (_("{n} serial", n=n), d.get("serial")),
-            (_("{n} power-on hours", n=n), s.get("power_on_hours")),
-            (_("{n} power cycles", n=n), s.get("power_cycles")),
-            (_("{n} temperature", n=n), _v(s.get("temperature_c"), " °C")),
-            (_("{n} reallocated sectors", n=n), s.get("reallocated_sectors")),
-            (_("{n} pending sectors", n=n), s.get("pending_sectors")),
-            (_("{n} uncorrectable", n=n), s.get("offline_uncorrectable") or s.get("reported_uncorrectable")),
-            (_("{n} media errors", n=n), s.get("media_errors")),
-            (_("{n} wear used", n=n), _v(s.get("percentage_used"), " %")),
-            (_("{n} spare left", n=n), _v(s.get("available_spare"), " %")),
-            (_("{n} warnings", n=n), "; ".join(s.get("warnings") or []) or None),
+            (_("{n} power-on hours", n=n), cur.get("power_on_hours")),
+            (_("{n} power cycles", n=n), cur.get("power_cycles")),
+            (_("{n} temperature", n=n), _v(cur.get("temperature_c"), " °C")),
+            (_("{n} reallocated sectors", n=n), _before_after(s.get("reallocated_sectors"), after.get("reallocated_sectors"), known)),
+            (_("{n} pending sectors", n=n), _before_after(s.get("pending_sectors"), after.get("pending_sectors"), known)),
+            (_("{n} uncorrectable", n=n), cur.get("offline_uncorrectable") or cur.get("reported_uncorrectable")),
+            (_("{n} media errors", n=n), cur.get("media_errors")),
+            (_("{n} error log", n=n), cur.get("error_log_count")),
+            (_("{n} transfer errors", n=n), cur.get("crc_errors") or None),
+            (_("{n} wear used", n=n), _v(wear_used(cur), " %")),
+            (_("{n} spare left", n=n), _v(cur.get("available_spare"), " %")),
+            (_("{n} wipe speed", n=n), _v((wipe or {}).get("mb_per_s"), " MB/s")),
+            (_("{n} I/O errors during the wipe", n=n), (wipe or {}).get("io_errors") or None),
+            (_("{n} problems", n=n), "; ".join(text for _s, text in problems) or None),
             (_("{n} notes", n=n), s.get("error") or "; ".join(s.get("messages") or []) or None),
         ]
-        if v == "FAILED":
-            worst = FAIL
-            bad.append(f"{n} SMART FAILED")
-        elif v != "OK":
-            worst = WARN if worst != FAIL else worst
-            bad.append(f"{n} SMART {v}")
-    count = _("{n} drives OK", n=len(disks)) if len(disks) > 1 else _("1 drive OK")
-    summary = count if worst == PASS else ", ".join(bad)
+    worst = FAIL if any(x == FAIL for x, _t in found) else WARN if found else PASS
+    if worst != PASS:
+        summary = ", ".join(text for x, text in found if x == worst)
+    elif running:
+        return _test("drives", name, RUNNING, _("self-test running"), details)
+    else:
+        summary = _("{n} drives OK", n=len(disks)) if len(disks) > 1 else _("1 drive OK")
     return _test("drives", name, worst, summary, details)
+
+
+def tested_before(dev):
+    """The laptop went through the tests already (a new boot then skips them)."""
+    r = (dev or {}).get("report") or {}
+    return bool(r.get("checks_done") or r.get("stress"))
 
 
 def battery_voltages(b):
@@ -194,6 +429,7 @@ def battery_reason(text):
         (r"very low capacity \((.+) Wh\)", "very low capacity ({v} Wh)"),
         (r"does not charge \(no increase in (.+) min on AC\)", "does not charge (no increase in {v} min on AC)"),
         (r"estimated runtime only (.+) min", "estimated runtime only {v} min"),
+        (r"only (.+) % of its original capacity left", "only {v} % of its original capacity left"),
     ):
         m = re.fullmatch(pattern, text)
         if m:
@@ -312,6 +548,12 @@ def _bluetooth_test(dev, online):
     return _test("bluetooth", "Bluetooth", state, bt.get("detail") or "", details)
 
 
+# Labdoo's Labtix guide: up to 75 °C under full load is acceptable, at 80 °C
+# its stress test stops and the cooling needs work
+STRESS_WARN_C = 75
+STRESS_STOP_C = 80
+
+
 def _stress_test(dev, online):
     r = dev.get("report") or {}
     name = _("Stress test")
@@ -335,6 +577,7 @@ def _stress_test(dev, online):
         (_("Worker processes"), s.get("workers")),
     ]
     verdict = s.get("verdict") or ""
+    peak = s.get("max_temp_c")
     if s.get("error") or s.get("passed") is False:
         state = FAIL
     elif verdict.startswith("WARNING"):
@@ -342,8 +585,16 @@ def _stress_test(dev, online):
     else:
         state = PASS
     summary = verdict or s.get("error") or ""
-    if state == PASS and s.get("max_temp_c") is not None:
-        summary = _("OK, max {t} °C", t=f"{s['max_temp_c']:g}")
+    # Labdoo's limits, also for older clients that stopped at 95 °C
+    if isinstance(peak, (int, float)):
+        if peak >= STRESS_STOP_C and state != FAIL:
+            state = FAIL
+            summary = _("{t} °C under load: the cooling needs cleaning or new thermal paste (limit {limit} °C)", t=f"{peak:g}", limit=f"{STRESS_STOP_C:g}")
+        elif peak > STRESS_WARN_C and state == PASS:
+            state = WARN
+            summary = _("{t} °C under load, more than {limit} °C", t=f"{peak:g}", limit=f"{STRESS_WARN_C:g}")
+    if state == PASS and peak is not None:
+        summary = _("OK, max {t} °C", t=f"{peak:g}")
     return _test("stress", name, state, summary, details)
 
 
@@ -356,6 +607,27 @@ def tests(dev, online):
         _bluetooth_test(dev, online),
         _stress_test(dev, online),
     ]
+
+
+def speaker_test(dev, online=False):
+    """Checked by hand: the client plays a sound, the user says whether it
+    was audible. Optional, not counted in the test score."""
+    m = (dev.get("manual") or {}).get("speakers") or {}
+    result = m.get("result")
+    if result == "ok":
+        state, summary = PASS, _("Audible")
+    elif result == "fail":
+        state, summary = FAIL, _("Not audible")
+    else:
+        state, summary = MISSING, _("Optional: play a sound and say whether it was audible")
+    t = _test("speakers", _("Speakers"), state, summary, [(_("Checked on"), fmt_time(m.get("time")))])
+    t["optional"] = True
+    return t
+
+
+def optional_tests(dev, online=False):
+    """Tests that are shown but do not count."""
+    return [speaker_test(dev, online)]
 
 
 def test_counts(results):
@@ -401,6 +673,15 @@ STAGE_TEXT = {
 }
 
 
+def status_text_with_online(dev, online, progress=None):
+    """Status text for the details and copied text, where no dot shows
+    whether the laptop is online."""
+    text = status(dev, online, progress)["text"]
+    if not online and (dev.get("last_seen") or dev.get("report")):
+        text = _("offline") + " - " + text
+    return text
+
+
 def status(dev, online, progress=None, eta=None):
     """Values for the status column: text, overall state, shred progress."""
     results = tests(dev, online)
@@ -417,22 +698,23 @@ def status(dev, online, progress=None, eta=None):
         text = _("Wiping {pct} %", pct=f"{pct * 100:.0f}") if pct is not None else _("Wiping")
         left = fmt.fmt_duration(eta)
         if left:
-            text += " · " + _("{t} left", t=left)
-        text += f" · {score}"
+            text += " - " + _("{t} left", t=left)
+        text += f" - {score}"
     elif not online:
-        text = _("offline")
+        # online or not shows as the dot in the list
+        text = score
         if dev.get("lost_during"):
-            text = _("OFFLINE, lost during {stage}", stage=_(STAGE_TEXT.get(dev["lost_during"], dev["lost_during"])))
-        text += f" · {score}"
+            lost = _("Connection lost during {stage}", stage=_(STAGE_TEXT.get(dev["lost_during"], dev["lost_during"])))
+            text = f"{lost} - {score}"
     elif stage in ("collecting", "stress_test"):
         detail = dev.get("stage_detail") or ""
-        text = f"{_(STAGE_TEXT[stage])}{': ' + detail if detail else ''} · {score}"
+        text = f"{_(STAGE_TEXT[stage])}{': ' + detail if detail else ''} - {score}"
     elif stage == "shutting_down":
         text = _("shutting down")
     else:
         text = score
     if shred and not shredding:
-        text += " · " + wipe_text(shred, upper=True)
+        text += " - " + wipe_text(shred, upper=True)
     if failed or (shred and not shred.get("ok")) or dev.get("lost_during"):
         state = FAIL
     elif running or (online and stage in RUNNING_STAGES):
@@ -566,7 +848,7 @@ def info_sections(dev, online, progress=None, labdoo_on=False):
     cpu = r.get("cpu") or {}
     mem = r.get("memory") or {}
     gpu = r.get("gpu") or {}
-    year = r.get("manufacture_year") or {}
+    warn = requirement_warnings(r) if r else {}
 
     device = [
         row(_("Serial number"), dev["serial"]),
@@ -581,11 +863,11 @@ def info_sections(dev, online, progress=None, labdoo_on=False):
                 ("BIOS", _join(system.get("bios_version"), system.get("bios_date"))),
             ],
         ),
-        row(_("Manufacturing year"), year.get("estimate")),
+        year_row(r, [warn.get("year"), warn.get("windows")]),
         # IP address and client version only while the laptop is connected
         row(
             _("Status"),
-            status(dev, online, progress)["text"],
+            status_text_with_online(dev, online, progress),
             [(_("IP address"), dev.get("ip")), (_("Client version"), client_version_text(r.get("client_version")))]
             if online
             else None,
@@ -604,6 +886,7 @@ def info_sections(dev, online, progress=None, labdoo_on=False):
             "CPU",
             cpu_txt,
             [(_("Full name"), cpu.get("model")), (_("Threads"), cpu.get("threads")), ("64-bit", _yn(cpu.get("flags_64bit")))],
+            warn.get("cpu"),
         ),
         row(
             "RAM",
@@ -615,6 +898,7 @@ def info_sections(dev, online, progress=None, labdoo_on=False):
                 )
                 for i, m in enumerate(mem.get("modules") or [])
             ],
+            warn.get("ram"),
         ),
         row("GPU", _gpu_text(gpu)),
     ]
@@ -657,6 +941,7 @@ def info_sections(dev, online, progress=None, labdoo_on=False):
                 _("Storage"),
                 st.get("internal_total") or (_("none") if st.get("disks") is not None else None),
                 [(d.get("name") or _("disk"), _join(d.get("size"), d.get("type"), f"({d['model']})" if d.get("model") else None)) for d in internal_disks(r)],
+                warn.get("storage"),
             )
         )
 
@@ -664,7 +949,8 @@ def info_sections(dev, online, progress=None, labdoo_on=False):
     if labdoo_on:
         lid = dev.get("labdoo_id")
         code = dev.get("labdoo_status")
-        out.append(
+        out.insert(
+            0,
             (
                 "Labdoo",
                 [
@@ -710,9 +996,11 @@ def as_text(dev, online, labdoo_on=False):
             lines.append(f"{x['label']}: {x['value']}")
             for k, v, *_bold in x["children"]:
                 lines.append(f"  {k}: {v}")
+            for w in x.get("warnings") or []:
+                lines.append(f"  ! {w}")
         lines.append("")
     lines.append("[" + _("Tests") + "]")
-    for t in tests(dev, online):
+    for t in tests(dev, online) + optional_tests(dev, online):
         lines.append(f"{t['name']}: {_(STATE_MARK[t['state']])} - {t['summary']}")
         for k, v, *_bold in t["details"]:
             lines.append(f"  {k}: {v}")
@@ -749,10 +1037,12 @@ CSV_COLUMNS = [
     "wifi",
     "bluetooth",
     "stress",
+    "speakers",
     "wiped",
     "date_added",
     "labdoo_id",
     "labdoo_status",
+    "notes",
 ]
 
 
@@ -774,7 +1064,7 @@ def csv_row(dev):
         "serial": dev["serial"],
         "model": model(dev),
         "vendor": system.get("vendor"),
-        "year": (r.get("manufacture_year") or {}).get("estimate"),
+        "year": manufacture_info(r)[0],
         "cpu": cpu.get("model"),
         "cpu_ghz": cpu.get("max_ghz"),
         "cores": cpu.get("cores"),
@@ -792,8 +1082,10 @@ def csv_row(dev):
         "wifi": t("wifi"),
         "bluetooth": t("bluetooth"),
         "stress": t("stress"),
+        "speakers": {"ok": "OK", "fail": _("FAILED")}.get(((dev.get("manual") or {}).get("speakers") or {}).get("result"), ""),
         "wiped": (("OK" if shred.get("ok") else _("STOPPED") if shred.get("stopped") else _("FAILED")) + " " + (shred.get("finished_at") or "")) if shred else None,
         "date_added": fmt_time(dev.get("first_seen")),
         "labdoo_id": dev.get("labdoo_id") or "",
         "labdoo_status": dev.get("labdoo_status") or "",
+        "notes": dev.get("notes") or "",
     }

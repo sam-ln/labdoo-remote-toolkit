@@ -19,7 +19,7 @@ def validate(ssid, psk):
     return None
 
 
-def render(host, port, token, ssid, psk, stress_seconds=180):
+def render(host, port, token, ssid, psk, stress_seconds=60):
     cp = configparser.ConfigParser(interpolation=None)
     cp["server"] = {
         "host": host,
@@ -35,7 +35,7 @@ def render(host, port, token, ssid, psk, stress_seconds=180):
         "bluetooth_scan_seconds": "8",
         "assumed_load_watts": "10",
         "battery_update_interval": "60",
-        "critical_temp_c": "95",
+        "critical_temp_c": "80",
     }
     cp["shred"] = {"exclude_usb": "yes"}
     buf = io.StringIO()

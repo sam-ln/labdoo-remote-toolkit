@@ -19,9 +19,11 @@ def _safe(name, fn, *args, **kwargs):
         return {"error": f"{type(exc).__name__}: {exc}"}
 
 
-def run_all(cfg, serial_info, wifi_iface, set_stage, send_report):
+def run_all(cfg, serial_info, wifi_iface, set_stage, send_report, tests=True):
     """Collect everything. set_stage(stage, detail) and send_report(dict)
-    are called from this (worker) thread."""
+    are called from this (worker) thread. With tests=False only the
+    information is read: no drive self-test, Wi-Fi/Bluetooth or stress
+    test (the laptop was tested before)."""
     set_stage("collecting", "system information")
     serial, serial_source = serial_info
     model = _safe("model", system.model_info)
@@ -51,7 +53,11 @@ def run_all(cfg, serial_info, wifi_iface, set_stage, send_report):
                 model.get("product_version"),
             ),
             "manufacture_year": _safe(
-                "manufacture_year", system.manufacture_year, model.get("bios_date"), bat_year
+                "manufacture_year",
+                system.manufacture_year,
+                model.get("bios_date"),
+                bat_year,
+                cpu.get("model") if isinstance(cpu, dict) else None,
             ),
             "os": _safe("os", system.os_info),
             "network": _safe("network", system.network_identity),
@@ -59,7 +65,18 @@ def run_all(cfg, serial_info, wifi_iface, set_stage, send_report):
     )
 
     set_stage("collecting", "drives and SMART")
-    send_report({"storage": _safe("storage", storage.collect, cfg.shred_exclude_usb)})
+    st = _safe("storage", storage.collect, cfg.shred_exclude_usb)
+    send_report({"storage": st})
+
+    if not tests:
+        log.info("tested before: tests skipped (\"Re-run checks\" on the server runs them)")
+        set_stage("done", "information read, tested before")
+        return
+
+    # the drives test themselves while the other checks run
+    selftests = _safe("drive self-test", storage.start_selftests, storage.selftest_targets(st), log.info)
+    if isinstance(selftests, list) and selftests:
+        send_report({"drive_selftest": {"running": True}})
 
     set_stage("collecting", "Wi-Fi and Bluetooth")
     send_report(
@@ -82,4 +99,18 @@ def run_all(cfg, serial_info, wifi_iface, set_stage, send_report):
         # The battery state after load gives a better runtime figure if the
         # machine runs on battery
         send_report({"battery": _safe("battery", battery.collect, cfg.assumed_load_watts)})
+
+    if isinstance(selftests, list) and selftests:
+        set_stage("collecting", "drive self-test")
+        results = _safe(
+            "drive self-test",
+            storage.wait_selftests,
+            selftests,
+            lambda pct: set_stage("collecting", f"drive self-test {pct} %" if pct is not None else "drive self-test"),
+        )
+        if isinstance(results, list):
+            send_report({"drive_selftest": {"finished_at": time.strftime("%Y-%m-%d %H:%M:%S"), "disks": results}})
+        else:
+            send_report({"drive_selftest": results})
+    send_report({"checks_done": time.strftime("%Y-%m-%d %H:%M:%S")})
     set_stage("done", "all checks finished")

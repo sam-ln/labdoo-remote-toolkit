@@ -37,7 +37,7 @@ CLIENT_TGZ=$2
 OUT=$3
 CLIENT_INI=${4:-}
 WORK_DIR=${WORK_DIR:-$(pwd)/build/labtix}
-EXTRA_PKGS="bluez firmware-atheros nvme-cli hdparm smartmontools dmidecode pciutils iw rfkill wpasupplicant isc-dhcp-client"
+EXTRA_PKGS="bluez firmware-atheros nvme-cli hdparm smartmontools dmidecode pciutils iw rfkill wpasupplicant isc-dhcp-client alsa-utils"
 NAME=labdoo-rtk-client
 REPO=$(cd "$(dirname "$0")/../.." && pwd)
 

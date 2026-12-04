@@ -81,7 +81,10 @@ def test_present_dedicated_gpu_and_failures():
     assert results["bluetooth"]["state"] == present.NA
     assert results["stress"]["state"] == present.FAIL
     st = present.status(dev, False)
-    assert st["text"].startswith("OFFLINE, lost during stress test") and "2/4 passed" in st["text"]
+    assert st["text"].startswith("Connection lost during stress test") and "2/4 passed" in st["text"]
+    assert "offline" not in st["text"]
+    status_row = [x for x in dict(present.info_sections(dev, False))["Device"] if x["label"] == "Status"]
+    assert status_row and status_row[0]["value"].startswith("offline - Connection lost")
     assert st["state"] == present.FAIL
 
 
@@ -91,8 +94,8 @@ def test_status_running_and_wiping():
     assert st["state"] == present.RUNNING and st["text"].startswith("testing: drives and SMART")
     dev["stage"] = "shredding"
     st = present.status(dev, True, 0.42)
-    assert st["shredding"] and st["progress"] == 0.42 and st["text"].startswith("Wiping 42 % · ") and "passed" in st["text"]
-    assert present.status(dev, True, None)["text"].startswith("Wiping · ")
+    assert st["shredding"] and st["progress"] == 0.42 and st["text"].startswith("Wiping 42 % - ") and "passed" in st["text"]
+    assert present.status(dev, True, None)["text"].startswith("Wiping - ")
 
 
 def test_present_empty_report():
@@ -153,3 +156,189 @@ def test_checks_do_not_replace_the_wipe_stage(tmp_path):
     assert db.get("S")["stage"] == "shredding"
     be._dispatch("S", {"type": "stage", "stage": "shred_done", "detail": "all drives wiped"})
     assert be.stages["S"] == "shred_done" and "S" not in be.eta
+
+
+def test_stress_labdoo_limits():
+    import copy
+
+    from sample_report import SAMPLE
+
+    def state(peak, verdict="OK", passed=True):
+        r = copy.deepcopy(SAMPLE)
+        r["stress"].update(max_temp_c=peak, verdict=verdict, passed=passed)
+        return {t["key"]: t for t in present.tests({"serial": "X", "report": r}, False)}["stress"]
+
+    assert state(68)["state"] == present.PASS
+    assert state(75)["state"] == present.PASS
+    t = state(77)
+    assert t["state"] == present.WARN and "more than 75" in t["summary"]
+    # an older client with a 95 °C limit passed it; Labdoo stops at 80 °C
+    t = state(83)
+    assert t["state"] == present.FAIL and "limit 80" in t["summary"]
+
+
+def test_stress_client_limits(monkeypatch):
+    from labdoo_rtk.client.collectors import stress
+
+    assert stress.WARN_TEMP == 75 and stress.STOP_TEMP == 80
+    assert stress._verdict(None, ["high temperature 77 C (over 75 C)"], True).startswith("WARNING")
+
+
+def test_cpu_launch_year_and_age():
+    from labdoo_rtk.common import age
+
+    assert age.cpu_launch_year("Intel(R) Core(TM) i5-7300U CPU @ 2.60GHz") == 2016
+    assert age.cpu_launch_year("Intel(R) Core(TM) i5 CPU       M 520  @ 2.40GHz") == 2010
+    assert age.cpu_launch_year("Intel(R) Core(TM) i7-10510U CPU @ 1.80GHz") == 2019
+    assert age.cpu_launch_year("AMD Ryzen 5 3500U with Radeon Vega Mobile Gfx") == 2019
+    assert age.cpu_launch_year("Intel(R) Celeron(R) CPU  N2840  @ 2.16GHz") == 2013
+    assert age.cpu_launch_year("Intel(R) Core(TM)2 Duo CPU     T7500  @ 2.20GHz") == 2006
+    assert age.cpu_launch_year("Some unknown CPU") is None
+    cpu = "Intel(R) Core(TM) i5-7300U CPU @ 2.60GHz"
+    # the panel date is the best source
+    assert age.estimate({"panel_edid": 2017, "bios_date": 2022}, cpu) == (2017, "panel_edid", 2016)
+    # a panel date before the CPU existed is impossible: skipped
+    assert age.estimate({"panel_edid": 2009, "battery": 2018}, cpu)[:2] == (2018, "battery")
+    # only the BIOS date (updated in 2022): the CPU launch is a better bound
+    assert age.estimate({"bios_date": 2022}, cpu)[:2] == (2016, "cpu")
+    assert age.estimate({"bios_date": 2022}, None)[:2] == (2022, "bios_date")
+
+
+def test_requirement_warnings():
+    import copy
+
+    from sample_report import SAMPLE
+
+    r = copy.deepcopy(SAMPLE)
+    assert present.requirement_warnings(r, now_year=2026) == {}
+    r["memory"]["installed_mb"] = 2048
+    r["cpu"].update(cores=1)
+    r["storage"]["internal_total_bytes"] = 80 * 10 ** 9
+    r["manufacture_year"] = {"sources": {"panel_edid": 2010}, "windows_license": "SLIC"}
+    r["cpu"]["model"] = "Intel(R) Core(TM) i5 CPU M 520 @ 2.40GHz"
+    w = present.requirement_warnings(r, now_year=2026)
+    assert set(w) == {"ram", "cpu", "storage", "year", "windows"}
+    assert "16 years" in w["year"] and "3 GB" in w["ram"] and "120 GB" in w["storage"]
+    # shown below the rows, no overall verdict
+    rows = {x["label"]: x for x in dict(present.info_sections({"serial": "X", "report": r}, False))["Hardware"]}
+    assert rows["RAM"]["warnings"] == [w["ram"]] and rows["CPU"]["warnings"] == [w["cpu"]]
+    dev_rows = {x["label"]: x for x in dict(present.info_sections({"serial": "X", "report": r}, False))["Device"]}
+    assert len(dev_rows["Manufacturing year"]["warnings"]) == 2
+    r["cpu"].update(cores=2, flags_64bit=False)
+    assert "32-bit" in present.requirement_warnings(r)["cpu"]
+
+
+def test_speaker_test_is_optional(tmp_path):
+    db = Database(str(tmp_path / "d.sqlite3"))
+    db.touch("A1", "h", "10.0.0.5")
+    db.update_report("A1", copy.deepcopy(__import__("sample_report").SAMPLE))
+    before = present.test_counts(present.tests(db.get("A1"), True))
+    assert present.speaker_test(db.get("A1"))["state"] == present.MISSING
+    db.set_manual("A1", "speakers", {"result": "fail", "time": 1})
+    dev = db.get("A1")
+    assert present.speaker_test(dev)["state"] == present.FAIL
+    assert present.test_counts(present.tests(dev, True)) == before
+    assert present.status(dev, True)["state"] == present.status(dict(dev, manual={}), True)["state"]
+    assert present.csv_row(dev)["speakers"] == "FAILED"
+    assert "Speakers: FAILED - Not audible" in present.as_text(dev, True)
+    db.set_manual("A1", "speakers", None)
+    assert db.get("A1")["manual"] == {}
+
+
+def test_speaker_sound(tmp_path, monkeypatch):
+    import wave
+
+    from labdoo_rtk.client import sound
+
+    p = str(tmp_path / "l.wav")
+    sound.write_wav(p, "right")
+    w = wave.open(p)
+    assert w.getnchannels() == 2 and w.getframerate() == 44100 and 1.0 < w.getnframes() / 44100 < 2.5
+    calls = []
+    monkeypatch.setattr(sound, "which", lambda name: name in ("aplay", "amixer"))
+    monkeypatch.setattr(sound, "run", lambda cmd, timeout=0: calls.append(cmd) or (0, "", ""))
+    ok, err = sound.speaker_test(lambda t: None)
+    assert ok and err is None
+    assert ["amixer", "-q", "-M", "sset", "Master", "35%", "unmute"] in calls
+    played = [c for c in calls if c[0] == "aplay"]
+    assert [c[-1].endswith(s + ".wav") for c, s in zip(played, ("left", "right"))] == [True, True]
+
+
+def _drives(r, online=False, stage="done"):
+    t = {x["key"]: x for x in present.tests({"serial": "X", "report": r, "stage": stage}, online)}["drives"]
+    return t, {k: v for k, v, *_b in t["details"]}
+
+
+def test_drive_findings():
+    r = copy.deepcopy(SAMPLE)
+    s = r["storage"]["disks"][0]["smart"]
+    t, det = _drives(r)
+    assert t["state"] == present.PASS and det["nvme0n1 wear used"] == "7 %"
+    # SATA SSD of an older client: wear from the vendor attribute
+    del s["percentage_used"]
+    s["wear_attribute"] = {"id": 177, "name": "Wear_Leveling_Count", "normalized": 8}
+    t, _d = _drives(r)
+    assert t["state"] == present.WARN and t["summary"] == "nvme0n1: 92 % of its rated life used"
+    s["percentage_used"] = 100
+    assert _drives(r)[0]["state"] == present.FAIL
+    s["percentage_used"] = 3
+    s.update(error_log_count=12, crc_errors=60, spin_retries=0)
+    t, _d = _drives(r)
+    assert t["state"] == present.WARN and "12 errors in the drive's error log" in t["summary"]
+    assert "60 transfer errors" in t["summary"]
+    s.update(error_log_count=2, crc_errors=3)
+    assert _drives(r)[0]["state"] == present.PASS
+    # older client: attribute below its threshold
+    s["warnings"] = ["attribute 3 failed (past)"]
+    assert "SMART attribute 3 below its limit" in _drives(r)[0]["summary"]
+    s["warnings"] = []
+
+
+def test_drive_selftest_and_wipe():
+    r = copy.deepcopy(SAMPLE)
+    serial = r["storage"]["disks"][0].get("serial")
+    r["drive_selftest"] = {"running": True}
+    t, det = _drives(r, online=True, stage="collecting")
+    assert t["state"] == present.RUNNING and det["nvme0n1 self-test"] == "running"
+    t, det = _drives(r, online=False)
+    assert t["state"] == present.PASS and det["nvme0n1 self-test"] == "not finished"
+    r["drive_selftest"] = {"disks": [{"disk": "nvme0n1", "serial": serial, "result": "failed", "text": "Completed: read failure"}]}
+    t, det = _drives(r)
+    assert t["state"] == present.FAIL and t["summary"] == "nvme0n1: self-test failed"
+    assert det["nvme0n1 self-test"] == "failed (Completed: read failure)"
+    r["drive_selftest"]["disks"][0]["result"] = "unsupported"
+    assert _drives(r)[0]["state"] == present.PASS
+
+    # the wipe: slow, then I/O errors and new bad sectors
+    disk = {"disk": "nvme0n1", "serial": serial, "ok": True, "mb_per_s": 12.5, "io_errors": 0,
+            "smart_after": dict(r["storage"]["disks"][0]["smart"])}
+    r["shred"] = {"ok": True, "disks": [disk]}
+    t, det = _drives(r)
+    assert t["state"] == present.WARN and t["summary"] == "nvme0n1: very slow: 12.5 MB/s while wiping"
+    assert det["nvme0n1 wipe speed"] == "12.5 MB/s"
+    disk["mb_per_s"] = 180
+    r["storage"]["disks"][0]["smart"]["reallocated_sectors"] = 2
+    disk["smart_after"].update(reallocated_sectors=9, pending_sectors=0)
+    t, det = _drives(r)
+    assert t["summary"] == "nvme0n1: 9 reallocated sectors, 7 new during the wipe"
+    assert det["nvme0n1 reallocated sectors"] == "9 (2 before the wipe)"
+    disk["smart_after"]["pending_sectors"] = 4
+    disk["io_errors"] = 3
+    t, _d = _drives(r)
+    assert t["state"] == present.FAIL
+    assert t["summary"] == "nvme0n1: 3 I/O errors during the wipe, nvme0n1: 4 unreadable sectors left after the wipe"
+    disk["smart_after"]["passed"] = False
+    assert "SMART health check failed" in _drives(r)[0]["summary"]
+
+
+def test_tested_before_and_kept_results(tmp_path):
+    from labdoo_rtk.server.backend import Backend  # noqa: F401  (imports present)
+
+    assert not present.tested_before({"report": {"cpu": {}}})
+    assert present.tested_before({"report": {"checks_done": "2026-12-04 10:00:00"}})
+    assert present.tested_before({"report": dict(SAMPLE)})  # older client: stress result
+    db = Database(str(tmp_path / "d.sqlite3"))
+    db.touch("S1", "host", "10.0.0.5")
+    db.update_report("S1", {"stress": {"passed": True}, "wifi": {"working": True}, "checks_done": "x"})
+    r = db.update_report("S1", {"cpu": {"cores": 4}}, replace=True)
+    assert r["stress"] == {"passed": True} and r["wifi"] and r["checks_done"] == "x"

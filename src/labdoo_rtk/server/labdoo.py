@@ -81,6 +81,24 @@ def url(labdoo_id):
     return f"{BASE}/content/{normalize_id(labdoo_id)}"
 
 
+LABELS_PER_PAGE = 100  # keeps the link under ~2000 characters (Windows)
+
+
+def labels_urls(labdoo_ids, per_page=LABELS_PER_PAGE):
+    """Links to Labdoo's label page with the three labels of each ID. The
+    page takes the id parameter repeatedly, keeps the order and skips
+    unknown IDs; more than per_page IDs are split over several pages."""
+    ids = []
+    for lid in labdoo_ids:
+        lid = normalize_id(lid)
+        if lid not in ids:
+            ids.append(lid)
+    return [
+        f"{BASE}/content/tag-one-dooject?" + "&".join(f"id={i}" for i in ids[n:n + per_page])
+        for n in range(0, len(ids), per_page)
+    ]
+
+
 def status_name(code):
     """English name of a status code ('S1' -> 'Donated, ...'); translate with _()."""
     return STATUSES.get((code or "").upper())

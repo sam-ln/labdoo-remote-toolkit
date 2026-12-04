@@ -34,7 +34,9 @@ CREATE INDEX IF NOT EXISTS commands_serial ON commands(serial, ts);
 
 # Added later; older databases get them on start.
 # labdoo_model: model of a laptop imported from labdoo.org (no report yet)
-EXTRA_COLUMNS = ("labdoo_id TEXT", "labdoo_status TEXT", "labdoo_model TEXT")
+# notes: the user's personal notes, only stored here (never sent anywhere)
+# manual: results of checks done by hand, JSON ({"speakers": {"result": "ok", "time": ...}})
+EXTRA_COLUMNS = ("labdoo_id TEXT", "labdoo_status TEXT", "labdoo_model TEXT", "notes TEXT", "manual TEXT")
 
 
 def merge(dst, src):
@@ -74,6 +76,10 @@ class Database:
             d["report"] = json.loads(d["report"] or "{}")
         except ValueError:
             d["report"] = {}
+        try:
+            d["manual"] = json.loads(d.get("manual") or "{}")
+        except ValueError:
+            d["manual"] = {}
         return d
 
     # devices
@@ -116,7 +122,8 @@ class Database:
             new = dict(part) if replace else merge(current, part)
             # server-side records survive a full resend from the client
             if replace:
-                for key in ("shred", "incidents"):
+                # (and test results from an earlier boot when this one skipped the tests)
+                for key in ("shred", "incidents", "checks_done", "drive_selftest", "wifi", "bluetooth", "stress"):
                     if key in current and key not in new:
                         new[key] = current[key]
             self.conn.execute(
@@ -136,6 +143,28 @@ class Database:
                     "UPDATE devices SET labdoo_id=COALESCE(?, labdoo_id), labdoo_status=COALESCE(?, labdoo_status) WHERE serial=?",
                     (labdoo_id, status, serial),
                 )
+            self.conn.commit()
+
+    def set_manual(self, serial, key, value):
+        """Store (or with value None remove) the result of a check done by hand."""
+        with self.lock:
+            row = self.conn.execute("SELECT manual FROM devices WHERE serial=?", (serial,)).fetchone()
+            if row is None:
+                return
+            try:
+                manual = json.loads(row["manual"] or "{}")
+            except ValueError:
+                manual = {}
+            if value is None:
+                manual.pop(key, None)
+            else:
+                manual[key] = value
+            self.conn.execute("UPDATE devices SET manual=? WHERE serial=?", (json.dumps(manual) if manual else None, serial))
+            self.conn.commit()
+
+    def set_notes(self, serial, text):
+        with self.lock:
+            self.conn.execute("UPDATE devices SET notes=? WHERE serial=?", (text or None, serial))
             self.conn.commit()
 
     def import_device(self, serial, model, labdoo_id, status=None):
