@@ -15,6 +15,7 @@ import json
 import secrets
 import threading
 import time
+import urllib.parse
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 from ..common import discovery
@@ -57,6 +58,7 @@ class PhotoServer:
         self.addresses = addresses
         self.token = secrets.token_urlsafe(9)
         self.target = {}
+        self.target_id = 0  # counts changes of the laptop; the phone sends it with a picture
         self.result = None  # what happened to the last picture: {"ok": bool, "error": str, "time": ts}
         self.count = 0
         self.last_activity = time.monotonic()
@@ -91,9 +93,13 @@ class PhotoServer:
         return self.httpd is not None
 
     def set_target(self, target):
+        """The laptop in the form; the phone page shows it within seconds."""
+        new = {k: str(v or "") for k, v in (target or {}).items() if k in ("model", "serial", "labdoo_id")}
         with self.lock:
-            self.target = {k: str(v or "") for k, v in (target or {}).items() if k in ("model", "serial", "labdoo_id")}
-            self.result = None
+            if new != self.target:
+                self.target = new
+                self.target_id += 1
+                self.result = None
         self.touch()
 
     def set_result(self, ok, error=""):
@@ -110,7 +116,7 @@ class PhotoServer:
 
     def info(self):
         with self.lock:
-            return {"target": dict(self.target), "count": self.count, "result": self.result}
+            return {"target": dict(self.target), "target_id": self.target_id, "count": self.count, "result": self.result}
 
     def _watch_idle(self):
         while not self._stop.wait(self.check_seconds):
@@ -122,12 +128,16 @@ class PhotoServer:
 
     # ------------------------------------------------------------ requests
 
-    def receive(self, data):
-        """An uploaded picture. Returns (status, answer dict)."""
+    def receive(self, data, target_id=None):
+        """An uploaded picture. Returns (status, answer dict). target_id is
+        the laptop the phone showed; a picture for a laptop that is no
+        longer in the form is refused."""
         mime = image_type(data)
         if not mime:
             return 415, {"ok": False, "error": _("Only JPEG or PNG pictures")}
         with self.lock:
+            if target_id is not None and target_id != self.target_id:
+                return 409, {"ok": False, "error": _("The laptop on the computer has changed. Check the name above and try again.")}
             self.count += 1
             self.result = None
             target = dict(self.target)
@@ -143,6 +153,13 @@ class _Handler(BaseHTTPRequestHandler):
 
     def log_message(self, *args):
         pass  # stderr of the helper goes to the Firefox console
+
+    def _query_int(self, name):
+        query = urllib.parse.parse_qs(urllib.parse.urlsplit(self.path).query)
+        try:
+            return int(query[name][0])
+        except (KeyError, ValueError):
+            return None
 
     def _path(self):
         """The part after the token, or None for a wrong token."""
@@ -171,7 +188,8 @@ class _Handler(BaseHTTPRequestHandler):
             return self._send(404, "Not found", "text/plain")
         if sub == "":
             self.photos.touch()
-            return self._send(200, page(self.photos.info()["target"]), "text/html; charset=utf-8")
+            info = self.photos.info()
+            return self._send(200, page(info["target"], info["target_id"]), "text/html; charset=utf-8")
         if sub == "info":  # polled by an open page; does not keep the server running
             return self._json(200, self.photos.info())
         return self._send(404, "Not found", "text/plain")
@@ -187,20 +205,20 @@ class _Handler(BaseHTTPRequestHandler):
             return self._json(400, {"ok": False, "error": _("No picture received")})
         if n > MAX_BYTES:
             return self._json(413, {"ok": False, "error": _("The picture is too large")})
-        status, answer = self.photos.receive(self.rfile.read(n))
+        status, answer = self.photos.receive(self.rfile.read(n), self._query_int("t"))
         return self._json(status, answer)
 
 
 # ------------------------------------------------------------ the page
 
 
-def page(target):
+def page(target, target_id=0):
     texts = {
         "photo_of": _("Photo of"),
         "unknown": _("the laptop in the form on the computer"),
         "take": _("Take photo"),
         "choose": _("Choose picture"),
-        "upload": _("Upload"),
+        "upload": _("Use this picture"),
         "sending": _("Sending…"),
         "sent": _("Sent. Waiting for the form on the computer…"),
         "placed": _("Done: the picture is in the form. Save the form on the computer."),
@@ -208,6 +226,7 @@ def page(target):
         "error": _("Upload failed: {error}"),
         "gone": _("The web server on the computer has stopped."),
         "serial": _("Serial number"),
+        "changed": _("The laptop on the computer has changed. Check the name above before you use the picture."),
     }
     model = target.get("model") or ""
     serial = target.get("serial") or ""
@@ -222,6 +241,7 @@ def page(target):
         upload=html.escape(texts["upload"]),
         # JSON inside <script>: "<" escaped so no text can end the script
         texts=json.dumps(texts).replace("<", "\\u003c"),
+        target_id=int(target_id),
     )
 
 
@@ -247,6 +267,8 @@ PAGE = """<!doctype html>
   input[type=file] {{ display: none; }}
   #preview {{ display: none; width: 100%; max-height: 55vh; object-fit: contain; border: 1px solid var(--line); border-radius: 8px; margin-bottom: 12px; }}
   #status {{ margin-top: 12px; min-height: 1.4em; }}
+  h1.changed {{ animation: changed 1.5s; }}
+  @keyframes changed {{ from {{ background: var(--accent); color: #fff; }} to {{ background: transparent; }} }}
   .ok {{ color: #2e7d32; }} .bad {{ color: #c62828; }}
 </style>
 </head>
@@ -268,7 +290,7 @@ PAGE = """<!doctype html>
 const T = {texts};
 const MAX_SIDE = 1600;
 const $ = (id) => document.getElementById(id);
-let blob = null, waiting = false, shownResult = null, failures = 0;
+let blob = null, waiting = false, shownResult = null, failures = 0, targetId = {target_id};
 
 function status(text, cls) {{ $("status").textContent = text; $("status").className = cls || ""; }}
 
@@ -303,7 +325,7 @@ async function upload() {{
   $("upload").disabled = true;
   status(T.sending);
   try {{
-    const r = await fetch("upload", {{ method: "POST", headers: {{ "Content-Type": "image/jpeg" }}, body: blob }});
+    const r = await fetch("upload?t=" + targetId, {{ method: "POST", headers: {{ "Content-Type": "image/jpeg" }}, body: blob }});
     const a = await r.json().catch(() => ({{}}));
     if (!r.ok || !a.ok) throw new Error(a.error || r.status);
     status(T.sent);
@@ -321,6 +343,14 @@ async function poll() {{
     const t = a.target || {{}};
     $("model").textContent = t.model || T.unknown;
     $("serial").textContent = t.serial ? T.serial + ": " + t.serial : "";
+    if (a.target_id !== undefined && a.target_id !== targetId) {{
+      // another laptop in the form on the computer
+      targetId = a.target_id;
+      $("model").classList.remove("changed");
+      void $("model").offsetWidth;
+      $("model").classList.add("changed");
+      if (blob && !waiting) status(T.changed, "bad");
+    }}
     failures = 0;
     const res = a.result;
     if (waiting && res && res.time !== shownResult) {{

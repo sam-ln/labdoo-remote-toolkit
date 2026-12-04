@@ -190,10 +190,12 @@ On Create Dootronic or on a dootronic's edit page (click **Edit** on its page fi
 
 1. The first time, the extension asks before it starts a small web server on your computer. Click **Start**. With **Don't ask again** ticked it starts right away next time; the question can be turned back on in **Default values…** under "Photos from the phone".
 2. The popup shows a QR code and the address. Scan it with the phone's camera. Phone and computer must be in the same network.
-3. The phone shows the model and serial number of the laptop in the form. Tap **Take photo** or **Choose picture**, check the preview and tap **Upload**.
+3. The phone shows the model and serial number of the laptop in the form. Tap **Take photo** or **Choose picture**, check the preview and tap **Use this picture**.
 4. The picture goes into the form's image field, and the phone shows that it arrived. To add another picture, remove the one in the form first.
 
-The web server runs in the extension's helper program, only for this, and stops when you click **Stop web server**, close the tab, close Firefox or after 30 minutes without use. The address contains a random code; pictures are only kept in memory until they are in the form. On Windows the firewall may ask once to allow the helper (`labdoo-rtk-firefox-host`) on private networks; allow it, or the phone cannot reach it.
+The phone always shows the laptop in the form you are working on: when you fill the form with another laptop, open the form for the next laptop or switch to another tab with the form, the name on the phone changes within a few seconds. A picture taken while the name was changing is not used; the phone asks you to check the name and try again.
+
+The web server runs in the extension's helper program, only for this, and stops when you click **Stop web server**, close the tab (unless Firefox then shows another tab with the form), close Firefox or after 30 minutes without use. The address contains a random code; pictures are only kept in memory until they are in the form. On Windows the firewall may ask once to allow the helper (`labdoo-rtk-firefox-host`) on private networks; allow it, or the phone cannot reach it.
 
 ### Default values
 

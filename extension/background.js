@@ -5,7 +5,7 @@
 //
 // Photos from a phone: the popup asks for the photo web server, which
 // runs in the helper while this page holds a connection to it (so this
-// page is persistent). Pictures
+// page is persistent). It follows the form in the active tab. Pictures
 // arrive as events (in parts, a message from the helper is limited to
 // 1 MB) and go into the image field of the form in the tab they were
 // taken for.
@@ -88,8 +88,25 @@ function connect() {
   return session;
 }
 
-async function photoCommand(msg) {
+// The server follows the form you work on: another laptop in the form, or
+// another tab with the form, becomes the laptop shown on the phone.
+async function follow(tabId, target) {
+  if (!photo || !photo.urls) return;
+  target = target || {};
+  if (photo.tabId === tabId && JSON.stringify(photo.target) === JSON.stringify(target)) return;
+  photo.tabId = tabId;
+  photo.target = target;
+  photo.last = null;
+  await ask({ cmd: "photo_target", target });
+}
+
+async function photoCommand(msg, sender) {
   if (msg.cmd === "photo_status") return status();
+  if (msg.cmd === "photo_page") {
+    const tab = sender && sender.tab;
+    if (tab && tab.active) await follow(tab.id, msg.target);
+    return { ok: true };
+  }
   if (msg.cmd === "photo_stop") {
     stopPhoto();
     return { ok: true };
@@ -135,7 +152,23 @@ async function place(session, data, mime, target) {
   if (photo === session) await ask({ cmd: "photo_result", ok: !!r.ok, error: r.error || "" });
 }
 
-// the server stops with the tab it was started for
-browser.tabs.onRemoved.addListener((tabId) => {
-  if (photo && photo.tabId === tabId) stopPhoto();
+browser.tabs.onActivated.addListener(async ({ tabId }) => {
+  if (!photo || !photo.urls) return;
+  const i = await browser.tabs.sendMessage(tabId, { cmd: "photo_info" }).catch(() => null);
+  if (i && i.form) await follow(tabId, i.target);
+});
+
+// When the tab of the laptop shown on the phone closes, the server moves
+// to the tab Firefox shows next if that has the form, else it stops.
+browser.tabs.onRemoved.addListener((tabId, { windowId, isWindowClosing }) => {
+  if (!photo || photo.tabId !== tabId) return;
+  const session = photo;
+  setTimeout(async () => {
+    if (photo !== session || photo.tabId !== tabId) return;
+    const [tab] = isWindowClosing ? [] : await browser.tabs.query({ active: true, windowId }).catch(() => []);
+    const i = tab ? await browser.tabs.sendMessage(tab.id, { cmd: "photo_info" }).catch(() => null) : null;
+    if (photo !== session || photo.tabId !== tabId) return;
+    if (i && i.form) await follow(tab.id, i.target);
+    else stopPhoto();
+  }, 300);
 });

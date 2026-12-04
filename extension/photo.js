@@ -1,7 +1,8 @@
 /* global browser, LRTK_FORM_ID, lrtkT, lrtkLoadLang, cloneInto */
 // Puts a picture from the phone into the image field of the Labdoo form
 // (Create Dootronic or the edit page of a dootronic). Loaded with
-// fields.js and fill.js; the pictures come from background.js.
+// fields.js and fill.js; the pictures come from background.js. Also
+// reports the laptop in the form, so the phone shows the right one.
 
 (function () {
   if (window.__lrtkPhoto) return;
@@ -90,6 +91,23 @@
     notice(lrtkT("Picture from the phone added to the image field."), true);
     return { ok: true };
   }
+
+  // Tells the background page which laptop this form shows, so a running
+  // photo web server follows the form you are working on: when the page
+  // opens, when the tab is shown again and when model or serial change
+  // (also when filled in by the extension).
+  let reported = "";
+  function report(force) {
+    if (document.hidden || !form()) return;
+    const i = info();
+    const key = JSON.stringify(i.target);
+    if (!force && key === reported) return;
+    reported = key;
+    browser.runtime.sendMessage({ cmd: "photo_page", target: i.target }).catch(() => null);
+  }
+  report(true);
+  document.addEventListener("visibilitychange", () => report(true));
+  setInterval(() => report(false), 1500);
 
   browser.runtime.onMessage.addListener((msg) => {
     if (msg.cmd === "photo_info") return Promise.resolve(info());

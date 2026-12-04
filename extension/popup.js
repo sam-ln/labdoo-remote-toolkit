@@ -260,11 +260,11 @@ async function initPhoto() {
     await browser.runtime.sendMessage({ cmd: "photo_stop" });
     show("photo", false);
   };
-  // still running for this tab: show the code again (with the laptop now in the form)
+  // still running: show the code again (with the laptop in this tab's form)
   const st = await browser.runtime.sendMessage({ cmd: "photo_status" }).catch(() => null);
   if (st && st.running) {
     showQr(st);
-    if (st.tabId === tabId && onForm) startPhoto(true);
+    if (onForm) startPhoto(true);
   }
 }
 

@@ -594,7 +594,9 @@ DE = {
     "Take photo": "Foto aufnehmen",
     "The picture is too large": "Das Bild ist zu groß",
     "The web server on the computer has stopped.": "Der Webserver auf dem Computer wurde beendet.",
-    "Upload": "Hochladen",
+    "Use this picture": "Dieses Bild verwenden",
+    "The laptop on the computer has changed. Check the name above and try again.": "Der Laptop auf dem Computer hat sich geändert. Namen oben prüfen und noch einmal versuchen.",
+    "The laptop on the computer has changed. Check the name above before you use the picture.": "Der Laptop auf dem Computer hat sich geändert. Vor dem Verwenden des Bildes den Namen oben prüfen.",
     "Upload failed: {error}": "Hochladen fehlgeschlagen: {error}",
     "the laptop in the form on the computer": "dem Laptop im Formular am Computer",
 }

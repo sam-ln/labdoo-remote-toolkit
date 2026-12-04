@@ -257,7 +257,21 @@ def test_photo_server_page_and_upload(monkeypatch):
         # another laptop in the form: same server, new target
         r2 = host.handle({"cmd": "photo_start", "target": {"model": "Dell"}})
         assert r2["urls"] == r["urls"]
-        assert json.loads(urllib.request.urlopen(url + "info", timeout=5).read())["target"] == {"model": "Dell"}
+        info = json.loads(urllib.request.urlopen(url + "info", timeout=5).read())
+        assert info["target"] == {"model": "Dell"} and info["target_id"] == 2
+        assert "Use this picture" in urllib.request.urlopen(url, timeout=5).read().decode()
+        # the same laptop again: no change
+        host.handle({"cmd": "photo_target", "target": {"model": "Dell"}})
+        assert json.loads(urllib.request.urlopen(url + "info", timeout=5).read())["target_id"] == 2
+        # a picture taken while the phone still showed the old laptop is refused
+        req = urllib.request.Request(url + "upload?t=1", data=JPEG, headers={"Content-Type": "image/jpeg"})
+        try:
+            urllib.request.urlopen(req, timeout=5)
+            raise AssertionError("old laptop accepted")
+        except urllib.error.HTTPError as e:
+            assert e.code == 409 and "changed" in json.loads(e.read())["error"]
+        req = urllib.request.Request(url + "upload?t=2", data=JPEG, headers={"Content-Type": "image/jpeg"})
+        assert json.loads(urllib.request.urlopen(req, timeout=5).read()) == {"ok": True}
     finally:
         assert host.handle({"cmd": "photo_stop"})["ok"]
     try:
