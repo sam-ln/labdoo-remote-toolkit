@@ -574,8 +574,7 @@ def write_image(iso, disk, progress=None, cancel=None, verify=True, prepare=True
 
 
 def can_install_ventoy():
-    """Ventoy2Disk exists for Windows and Linux only. On macOS the image
-    can still be added to a stick that has Ventoy already."""
+    """Ventoy2Disk exists for Windows and Linux only."""
     return not IS_MAC
 
 

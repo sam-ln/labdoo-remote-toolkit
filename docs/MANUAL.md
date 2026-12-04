@@ -38,7 +38,7 @@ Click **Prepare USB Boot Device…** (top right of the main window, or File menu
 3. **USB stick:** pick the stick. Only USB drives are listed, never your computer's own disks. **Refresh** looks again after plugging one in; **Eject** removes it safely.
 4. Click **Flash…** and confirm. Writing takes a few minutes; a direct write is read back and checked.
 
-Writing to a stick needs administrator rights. On Windows the dialog offers **Restart as administrator** and opens again with your settings; on macOS you are asked for your password; on Linux start the server with `sudo`. Ventoy cannot be installed on macOS: there the image is written directly, and the method choice only appears for a stick that has Ventoy already.
+Writing to a stick needs administrator rights. On Windows the dialog offers **Restart as administrator** and opens again with your settings; on macOS you are asked for your password; on Linux start the server with `sudo`. On macOS there is no Ventoy: the image is always written directly.
 
 ### 2. Configure client
 

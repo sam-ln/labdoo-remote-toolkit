@@ -1017,17 +1017,17 @@ class UsbDialog(QDialog):
         i = self.disk_combo.currentIndex()
         return self.disks[i] if 0 <= i < len(self.disks) else None
 
-    def _method_shown(self):
-        """Without Ventoy (macOS) the method is only offered for a stick
-        that has Ventoy already; otherwise the image is written directly."""
-        d = self._disk()
-        return flash.can_install_ventoy() or (d is not None and d.ventoy)
+    @staticmethod
+    def _method_shown():
+        """Without Ventoy (macOS) there is no method choice: the image is
+        always written directly."""
+        return flash.can_install_ventoy()
 
     def _disk_changed(self):
         d = self._disk()
-        if d is not None and d.ventoy:
-            self.m_ventoy.setChecked(True)
         shown = self._method_shown()
+        if shown and d is not None and d.ventoy:
+            self.m_ventoy.setChecked(True)
         if not shown:
             self.m_direct.setChecked(True)
         self.form1.setRowVisible(self.method_sep, shown)
