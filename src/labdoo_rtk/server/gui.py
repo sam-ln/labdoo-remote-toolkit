@@ -542,9 +542,9 @@ class DetailPanel(QWidget):
     def show_device(self, dev, online, progress=None, eta=None):
         self.dev = dev
         self.online = online
-        # tagged: view its page; not yet: tag it
+        # tagged: view its page (only with Labdoo data on); not yet: tag it
         tagged = bool(dev and dev.get("labdoo_id"))
-        self.labdoo_view.setVisible(tagged)
+        self.labdoo_view.setVisible(tagged and self.labdoo_on)
         self.labdoo_tag.setVisible(bool(dev) and not tagged)
         if dev is None:
             self.signature = None

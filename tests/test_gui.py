@@ -267,8 +267,8 @@ def test_labdoo_column_and_details(app, tmp_path, monkeypatch):
     w.select_serial("C02NK77BG086")
     titles = [b.title() for b in w.detail.findChildren(QtWidgets.QGroupBox)]
     assert "Labdoo" not in titles
-    # tagged: "View on Labdoo website" (opening the page is not a server connection)
-    assert w.detail.labdoo_view.isVisibleTo(w.detail) and not w.detail.labdoo_tag.isVisibleTo(w.detail)
+    # tagged: no "View on Labdoo website" while off, and no "Tag" either
+    assert not w.detail.labdoo_view.isVisibleTo(w.detail) and not w.detail.labdoo_tag.isVisibleTo(w.detail)
     opened = []
     monkeypatch.setattr(gui.QDesktopServices, "openUrl", lambda url: opened.append(url.toString()))
     w._open_on_labdoo(w.table.currentIndex())
