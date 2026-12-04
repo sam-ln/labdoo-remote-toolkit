@@ -976,7 +976,7 @@ class LabdooImportDialog(QDialog):
         self.btn_load.clicked.connect(self.load_user)
         row.addWidget(self.user)
         row.addWidget(self.btn_load)
-        hint = QLabel(_("The number in the link to the user's profile, e.g. 999999 in platform.labdoo.org/user/999999."))
+        hint = QLabel(_("The number in the link to the user's profile, e.g. 0001 in platform.labdoo.org/user/0001."))
         hint.setStyleSheet("color: #666;")
         hint.setWordWrap(True)
         row.addWidget(hint, 1)

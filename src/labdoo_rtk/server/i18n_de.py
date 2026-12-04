@@ -422,8 +422,8 @@ DE = {
     "All of a user": "Alle eines Benutzers",
     "User ID:": "Benutzer-ID:",
     "Load": "Laden",
-    "The number in the link to the user's profile, e.g. 999999 in platform.labdoo.org/user/999999.": (
-        "Die Nummer im Link zum Profil, z. B. 999999 in platform.labdoo.org/user/999999."
+    "The number in the link to the user's profile, e.g. 0001 in platform.labdoo.org/user/0001.": (
+        "Die Nummer im Link zum Profil, z. B. 0001 in platform.labdoo.org/user/0001."
     ),
     "Created": "Erstellt",
     "Select all": "Alle auswählen",
