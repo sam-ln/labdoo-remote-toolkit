@@ -38,7 +38,12 @@ def test_present_info_and_tests():
     device = secs["Device"]
     assert "Keyboard layout" not in device and "Hostname" not in device
     assert device["Manufacturing year"]["value"] == "2017"
-    assert "Date added" in {k for k, *_r in device["Details"]["children"]} and "IP address" not in device
+    assert "Details" not in device and "IP address" not in device and device["Date added"]["value"]
+    dev["ip"] = "10.0.0.5"
+    status = lambda online: {  # noqa: E731
+        k: v for k, v, *_b in {r["label"]: r for r in present.info_sections(dev, online)[0][1]}["Status"]["children"]}
+    assert status(True)["IP address"] == "10.0.0.5"
+    assert status(False) == {}
     hw = secs["Hardware"]
     assert hw["CPU"]["value"] == "Intel Core i5-7200U (7th gen), 2 cores, 3.1 GHz"
     assert {k: v for k, v, *_b in hw["CPU"]["children"]}["Threads"] == "4"

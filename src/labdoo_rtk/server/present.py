@@ -562,15 +562,16 @@ def info_sections(dev, online, progress=None, labdoo_on=False):
             ],
         ),
         row(_("Manufacturing year"), year.get("estimate")),
-        row(_("Status"), status(dev, online, progress)["text"]),
+        # IP address and client version only while the laptop is connected
+        row(
+            _("Status"),
+            status(dev, online, progress)["text"],
+            [(_("IP address"), dev.get("ip")), (_("Client version"), client_version_text(r.get("client_version")))]
+            if online
+            else None,
+        ),
+        row(_("Date added"), fmt_time(dev.get("first_seen"))),
     ]
-    more = [
-        (_("IP address"), dev.get("ip")),
-        (_("Date added"), fmt_time(dev.get("first_seen"))),
-        (_("Client version"), client_version_text(r.get("client_version"))),
-    ]
-    if any(v for _k, v in more):
-        device.append(row(_("Details"), ", ".join(k for k, v in more if v), more))
 
     cpu_txt = _join(
         cpu_name(cpu.get("model")),

@@ -333,7 +333,6 @@ DE = {
     "Product name": "Produktname",
     "Product version": "Produktversion",
     "Manufacturing year": "Baujahr",
-    "Details": "Details",
     "IP address": "IP-Adresse",
     "Date added": "Hinzugefügt am",
     "Client version": "Client-Version",
