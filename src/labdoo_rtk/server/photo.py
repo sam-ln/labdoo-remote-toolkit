@@ -268,7 +268,8 @@ PAGE = """<!doctype html>
   .muted {{ color: var(--muted); font-size: 14px; }}
   h1 {{ font-size: 20px; line-height: 1.25; margin: 0; overflow-wrap: anywhere; border-radius: 4px; }}
   .buttons {{ display: flex; gap: 10px; }}
-  .buttons label, button {{ flex: 1; text-align: center; padding: 14px 8px; border-radius: 10px; font: inherit; font-weight: 600;
+  .buttons label, button {{ flex: 1; display: flex; align-items: center; justify-content: center; min-height: 64px; padding: 12px 8px;
+    border-radius: 12px; font: inherit; font-size: clamp(16px, 4.8vw, 20px); font-weight: 600; white-space: nowrap;
     border: 2px solid var(--accent); background: var(--bg); color: var(--accent); cursor: pointer; }}
   button {{ flex: none; width: 100%; background: var(--accent); color: #fff; }}
   button:disabled {{ opacity: .4; }}
