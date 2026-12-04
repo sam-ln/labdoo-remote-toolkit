@@ -764,6 +764,7 @@ CSV_COLUMNS = [
     "date_added",
     "labdoo_id",
     "labdoo_status",
+    "notes",
 ]
 
 
@@ -807,4 +808,5 @@ def csv_row(dev):
         "date_added": fmt_time(dev.get("first_seen")),
         "labdoo_id": dev.get("labdoo_id") or "",
         "labdoo_status": dev.get("labdoo_status") or "",
+        "notes": dev.get("notes") or "",
     }

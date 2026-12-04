@@ -515,3 +515,35 @@ def test_delete_key_and_dont_ask(app, tmp_path, monkeypatch):
     w.act_confirm_delete.setChecked(True)
     assert cfg.confirm_delete is True
     w.close()
+
+
+def test_personal_notes(app, tmp_path, monkeypatch):
+    db = Database(str(tmp_path / "d.sqlite3"))
+    for s in ("A1", "B2"):
+        db.touch(s, "h", "10.0.0.5")
+    cfg = Cfg()
+    monkeypatch.setattr(gui.MainWindow, "_startup_labdoo", lambda self: None)
+    w = gui.MainWindow(cfg, db, FakeBackend(), gui.Bridge())
+    notes = w.detail.notes
+    assert w.detail.notes_box.isHidden()
+    w.select_serial("A1")
+    assert not w.detail.notes_box.isHidden() and notes.toPlainText() == ""
+    notes.setPlainText("Akku tauschen")
+    # a reload while typing keeps the text
+    w.reload()
+    w.show_detail("A1")
+    assert notes.toPlainText() == "Akku tauschen" and db.get("A1")["notes"] is None
+    # switching to another laptop saves right away
+    w.select_serial("B2")
+    assert db.get("A1")["notes"] == "Akku tauschen" and notes.toPlainText() == ""
+    notes.setPlainText("Lüfter laut")
+    w.detail.notes_timer.timeout.emit()  # the short pause after typing
+    assert db.get("B2")["notes"] == "Lüfter laut"
+    w.select_serial("A1")
+    assert notes.toPlainText() == "Akku tauschen"
+    # not in "Copy all", but in the CSV
+    assert "Akku" not in gui.present.as_text(db.get("A1"), False)
+    assert gui.present.csv_row(db.get("A1"))["notes"] == "Akku tauschen"
+    notes.setPlainText("")
+    w.close()  # saves pending notes
+    assert db.get("A1")["notes"] is None

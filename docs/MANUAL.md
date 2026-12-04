@@ -102,6 +102,8 @@ Select several laptops with Ctrl or Shift to send a command to all of them.
 
 The Information tab shows the device and its hardware. Rows with an arrow open on click: the model's product number and BIOS, CPU name and threads, each RAM module, battery details, each drive, and, while the laptop is connected, its IP address and client version under **Status**. Hover any value and click **Copy** to copy it; **Copy all** copies everything as text, **Copy JSON** the raw data.
 
+**Personal notes** below the tabs are for your own notes on the laptop. They are saved automatically, only on this computer, and are never sent to labdoo.org or put into the Labdoo form. The CSV export includes them.
+
 Under **Battery** you find the battery's **design voltage** and the **highest voltage measured** since the laptop started (it rises while the battery charges). The higher of the two is shown in bold and goes into the Labdoo form.
 
 ### Tests

@@ -34,7 +34,8 @@ CREATE INDEX IF NOT EXISTS commands_serial ON commands(serial, ts);
 
 # Added later; older databases get them on start.
 # labdoo_model: model of a laptop imported from labdoo.org (no report yet)
-EXTRA_COLUMNS = ("labdoo_id TEXT", "labdoo_status TEXT", "labdoo_model TEXT")
+# notes: the user's personal notes, only stored here (never sent anywhere)
+EXTRA_COLUMNS = ("labdoo_id TEXT", "labdoo_status TEXT", "labdoo_model TEXT", "notes TEXT")
 
 
 def merge(dst, src):
@@ -136,6 +137,11 @@ class Database:
                     "UPDATE devices SET labdoo_id=COALESCE(?, labdoo_id), labdoo_status=COALESCE(?, labdoo_status) WHERE serial=?",
                     (labdoo_id, status, serial),
                 )
+            self.conn.commit()
+
+    def set_notes(self, serial, text):
+        with self.lock:
+            self.conn.execute("UPDATE devices SET notes=? WHERE serial=?", (text or None, serial))
             self.conn.commit()
 
     def import_device(self, serial, model, labdoo_id, status=None):

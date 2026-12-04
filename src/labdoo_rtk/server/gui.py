@@ -428,6 +428,7 @@ class ExpandableRow(QWidget):
 class DetailPanel(QWidget):
     copied = Signal(str)
     tag_requested = Signal(str)  # serial
+    notes_changed = Signal(str, str)  # serial, text
 
     def __init__(self):
         super().__init__()
@@ -480,6 +481,24 @@ class DetailPanel(QWidget):
         self.tabs.addTab(self.tests_scroll, _("Tests"))
         split.addWidget(self.tabs)
 
+        # personal notes: only in the local database, never sent to labdoo.org
+        self.notes_box = QWidget()
+        nl = QVBoxLayout(self.notes_box)
+        nl.setContentsMargins(0, 0, 0, 0)
+        nl.addWidget(QLabel(_("Personal notes")))
+        self.notes = QPlainTextEdit()
+        self.notes.setPlaceholderText(_("Only stored on this computer, not sent to labdoo.org"))
+        self.notes.textChanged.connect(self._notes_edited)
+        nl.addWidget(self.notes)
+        self.notes_box.hide()
+        split.addWidget(self.notes_box)
+        self.notes_serial = None
+        self.notes_dirty = False
+        self.notes_timer = QTimer(self)
+        self.notes_timer.setSingleShot(True)
+        self.notes_timer.setInterval(600)
+        self.notes_timer.timeout.connect(self.save_notes)
+
         logw = QWidget()
         ll = QVBoxLayout(logw)
         ll.setContentsMargins(0, 0, 0, 0)
@@ -494,7 +513,8 @@ class DetailPanel(QWidget):
         split.addWidget(logw)
         split.setStretchFactor(0, 4)
         split.setStretchFactor(1, 1)
-        split.setSizes([620, 140])
+        split.setStretchFactor(2, 1)
+        split.setSizes([560, 100, 120])
         outer.addWidget(split, 1)
 
         self.dev = None
@@ -504,6 +524,31 @@ class DetailPanel(QWidget):
         self.expanded = set()  # keys of expanded rows, kept across devices
         self.copy_all.clicked.connect(self._copy_all)
         self.copy_json.clicked.connect(self._copy_json)
+
+    def _notes_edited(self):
+        if self.notes_serial:
+            self.notes_dirty = True
+            self.notes_timer.start()
+
+    def save_notes(self):
+        """Store pending notes (also called before another laptop shows)."""
+        self.notes_timer.stop()
+        if self.notes_dirty and self.notes_serial:
+            self.notes_dirty = False
+            self.notes_changed.emit(self.notes_serial, self.notes.toPlainText().strip())
+
+    def _show_notes(self, dev):
+        serial = dev["serial"] if dev else None
+        if serial != self.notes_serial:
+            self.save_notes()
+        elif self.notes_dirty or self.notes.hasFocus():
+            return  # being edited, keep the text
+        text = (dev or {}).get("notes") or ""
+        self.notes_serial = None  # no save for this change
+        if self.notes.toPlainText() != text:
+            self.notes.setPlainText(text)
+        self.notes_serial = serial
+        self.notes_box.setVisible(dev is not None)
 
     def _labdoo_open(self):
         lid = (self.dev or {}).get("labdoo_id")
@@ -556,6 +601,7 @@ class DetailPanel(QWidget):
         tagged = bool(dev and dev.get("labdoo_id"))
         self.labdoo_view.setVisible(tagged and self.labdoo_on)
         self.labdoo_tag.setVisible(bool(dev) and not tagged)
+        self._show_notes(dev)
         if dev is None:
             self.signature = None
             self._clear(self.info_layout)
@@ -2047,6 +2093,7 @@ class MainWindow(QMainWindow):
         self.detail = DetailPanel()
         self.detail.copied.connect(lambda t: self.statusBar().showMessage(_("Copied: {text}", text=t[:80]), 2500))
         self.detail.tag_requested.connect(self.tag_on_labdoo)
+        self.detail.notes_changed.connect(self.save_notes)
 
         split = QSplitter()
         split.addWidget(left)
@@ -2648,6 +2695,17 @@ class MainWindow(QMainWindow):
             self.set_confirm_delete(False)
             self.statusBar().showMessage(_("You can turn the question back on in Settings → Ask before deleting records."), 10000)
         return True
+
+    def save_notes(self, serial, text):
+        try:
+            self.db.set_notes(serial, text)
+        except Exception as exc:
+            log.warning("could not store the notes of %s: %s", serial, exc)
+            self.statusBar().showMessage(_("Could not save the notes: {error}", error=str(exc)), 10000)
+
+    def closeEvent(self, event):
+        self.detail.save_notes()
+        super().closeEvent(event)
 
     def do_delete(self):
         serials = self.selected_serials()

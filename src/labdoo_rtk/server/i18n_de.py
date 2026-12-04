@@ -464,6 +464,9 @@ DE = {
         "Die Frage lässt sich unter Einstellungen → Vor dem Löschen von Einträgen fragen wieder einschalten."
     ),
     "Removes the selected laptops from the list (Del key)": "Entfernt die ausgewählten Laptops aus der Liste (Entf-Taste)",
+    "Personal notes": "Persönliche Notizen",
+    "Only stored on this computer, not sent to labdoo.org": "Nur auf diesem Computer gespeichert, wird nicht an labdoo.org übertragen",
+    "Could not save the notes: {error}": "Notizen konnten nicht gespeichert werden: {error}",
     "Print labels": "Etiketten drucken",
     "Print labels…": "Etiketten drucken…",
     "Print labels of {n}": "Etiketten von {n} drucken",
