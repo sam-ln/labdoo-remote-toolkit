@@ -581,4 +581,25 @@ DE = {
     "{n} unreadable sectors": "{n} unlesbare Sektoren",
     "{n} unreadable sectors left after the wipe": "{n} unlesbare Sektoren nach dem Löschen",
     "{n} wipe speed": "{n} Geschwindigkeit beim Löschen",
+    # photo page on the phone
+    "Choose picture": "Bild auswählen",
+    "Could not put the picture into the form: {error}": "Das Bild konnte nicht in das Formular eingefügt werden: {error}",
+    "Done: the picture is in the form. Save the form on the computer.": "Fertig: Das Bild ist im Formular. Das Formular am Computer speichern.",
+    "Laptop photo": "Laptop-Foto",
+    "No picture received": "Kein Bild empfangen",
+    "Only JPEG or PNG pictures": "Nur JPEG- oder PNG-Bilder",
+    "Photo of": "Foto von",
+    "Sending…": "Sende…",
+    "Sent. Waiting for the form on the computer…": "Gesendet. Warte auf das Formular am Computer…",
+    "Take photo": "Foto aufnehmen",
+    "The picture is too large": "Das Bild ist zu groß",
+    "The web server on the computer has stopped.": "Der Webserver auf dem Computer wurde beendet.",
+    "Use this picture": "Dieses Bild verwenden",
+    "Labtix by Labdoo volunteers (installers by thomsen, sanitize scripts by Javier Prieto Sabugo), based on antiX Linux by anticapitalista and the antiX team.": (
+        "Labtix von Labdoo-Helfern (Installer von thomsen, Sanitize-Skripte von Javier Prieto Sabugo), basiert auf antiX Linux von anticapitalista und dem antiX-Team."
+    ),
+    "The laptop on the computer has changed. Check the name above and try again.": "Der Laptop auf dem Computer hat sich geändert. Namen oben prüfen und noch einmal versuchen.",
+    "The laptop on the computer has changed. Check the name above before you use the picture.": "Der Laptop auf dem Computer hat sich geändert. Vor dem Verwenden des Bildes den Namen oben prüfen.",
+    "Upload failed: {error}": "Hochladen fehlgeschlagen: {error}",
+    "the laptop in the form on the computer": "dem Laptop im Formular am Computer",
 }

@@ -24,7 +24,7 @@ Labtix, Labdoo's antiX-based system, with the toolkit's client added. A laptop s
 
 ### Firefox extension
 
-Fills the "Create Dootronic" form on platform.labdoo.org with a laptop's data from the server: model, serial number, CPU, memory, drive, battery and more, plus your default values for the other fields.
+Fills the "Create Dootronic" form on platform.labdoo.org with a laptop's data from the server: model, serial number, CPU, memory, drive, battery and more, plus your default values for the other fields. Photos of the laptop can be taken with a phone: scan the QR code in the popup, take the picture, and it lands in the form's image field.
 
 <img src="docs/extension.png" width="420" alt="Extension popup with the laptops and the fields it filled in">
 
@@ -36,7 +36,7 @@ Fills the "Create Dootronic" form on platform.labdoo.org with a laptop's data fr
    <img src="docs/usb.png" width="560" alt="Prepare USB Boot Device dialog">
 
 3. **Laptops.** Start a laptop from the stick (boot menu key, often F12, F9 or Esc). It appears in the server's list after a minute. When the tests are done, select it and click **Wipe drives…**. The server computer and the laptops must be in the same Wi-Fi.
-4. **Labdoo.org.** Install the extension (Help → Get browser extension… in the server). Open "Create Dootronic" on platform.labdoo.org, click the orange laptop in the Firefox toolbar and pick the laptop. Add a photo, check the values and save.
+4. **Labdoo.org.** Install the extension (Help → Get browser extension… in the server). Open "Create Dootronic" on platform.labdoo.org, click the orange laptop in the Firefox toolbar and pick the laptop. Add a photo (Photo with phone… in the popup), check the values and save.
 
 ## More
 
@@ -44,6 +44,11 @@ Fills the "Create Dootronic" form on platform.labdoo.org with a laptop's data fr
 - [Advanced](docs/ADVANCED.md): installing the client on an existing antiX system, running from source, building the ISO, releases
 
 The server and the extension are in English and German.
+
+## Credits
+
+- [Labtix](https://platform.labdoo.org/node/135938), the system on the USB stick, is made by Labdoo volunteers: the Labdoo installers in Labtix 3 by thomsen, the sanitize and content scripts by Javier Prieto Sabugo (Labdoo Hub München).
+- Labtix is based on [antiX Linux](https://antixlinux.com) by anticapitalista and the antiX team, which is based on Debian.
 
 ## License
 

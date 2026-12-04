@@ -46,3 +46,14 @@ footer button:disabled { opacity: .5; cursor: default; }
 footer { flex-wrap: wrap; }
 footer button { white-space: nowrap; }
 #version.warn { color: #b9770e; flex-basis: 100%; margin-left: 0; order: 1; }
+#photo { padding: 10px 12px; border-bottom: 1px solid var(--line); }
+#photo p { margin: 0 0 8px; }
+#photo .buttons { display: flex; gap: 8px; margin-top: 10px; }
+#photo .buttons button { border: 1px solid var(--line); background: var(--bg); color: var(--fg); border-radius: 4px; padding: 4px 12px; }
+#photo .buttons button.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
+#photo-run { text-align: center; }
+#photo-qr { display: block; margin: 8px auto; width: 220px; height: 220px; background: #fff; image-rendering: pixelated; }
+#photo-url { font-size: 12px; word-break: break-all; }
+#photo-other a { margin: 0 4px; }
+#photo-state { margin-top: 6px; }
+#photo-run .buttons { justify-content: center; }

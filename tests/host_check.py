@@ -16,9 +16,13 @@ def main(exe):
     settings = os.path.join(d, "native-host.json")
     with open(settings, "w") as f:
         json.dump({"database": os.path.join(d, "missing.sqlite3")}, f)
-    data = b"".join(
-        struct.pack("=I", len(m)) + m for m in (json.dumps({"cmd": c}).encode() for c in ("ping", "list"))
-    )
+    msgs = [
+        {"cmd": "ping"},
+        {"cmd": "list"},
+        {"cmd": "photo_start", "re": 1, "target": {"model": "Test"}, "lang": "en"},
+        {"cmd": "photo_stop", "re": 2},
+    ]
+    data = b"".join(struct.pack("=I", len(m)) + m for m in (json.dumps(x).encode() for x in msgs))
     env = dict(os.environ, LABDOO_RTK_HOST_SETTINGS=settings)
     p = subprocess.run([exe, "manifest.json", "labdoo-remote-toolkit@sam-ln"], input=data, capture_output=True, env=env, timeout=120)
     assert p.returncode == 0, p.stderr
@@ -31,6 +35,11 @@ def main(exe):
     print(answers)
     assert answers[0]["ok"] and answers[0]["version"]
     assert answers[1]["ok"] is False and "missing.sqlite3" in answers[1]["error"]
+    # photo web server and QR code (segno bundled)
+    assert answers[2]["ok"] and answers[2]["re"] == 1, answers[2]
+    qr = answers[2]["qr"]
+    assert len(qr) == len(answers[2]["urls"]) and all(q.startswith("data:image/svg+xml") for q in qr), qr[:1]
+    assert answers[3]["ok"] and answers[3]["re"] == 2
 
 
 if __name__ == "__main__":

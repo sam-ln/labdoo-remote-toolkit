@@ -76,7 +76,7 @@ async function probe() {
   };
   let found = await ask();
   if (found !== null) return found;
-  for (const file of ["/i18n.js", "/fields.js", "/fill.js"]) {
+  for (const file of ["/i18n.js", "/fields.js", "/fill.js", "/photo.js"]) {
     try {
       await browser.tabs.executeScript(tabId, { file });
     } catch (e) {
@@ -158,6 +158,116 @@ async function saveDefaults() {
   }
 }
 
+// ------------------------------------------------------------ photos
+
+function show(id, on) {
+  $(id).hidden = !on;
+}
+
+function photoTargetText(t) {
+  t = t || {};
+  return [t.model, t.serial].filter(Boolean).join(" - ") || lrtkT("the laptop in this form (model not filled in yet)");
+}
+
+function showQr(st, index = 0) {
+  show("photo", true);
+  show("photo-ask", false);
+  show("photo-run", true);
+  $("photo-model").textContent = photoTargetText(st.target);
+  $("photo-qr").src = st.qr[index];
+  $("photo-url").href = st.urls[index];
+  $("photo-url").textContent = st.urls[index];
+  const other = $("photo-other");
+  other.textContent = "";
+  if (st.urls.length > 1) {
+    other.append(lrtkT("Phone in another network? Other addresses:"));
+    st.urls.forEach((u, i) => {
+      if (i === index) return;
+      const a = document.createElement("a");
+      a.href = "#";
+      a.textContent = new URL(u).hostname;
+      a.onclick = (e) => {
+        e.preventDefault();
+        showQr(st, i);
+      };
+      other.append(" ", a);
+    });
+  }
+  const state = $("photo-state");
+  state.textContent = "";
+  state.className = "";
+  if (st.last && st.last.ok) {
+    state.textContent = lrtkT("Picture added to the form.");
+    state.className = "good";
+  } else if (st.last) {
+    state.textContent = st.last.error;
+    state.className = "bad";
+  }
+}
+
+// refresh: the server runs already; only update the laptop shown on the phone
+async function startPhoto(refresh = false) {
+  show("photo-ask", false);
+  const state = $("photo-state");
+  let info;
+  try {
+    info = await browser.tabs.sendMessage(tabId, { cmd: "photo_info" });
+  } catch (e) {
+    info = null;
+  }
+  if (!info || !info.form) {
+    message([lrtkT("Open the “Create Dootronic” page or the edit page of a dootronic first."), null, "bad"]);
+    show("photo", false);
+    return;
+  }
+  if (!info.slot && !refresh) {
+    message([lrtkT("The form has no free image field. Remove the picture that is there first."), null, "bad"]);
+    show("photo", false);
+    return;
+  }
+  show("photo", true);
+  show("photo-run", true);
+  $("photo-model").textContent = photoTargetText(info.target);
+  if (!refresh) state.textContent = lrtkT("Starting the web server…");
+  const r = await browser.runtime.sendMessage({ cmd: "photo_start", tabId, target: info.target, lang: LRTK_LANG });
+  if (!r || !r.ok) {
+    state.textContent = lrtkT("Could not start the web server: {error}", { error: (r && r.error) || "?" });
+    state.className = "bad";
+    return;
+  }
+  showQr(r);
+}
+
+async function askPhoto() {
+  const { photoNoAsk } = await browser.storage.local.get("photoNoAsk");
+  if (photoNoAsk) return startPhoto();
+  show("photo", true);
+  show("photo-run", false);
+  show("photo-ask", true);
+  $("photo-noask").checked = false;
+  $("photo-ok").focus();
+}
+
+async function initPhoto() {
+  $("photo-btn").disabled = !onForm;
+  $("photo-btn").onclick = askPhoto;
+  $("photo-cancel").onclick = () => show("photo", false);
+  $("photo-ok").onclick = async () => {
+    if ($("photo-noask").checked) await browser.storage.local.set({ photoNoAsk: true });
+    startPhoto();
+  };
+  $("photo-stop").onclick = async () => {
+    await browser.runtime.sendMessage({ cmd: "photo_stop" });
+    show("photo", false);
+  };
+  // still running: show the code again (with the laptop in this tab's form)
+  const st = await browser.runtime.sendMessage({ cmd: "photo_status" }).catch(() => null);
+  if (st && st.running) {
+    showQr(st);
+    if (onForm) startPhoto(true);
+  }
+}
+
 async function init() {
   await lrtkLoadLang();
   lrtkApplyI18n();
@@ -167,6 +277,7 @@ async function init() {
 
   onForm = await probe();
   $("save").disabled = !onForm;
+  await initPhoto();
   if (!onForm) {
     message(lrtkT("Open the "), [lrtkT("“Create Dootronic” page"), FORM_URL], lrtkT(" first."));
   }

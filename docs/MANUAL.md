@@ -176,13 +176,26 @@ In the server, click **Help → Get browser extension…**. Firefox opens the do
 2. Click the orange laptop in the Firefox toolbar (it may be under the puzzle piece).
 3. Pick the laptop from the list; type in the search field to find it by serial number or model.
 4. The popup closes and a box on the page shows the result ("form filled"). Fields marked red need a look.
-5. Add a photo, check the values and save the form on the website.
+5. Add a photo (see below), check the values and save the form on the website.
 
 Or start from the server: select the laptop and click **Tag on labdoo.org** in the details. Firefox opens Create Dootronic, and the extension fills the form with that laptop and your default values. If the site asks you to log in first, the form is filled once it opens after the login. The request is used once and expires after an hour.
 
 ![Extension popup with the laptops from the server](extension.png)
 
 From the laptop it fills: Model, Serial number, Device type, CPU speed, Number of cores, Memory, Hard drive, Battery duration, Volts (the higher of the battery's design and highest measured voltage) and Amp hours. A defect battery is entered as 0 minutes and 0 mAh. For a wiped laptop, Current operating system is set to `none` and "Data has been securely wiped." is added to the Technical notes.
+
+### Photo with the phone
+
+On Create Dootronic or on a dootronic's edit page (click **Edit** on its page first), click **Photo with phone…** in the popup.
+
+1. The first time, the extension asks before it starts a small web server on your computer. Click **Start**. With **Don't ask again** ticked it starts right away next time; the question can be turned back on in **Default values…** under "Photos from the phone".
+2. The popup shows a QR code and the address. Scan it with the phone's camera. Phone and computer must be in the same network.
+3. The phone shows the model and serial number of the laptop in the form. Tap **Take photo** or **Choose picture**, check the preview and tap **Use this picture**.
+4. The picture goes into the form's image field, and the phone shows that it arrived. To add another picture, remove the one in the form first.
+
+The phone always shows the laptop in the form you are working on: when you fill the form with another laptop, open the form for the next laptop or switch to another tab with the form, the name on the phone changes within a few seconds. A picture taken while the name was changing is not used; the phone asks you to check the name and try again.
+
+The web server runs in the extension's helper program, only for this, and stops when you click **Stop web server**, close the tab (unless Firefox then shows another tab with the form), close Firefox or after 30 minutes without use. The address contains a random code; pictures are only kept in memory until they are in the form. On Windows the firewall may ask once to allow the helper (`labdoo-rtk-firefox-host`) on private networks; allow it, or the phone cannot reach it.
 
 ### Default values
 
@@ -223,5 +236,7 @@ At the first start the server asks whether to load information from labdoo.org; 
 **The laptop does not start from the stick.** Try another boot menu key or USB port. In the laptop's setup (often F2 or Del), turn off Secure Boot, or turn on Legacy/CSM boot on older laptops.
 
 **The extension says there is no laptop data.** Start the server once on this computer, then restart Firefox.
+
+**The phone cannot open the photo address.** Phone and computer must be in the same Wi-Fi (not a guest network). On Windows, allow the helper through the firewall (Windows Security → Firewall → Allow an app). If the popup lists other addresses, try them.
 
 **A search field stays empty.** The name in your default values must match exactly one entry on the site. Open the field on the site, pick the entry by hand, then use "Save form as defaults".

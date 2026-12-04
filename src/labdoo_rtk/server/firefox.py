@@ -8,17 +8,19 @@ registers the host every time it starts.
 Run as host:  python -m labdoo_rtk.server.firefox
 """
 
+import base64
 import json
 import os
 import shutil
 import sqlite3
 import struct
 import sys
+import threading
 import time
 from pathlib import Path
 
 from .. import __version__
-from . import config, labdoo, present
+from . import config, i18n, labdoo, photo, present
 
 HOST_NAME = "labdoo_rtk"
 EXTENSION_ID = "labdoo-remote-toolkit@sam-ln"
@@ -277,12 +279,95 @@ def database_path():
     return os.path.join(config.config_dir(), "devices.sqlite3")
 
 
+PHOTO_PART_CHARS = 600_000  # Firefox takes at most 1 MB per message from the helper
+
+
+class Host:
+    """Answers the extension's messages. With runtime.connectNative the
+    helper keeps running while the extension holds the connection: then it
+    can also run the photo web server (photo.py) and send the pictures
+    from the phone as events."""
+
+    def __init__(self, stdout, db_path, photo_server=None):
+        self.stdout = stdout
+        self.db_path = db_path
+        self.lock = threading.Lock()
+        self.photos = None
+        self.photo_server = photo_server  # for tests: a factory like photo.PhotoServer
+        self.photo_count = 0
+
+    def send(self, obj):
+        with self.lock:
+            write_message(self.stdout, obj)
+
+    def handle(self, msg):
+        cmd = (msg or {}).get("cmd") or ""
+        if cmd.startswith("photo_"):
+            answer = self.handle_photo(cmd, msg)
+        else:
+            answer = handle(msg, self.db_path)
+        if isinstance(msg, dict) and "re" in msg:
+            answer["re"] = msg["re"]
+        return answer
+
+    def handle_photo(self, cmd, msg):
+        if cmd == "photo_start":
+            if msg.get("lang") in i18n.LANGUAGES:
+                i18n.set_language(msg["lang"])
+            target = msg.get("target") or {}
+            if self.photos is None or not self.photos.running():
+                factory = self.photo_server or photo.PhotoServer
+                self.photos = factory(self._photo_received, self._photo_idle)
+                try:
+                    urls = self.photos.start(target)
+                except OSError as exc:
+                    self.photos = None
+                    return {"ok": False, "error": str(exc)}
+            else:
+                self.photos.set_target(target)
+                urls = self.photos.urls()
+            return {"ok": True, "urls": urls, "qr": [photo.qr_data_uri(u) for u in urls]}
+        if self.photos is None:
+            return {"ok": False, "error": "the photo web server is not running"}
+        if cmd == "photo_target":
+            self.photos.set_target(msg.get("target") or {})
+            return {"ok": True}
+        if cmd == "photo_result":
+            self.photos.set_result(msg.get("ok"), msg.get("error"))
+            return {"ok": True}
+        if cmd == "photo_stop":
+            self.photos.stop()
+            self.photos = None
+            return {"ok": True}
+        return {"ok": False, "error": f"unknown command: {cmd!r}"}
+
+    def _photo_received(self, data, mime, target):
+        self.photo_count += 1
+        text = base64.b64encode(data).decode("ascii")
+        parts = [text[i : i + PHOTO_PART_CHARS] for i in range(0, len(text), PHOTO_PART_CHARS)]
+        for i, part in enumerate(parts):
+            self.send({"event": "photo", "id": self.photo_count, "part": i, "parts": len(parts), "data": part,
+                       "mime": mime, "target": target})
+
+    def _photo_idle(self):
+        self.photos = None
+        self.send({"event": "photo_stopped", "reason": "idle"})
+
+    def close(self):
+        if self.photos is not None:
+            self.photos.stop()
+
+
 def serve(stdin, stdout, db_path):
-    while True:
-        msg = read_message(stdin)
-        if msg is None:
-            return
-        write_message(stdout, handle(msg, db_path))
+    host = Host(stdout, db_path)
+    try:
+        while True:
+            msg = read_message(stdin)
+            if msg is None:
+                return
+            host.send(host.handle(msg))
+    finally:
+        host.close()
 
 
 def host_main():

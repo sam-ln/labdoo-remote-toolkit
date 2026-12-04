@@ -7,6 +7,7 @@
   <style>
     main { max-width: 720px; margin: 24px auto; padding: 0 16px; }
     h1 { font-size: 20px; margin: 0 0 4px; }
+    h2 { font-size: 16px; margin: 24px 0 8px; }
     p { margin: 0 0 16px; }
     .lang { display: flex; gap: 8px; align-items: center; justify-content: flex-end; margin-bottom: 8px; }
     .field { display: grid; grid-template-columns: 220px 1fr; gap: 12px; align-items: start; padding: 7px 0; border-bottom: 1px solid var(--line); }
@@ -37,6 +38,8 @@
       <span data-i18n="Quickest: fill one form by hand, then use “Save form as defaults” in the popup.">Quickest: fill one form by hand, then use “Save form as defaults” in the popup.</span>
     </p>
     <form id="form"></form>
+    <h2 data-i18n="Photos from the phone">Photos from the phone</h2>
+    <label><input id="photo-ask" type="checkbox"> <span data-i18n="Ask before starting the web server for photos">Ask before starting the web server for photos</span></label>
     <div class="bar">
       <button id="store" type="button" data-i18n="Save">Save</button>
       <button id="clear" type="button" class="plain" data-i18n="Clear all">Clear all</button>

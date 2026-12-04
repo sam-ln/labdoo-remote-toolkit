@@ -2314,6 +2314,8 @@ class MainWindow(QMainWindow):
                 + "\n"
                 + _("Database: {path}", path=self.cfg.db_path)
                 + "\n\n"
+                + _("Labtix by Labdoo volunteers (installers by thomsen, sanitize scripts by Javier Prieto Sabugo), based on antiX Linux by anticapitalista and the antiX team.")
+                + "\n"
                 + _("Icon based on the Labdoo logo, © Labdoo.org, CC BY-SA 3.0 (globe removed, redrawn)."),
             )
         )

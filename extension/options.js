@@ -66,8 +66,9 @@ function current() {
 async function load() {
   await lrtkLoadLang();
   lrtkApplyI18n();
-  const { defaults = {}, language = "" } = await browser.storage.local.get(["defaults", "language"]);
+  const { defaults = {}, language = "", photoNoAsk = false } = await browser.storage.local.get(["defaults", "language", "photoNoAsk"]);
   document.getElementById("language").value = language;
+  document.getElementById("photo-ask").checked = !photoNoAsk;
   build(defaults);
 }
 
@@ -79,6 +80,9 @@ document.getElementById("language").onchange = async (e) => {
   lrtkApplyI18n();
   build(values);
 };
+
+// applies at once, like the "Don't ask again" box in the popup
+document.getElementById("photo-ask").onchange = (e) => browser.storage.local.set({ photoNoAsk: !e.target.checked });
 
 document.getElementById("store").onclick = async () => {
   await browser.storage.local.set({ defaults: current() });

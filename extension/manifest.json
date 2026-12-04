@@ -1,7 +1,7 @@
 {
   "manifest_version": 2,
   "name": "Labdoo RTK",
-  "version": "0.13.1",
+  "version": "0.14.0",
   "default_locale": "en",
   "description": "__MSG_description__",
   "browser_specific_settings": {
@@ -32,7 +32,7 @@
   },
   "background": {
     "scripts": ["background.js"],
-    "persistent": false
+    "persistent": true
   },
   "content_scripts": [
     {
@@ -42,7 +42,12 @@
     },
     {
       "matches": ["*://platform.labdoo.org/node/add/laptop*", "*://platform.labdoo.org/*/node/add/laptop*"],
-      "js": ["i18n.js", "fields.js", "fill.js", "autofill.js"],
+      "js": ["i18n.js", "fields.js", "fill.js", "photo.js", "autofill.js"],
+      "run_at": "document_idle"
+    },
+    {
+      "matches": ["*://platform.labdoo.org/node/*/edit*", "*://platform.labdoo.org/*/node/*/edit*"],
+      "js": ["i18n.js", "fields.js", "fill.js", "photo.js"],
       "run_at": "document_idle"
     }
   ],
