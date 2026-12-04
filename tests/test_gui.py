@@ -44,6 +44,19 @@ def app():
     return QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
 
 
+@pytest.fixture(autouse=True)
+def no_labdoo_network(monkeypatch):
+    """GUI tests never reach labdoo.org (a window with Labdoo data on loads it at start)."""
+    import urllib.error
+
+    from labdoo_rtk.server import labdoo
+
+    def offline(*a, **k):
+        raise urllib.error.URLError("no network in tests")
+
+    monkeypatch.setattr(labdoo.urllib.request, "urlopen", offline)
+
+
 def test_main_window(app, tmp_path, monkeypatch):
     db = Database(str(tmp_path / "d.sqlite3"))
     db.touch("PF0ABCDE", "h", "10.0.0.5")

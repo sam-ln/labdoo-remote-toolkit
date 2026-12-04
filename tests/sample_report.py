@@ -15,7 +15,7 @@ SAMPLE = {
     "gpu": {"adapters": [{"pci": "0000:00:02.0", "vendor": "Intel", "name": "Intel Corporation HD Graphics 620", "class": "0x030000", "dedicated": False}], "dedicated": False},
     "battery": {"installed": True, "ac_online": True, "batteries": [{
         "name": "BAT0", "present": True, "status": "Charging", "full_mah": 3510, "design_mah": 3690, "health_percent": 95.1,
-        "full_wh": 53.9, "voltage_now_v": 16.21, "voltage_design_v": 15.28, "runtime_estimate_h": 5.4,
+        "full_wh": 53.9, "voltage_now_v": 16.21, "voltage_max_v": 16.21, "voltage_design_v": 15.28, "runtime_estimate_h": 5.4,
         "runtime_basis": "assumed 10 W average draw (unplug AC for a measured value)", "reported_defect": False, "defect_reasons": [],
         "charge_percent": 87, "cycle_count": 212, "manufacturer": "SMP", "model": "01AV430", "technology": "Li-poly",
         "charge_trend": {"minutes": 6, "start_percent": 84, "delta_percent": 3, "delta_mah": 105}}]},

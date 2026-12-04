@@ -84,7 +84,10 @@ def test_battery_energy_units_and_defect(tmp_path):
     b = battery.read_battery(d, 10)
     assert b["design_mah"] == 4211
     assert b["full_mah"] == 439
-    assert b["reported_defect"] is True
+    assert b["reported_defect"] is False  # the capacity is judged on the server
+    from labdoo_rtk.common import batteryeval
+
+    assert batteryeval.evaluate(b)[0] == "defect"
     assert b["runtime_basis"].startswith("assumed")
 
 

@@ -26,8 +26,9 @@ defaults for missing ones, so different versions keep working together.
         action = "shutdown"
         action = "reboot"
         action = "recheck"   run the hardware checks again
-        action = "stop_shred" stop a running shred (older clients answer
-                             "unknown action")
+        action = "stop_shred" stop a running shred
+        action = "play_sound" chime left, then right (speaker test)
+        (a client answers an action it does not know with "unknown action")
 """
 
 import json

@@ -98,8 +98,7 @@ def _cur_freq_mhz():
 def run_stress(seconds=60, critical_temp=STOP_TEMP, progress=None, mem_mb=32):
     import psutil
 
-    # older configs said 95 C; Labdoo stops at 80 C
-    critical_temp = min(float(critical_temp or STOP_TEMP), STOP_TEMP)
+    critical_temp = float(critical_temp or STOP_TEMP)
 
     n = psutil.cpu_count(logical=True) or 1
     # Keep RAM use modest on 1-2 GB machines

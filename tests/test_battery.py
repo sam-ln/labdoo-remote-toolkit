@@ -79,9 +79,7 @@ def test_capacity_limit_20_percent():
     worn = dict(GOOD, health_percent=18.5, charge_trend=SEEN)
     verdict, reasons = evaluate(worn)
     assert verdict == "defect" and "only 18.5 % of its original capacity left" in reasons
-    # 25 %: weak, but above Labdoo's limit, also when an older client called it defect
-    old = dict(GOOD, health_percent=25, charge_trend=SEEN, reported_defect=True,
-               defect_reasons=["only 25% of design capacity left"])
-    assert evaluate(old) == ("ok", [])
-    assert battery._judge(dict(GOOD, health_percent=25))[0] is False
-    assert battery._judge(dict(GOOD, health_percent=19))[0] is True
+    # 25 %: weak, but above Labdoo's limit
+    assert evaluate(dict(GOOD, health_percent=25, charge_trend=SEEN)) == ("ok", [])
+    # judged here, not by the client
+    assert battery._judge(dict(GOOD, health_percent=19))[0] is False
