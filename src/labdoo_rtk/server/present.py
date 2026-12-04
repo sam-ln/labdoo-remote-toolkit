@@ -37,6 +37,7 @@ def _safe(fallback):
 
 # test states
 PASS, FAIL, WARN, RUNNING, MISSING, NA = "pass", "fail", "warn", "running", "missing", "na"
+UNVERIFIED = "unverified"  # nothing wrong found, but not seen working either
 RUNNING_STAGES = ("connected", "collecting", "stress_test")
 
 
@@ -192,6 +193,7 @@ def battery_reason(text):
     for pattern, template in (
         (r"very low capacity \((.+) Wh\)", "very low capacity ({v} Wh)"),
         (r"does not charge \(no increase in (.+) min on AC\)", "does not charge (no increase in {v} min on AC)"),
+        (r"estimated runtime only (.+) min", "estimated runtime only {v} min"),
     ):
         m = re.fullmatch(pattern, text)
         if m:
@@ -222,14 +224,21 @@ def _battery_test(dev, online):
         verdict, reasons = battery_verdict(b)
         p = (b.get("name") or "battery") + " " if len(bats) > 1 else ""
         reasons = [battery_reason(x) for x in reasons]
-        if verdict != "ok":
+        values = _join(_v(b.get("full_mah"), " mAh"), _v(b.get("health_percent"), _(" % health")), sep=", ")
+        if verdict == "defect":
             state = FAIL
             summaries.append(p + _(verdict) + ": " + "; ".join(reasons))
+        elif verdict == "unverified":
+            if state != FAIL:
+                state = UNVERIFIED
+            summaries.append(p + _join(values, reasons[0], sep="; "))
+            reasons = reasons[1:]
         else:
-            summaries.append(p + (_join(_v(b.get("full_mah"), " mAh"), _v(b.get("health_percent"), _(" % health")), sep=", ") or "OK"))
+            summaries.append(p + (values or "OK"))
         trend = b.get("charge_trend") or {}
+        dtrend = b.get("discharge_trend") or {}
         details += [
-            (p + _("Note"), "; ".join(reasons) if verdict == "ok" and reasons else None),
+            (p + _("Note"), "; ".join(reasons) if verdict != "defect" and reasons else None),
             (p + _("Capacity now (full)"), _v(b.get("full_mah"), " mAh")),
             (p + _("Design capacity"), _v(b.get("design_mah"), " mAh")),
             (p + _("Health"), _v(b.get("health_percent"), " %")),
@@ -242,6 +251,12 @@ def _battery_test(dev, online):
                 p + _("Charge on AC"),
                 _("{delta} % in {minutes} min", delta=f"{trend['delta_percent']:+}", minutes=f"{trend.get('minutes') or 0:g}")
                 if isinstance(trend.get("delta_percent"), (int, float))
+                else None,
+            ),
+            (
+                p + _("Charge on battery"),
+                _("{delta} % in {minutes} min", delta=f"{dtrend['delta_percent']:+}", minutes=f"{dtrend.get('minutes') or 0:g}")
+                if isinstance(dtrend.get("delta_percent"), (int, float))
                 else None,
             ),
             (p + _("Firmware health"), b.get("health")),
@@ -390,6 +405,7 @@ def status(dev, online, progress=None, eta=None):
     """Values for the status column: text, overall state, shred progress."""
     results = tests(dev, online)
     passed, counted, failed, running = test_counts(results)
+    unverified = any(t["state"] == UNVERIFIED for t in results)
     score = _("{passed}/{counted} passed", passed=passed, counted=counted)
     stage = dev.get("stage") or ""
     shred = (dev.get("report") or {}).get("shred")
@@ -423,6 +439,8 @@ def status(dev, online, progress=None, eta=None):
         state = RUNNING
     elif passed == counted and counted:
         state = PASS
+    elif unverified and passed + 1 == counted:
+        state = UNVERIFIED
     else:
         state = MISSING
     return {
@@ -678,7 +696,7 @@ def info_sections(dev, online, progress=None, labdoo_on=False):
     return [(title, [x for x in rows if x["value"] is not None]) for title, rows in out]
 
 
-STATE_MARK = {PASS: "OK", FAIL: "FAILED", WARN: "WARNING", RUNNING: "running", MISSING: "not run", NA: "n/a"}
+STATE_MARK = {PASS: "OK", FAIL: "FAILED", WARN: "WARNING", RUNNING: "running", MISSING: "not run", NA: "n/a", UNVERIFIED: "unverified"}
 
 
 @_safe(lambda dev, *a, **k: f"{dev['serial']}: {_(UNREADABLE)}")
@@ -750,7 +768,7 @@ def csv_row(dev):
 
     def t(key):
         x = results[key]
-        return f"{_(STATE_MARK[x['state']])}: {x['summary']}" if x["state"] in (FAIL, WARN) else _(STATE_MARK[x["state"]])
+        return f"{_(STATE_MARK[x['state']])}: {x['summary']}" if x["state"] in (FAIL, WARN, UNVERIFIED) else _(STATE_MARK[x["state"]])
 
     return {
         "serial": dev["serial"],

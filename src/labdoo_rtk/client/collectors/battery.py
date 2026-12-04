@@ -146,21 +146,32 @@ def _judge(info):
     return bool(reasons), reasons
 
 
-# battery name -> first sample taken while on AC: (time, percent, mAh)
+# battery name -> first sample taken while on AC / on battery: (time, percent, mAh)
 _ac_start = {}
+_bat_start = {}
 
 
 def _charge_trend(b, on_ac, now=None):
     """How the charge changed since AC was connected (or the client
     started). Lets the server spot batteries that do not charge."""
+    return _trend(_ac_start, b, on_ac, now)
+
+
+def _discharge_trend(b, on_ac, now=None):
+    """How the charge changed since AC was unplugged. Shows the server
+    that the battery really powers the laptop."""
+    return _trend(_bat_start, b, on_ac is False, now)
+
+
+def _trend(starts, b, active, now=None):
     now = time.monotonic() if now is None else now
     name = b["name"]
-    if not on_ac or b.get("charge_percent") is None:
-        _ac_start.pop(name, None)
+    if not active or b.get("charge_percent") is None:
+        starts.pop(name, None)
         return None
-    if name not in _ac_start:
-        _ac_start[name] = (now, b.get("charge_percent"), b.get("now_mah"))
-    t0, p0, m0 = _ac_start[name]
+    if name not in starts:
+        starts[name] = (now, b.get("charge_percent"), b.get("now_mah"))
+    t0, p0, m0 = starts[name]
     trend = {
         "minutes": round((now - t0) / 60, 1),
         "start_percent": p0,
@@ -180,4 +191,5 @@ def collect(assumed_load_watts=10.0):
     for b in bats:
         if b["present"]:
             b["charge_trend"] = _charge_trend(b, ac)
+            b["discharge_trend"] = _discharge_trend(b, ac)
     return {"installed": installed, "ac_online": ac, "batteries": bats}

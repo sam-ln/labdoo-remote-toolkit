@@ -87,7 +87,7 @@ def form_values(dev):
         disk_bytes = sum(d.get("size_bytes") or 0 for d in present.internal_disks(r))
     runtime_h = bat.get("runtime_estimate_h")
     # a defect battery counts as none: Labdoo asks for 0 in that case
-    bat_defect = bool(bat) and present.battery_verdict(bat)[0] != "ok"
+    bat_defect = bool(bat) and present.battery_verdict(bat)[0] == "defect"
 
     return {
         "model": model_name(system),

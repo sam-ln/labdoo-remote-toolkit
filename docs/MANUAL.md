@@ -100,7 +100,7 @@ Select several laptops with Ctrl or Shift to send a command to all of them.
 
 ### Information
 
-The Information tab shows the device and its hardware. Rows with an arrow open on click: the model's product number and BIOS, CPU name and threads, each RAM module, battery details, each drive, and under **Details** the IP address, the date it was added and the client version. Hover any value and click **Copy** to copy it; **Copy all** copies everything as text, **Copy JSON** the raw data.
+The Information tab shows the device and its hardware. Rows with an arrow open on click: the model's product number and BIOS, CPU name and threads, each RAM module, battery details, each drive, and, while the laptop is connected, its IP address and client version under **Status**. Hover any value and click **Copy** to copy it; **Copy all** copies everything as text, **Copy JSON** the raw data.
 
 Under **Battery** you find the battery's **design voltage** and the **highest voltage measured** since the laptop started (it rises while the battery charges). The higher of the two is shown in bold and goes into the Labdoo form.
 
@@ -111,7 +111,7 @@ Under **Battery** you find the battery's **design voltage** and the **highest vo
 Each test has a check mark, a red X, or a dash when it does not apply. Click a test for its details.
 
 - **Drives:** the SMART health of every internal drive (power-on hours, reallocated sectors, wear on SSDs). The boot stick is left out.
-- **Battery:** fails when the laptop reports the battery as defect, or when it is likely defect: less than 10 Wh capacity, no charge increase after 5 minutes on AC, or two weak signs (100 % health, health not reported, 0 cycles, charging at 0 %). Used laptops with a battery that reports itself as new are suspicious. Unplug the charger for a few minutes to get a measured runtime instead of an estimate.
+- **Battery:** passes only once its charge is seen rising on AC or falling on battery. Until then it shows a yellow **?**; a full battery needs the charger unplugged for a few minutes. It fails when the laptop reports it as defect, below 10 Wh capacity, under 30 minutes estimated runtime, or with no charge increase after 5 minutes on AC. Unplugging also gives a measured runtime instead of an estimate.
 - **Wi-Fi:** the laptop connected or found networks.
 - **Bluetooth:** the adapter switches on (the details show how many devices nearby it saw). Does not count when the laptop has no Bluetooth; fails when hardware is there but has no driver or is switched off.
 - **Stress test:** 3 minutes of full CPU load; fails when the CPU overheats.

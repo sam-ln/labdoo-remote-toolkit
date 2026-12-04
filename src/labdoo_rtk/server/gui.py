@@ -94,6 +94,7 @@ GREY = QColor("#9e9e9e")
 RED = QColor("#c62828")
 ORANGE = QColor("#ef6c00")
 BLUE = QColor("#1565c0")
+YELLOW = QColor("#f9a825")
 
 STATE_COLOR = {
     present.PASS: GREEN,
@@ -102,6 +103,7 @@ STATE_COLOR = {
     present.RUNNING: BLUE,
     present.MISSING: GREY,
     present.NA: GREY,
+    present.UNVERIFIED: YELLOW,
 }
 STATE_MARK = {
     present.PASS: "✔",
@@ -110,6 +112,7 @@ STATE_MARK = {
     present.RUNNING: "…",
     present.MISSING: "–",
     present.NA: "–",
+    present.UNVERIFIED: "?",
 }
 
 
