@@ -40,6 +40,7 @@ class ServerConfig:
     labdoo_online: bool = False  # may download from platform.labdoo.org
     labdoo_user: str = ""  # last user ID in "Import from Labdoo"
     labdoo_asked: bool = False  # asked once whether to load from labdoo.org
+    confirm_delete: bool = True  # ask before deleting records
 
 
 def new_token():
@@ -114,6 +115,7 @@ def load(path=None):
                 "labdoo_online": "no",
                 "labdoo_user": "",
                 "labdoo_asked": "no",
+                "confirm_delete": "yes",
             }
         }
     )
@@ -137,6 +139,7 @@ def load(path=None):
         labdoo_online=_bool(s.get("labdoo_online"), False),
         labdoo_user=(s.get("labdoo_user") or "").strip(),
         labdoo_asked=_bool(s.get("labdoo_asked"), False),
+        confirm_delete=_bool(s.get("confirm_delete"), True),
     )
 
 

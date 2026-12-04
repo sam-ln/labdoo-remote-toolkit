@@ -449,3 +449,62 @@ def test_print_labels(app, tmp_path, monkeypatch):
     w.print_labels()
     assert picked["rows"] == 3
     assert opened == ["https://platform.labdoo.org/content/tag-one-dooject?id=000067211&id=000067210"]
+
+
+def test_delete_key_and_dont_ask(app, tmp_path, monkeypatch):
+    from PySide6.QtTest import QTest
+
+    db = Database(str(tmp_path / "d.sqlite3"))
+    for s in ("A1", "B2", "C3"):
+        db.touch(s, "h", "10.0.0.5")
+    cfg = Cfg()
+    cfg.path = str(tmp_path / "s.ini")
+    (tmp_path / "s.ini").write_text("[server]\n")
+    cfg.confirm_delete = True
+    monkeypatch.setattr(gui.MainWindow, "_startup_labdoo", lambda self: None)
+    for old in app.topLevelWidgets():  # other tests' windows must not hold the focus
+        old.close()
+    w = gui.MainWindow(cfg, db, FakeBackend(), gui.Bridge())
+    w.show()
+    w.activateWindow()
+    QtWidgets.QApplication.processEvents()
+    asked = []
+
+    def answer(reply, tick):
+        def fake_exec(box):
+            asked.append(box.text())
+            box.checkBox().setChecked(tick)
+            return reply
+        monkeypatch.setattr(gui.QMessageBox, "exec", fake_exec)
+
+    # No: nothing deleted
+    answer(gui.QMessageBox.No, True)
+    w.select_serial("A1")
+    w.table.setFocus()
+    QTest.keyClick(w.table, gui.Qt.Key_Delete)
+    assert asked and "A1" in asked[0] and db.get("A1") and cfg.confirm_delete
+
+    # Yes with "Don't ask again": deleted, setting stored and shown in the menu
+    answer(gui.QMessageBox.Yes, True)
+    w.select_serial("A1")
+    QTest.keyClick(w.table, gui.Qt.Key_Delete)
+    assert db.get("A1") is None and cfg.confirm_delete is False
+    assert "confirm_delete = no" in (tmp_path / "s.ini").read_text() and not w.act_confirm_delete.isChecked()
+
+    # no more question
+    asked.clear()
+    w.select_serial("B2")
+    QTest.keyClick(w.table, gui.Qt.Key_Delete)
+    assert asked == [] and db.get("B2") is None
+
+    # Del in the filter field edits the text, it does not delete
+    w.select_serial("C3")
+    w.filter.setText("x")
+    w.filter.setFocus()
+    w.filter.setCursorPosition(0)
+    QTest.keyClick(w.filter, gui.Qt.Key_Delete)
+    assert db.get("C3") and w.filter.text() == ""
+
+    w.act_confirm_delete.setChecked(True)
+    assert cfg.confirm_delete is True
+    w.close()

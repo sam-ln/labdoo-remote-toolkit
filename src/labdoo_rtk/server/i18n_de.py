@@ -458,6 +458,12 @@ DE = {
     "labdoo.org sent a page this version cannot read. The site may have changed; please report it.": (
         "labdoo.org hat eine Seite geschickt, die diese Version nicht lesen kann. Die Seite hat sich eventuell geändert; bitte melden."
     ),
+    "Don't ask again": "Nicht mehr fragen",
+    "Ask before deleting records": "Vor dem Löschen von Einträgen fragen",
+    "You can turn the question back on in Settings → Ask before deleting records.": (
+        "Die Frage lässt sich unter Einstellungen → Vor dem Löschen von Einträgen fragen wieder einschalten."
+    ),
+    "Removes the selected laptops from the list (Del key)": "Entfernt die ausgewählten Laptops aus der Liste (Entf-Taste)",
     "Print labels": "Etiketten drucken",
     "Print labels…": "Etiketten drucken…",
     "Print labels of {n}": "Etiketten von {n} drucken",

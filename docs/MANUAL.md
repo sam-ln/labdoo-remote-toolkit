@@ -147,7 +147,7 @@ After the wipe, the result per drive is under **Wipe** in the Information tab, a
 
 - **Re-run checks** runs all hardware checks again, for example after plugging in a charger.
 - **Reboot** / **Shut down** restart or switch off the laptops.
-- **Delete record** removes the laptops from the list (a connected laptop reappears with its next report).
+- **Delete record** (or the Del key in the list) removes the laptops from the list (a connected laptop reappears with its next report). The question before it has a **Don't ask again** box; turn it back on in **Settings → Ask before deleting records**.
 - **File → Export CSV…** saves all laptops as a table for Excel or LibreOffice.
 
 ## Fill the Labdoo form with the Firefox extension

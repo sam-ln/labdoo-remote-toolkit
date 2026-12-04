@@ -6,6 +6,7 @@ import logging
 import os
 import re
 import subprocess
+import sys
 import tempfile
 
 from PySide6.QtCore import (
@@ -32,6 +33,7 @@ from PySide6.QtGui import (
     QGuiApplication,
     QIcon,
     QKeySequence,
+    QShortcut,
     QPainter,
     QPixmap,
     QRegularExpressionValidator,
@@ -2027,6 +2029,7 @@ class MainWindow(QMainWindow):
         self.btn_reboot = QPushButton(_("Reboot"))
         self.btn_shutdown = QPushButton(_("Shut down"))
         self.btn_delete = QPushButton(_("Delete record"))
+        self.btn_delete.setToolTip(_("Removes the selected laptops from the list (Del key)"))
         for b in (self.btn_shred, self.btn_stop, self.btn_cmd, self.btn_recheck, self.btn_reboot, self.btn_shutdown):
             actions.addWidget(b)
         actions.addStretch(1)
@@ -2062,6 +2065,9 @@ class MainWindow(QMainWindow):
         self.btn_reboot.clicked.connect(lambda: self._simple("reboot", _("Reboot")))
         self.btn_shutdown.clicked.connect(lambda: self._simple("shutdown", _("Shut down")))
         self.btn_delete.clicked.connect(self.do_delete)
+        # Del (and the Mac's backspace-like delete key) in the list
+        for key in [QKeySequence.Delete] + ([QKeySequence(Qt.Key_Backspace)] if sys.platform == "darwin" else []):
+            QShortcut(key, self.table, self.do_delete, context=Qt.WidgetShortcut)
 
         bridge.event.connect(self.on_event)
         self.labdoo_job = None
@@ -2147,6 +2153,10 @@ class MainWindow(QMainWindow):
         self.act_labdoo_online.setChecked(bool(getattr(self.cfg, "labdoo_online", False)))
         self.act_labdoo_online.toggled.connect(self.set_labdoo_online)
         st.addAction(self.act_labdoo_online)
+        self.act_confirm_delete = QAction(_("Ask before deleting records"), self, checkable=True)
+        self.act_confirm_delete.setChecked(bool(getattr(self.cfg, "confirm_delete", True)))
+        self.act_confirm_delete.toggled.connect(self.set_confirm_delete)
+        st.addAction(self.act_confirm_delete)
         h = self.menuBar().addMenu(_("&Help"))
         a = QAction(_("Introduction"), self)
         a.triggered.connect(self.show_intro)
@@ -2599,13 +2609,41 @@ class MainWindow(QMainWindow):
         if dlg.exec() == QDialog.Accepted and dlg.cmd.text().strip():
             self._send(serials, "exec", cmd=dlg.cmd.text().strip(), timeout=dlg.timeout.value())
 
+    def set_confirm_delete(self, on):
+        on = bool(on)
+        if on != bool(getattr(self.cfg, "confirm_delete", True)):
+            try:
+                server_config.set_value(self.cfg.path, "confirm_delete", "yes" if on else "no")
+            except OSError as exc:
+                log.warning("could not store confirm_delete: %s", exc)
+            self.cfg.confirm_delete = on
+        if self.act_confirm_delete.isChecked() != on:
+            self.act_confirm_delete.setChecked(on)
+
+    def _confirm_delete(self, serials):
+        """Ask before deleting, unless the user chose not to be asked."""
+        if not getattr(self.cfg, "confirm_delete", True):
+            return True
+        box = QMessageBox(
+            QMessageBox.Question,
+            _("Delete"),
+            _("Delete the stored records of {n} device(s)?", n=len(serials)) + "\n\n" + "\n".join(serials),
+            QMessageBox.Yes | QMessageBox.No,
+            self,
+        )
+        box.setDefaultButton(QMessageBox.Yes)
+        dont_ask = QCheckBox(_("Don't ask again"))
+        box.setCheckBox(dont_ask)
+        if box.exec() != QMessageBox.Yes:
+            return False
+        if dont_ask.isChecked():
+            self.set_confirm_delete(False)
+            self.statusBar().showMessage(_("You can turn the question back on in Settings → Ask before deleting records."), 10000)
+        return True
+
     def do_delete(self):
         serials = self.selected_serials()
-        if not serials:
-            return
-        if QMessageBox.question(
-            self, _("Delete"), _("Delete the stored records of {n} device(s)?", n=len(serials)) + "\n\n" + "\n".join(serials)
-        ) != QMessageBox.Yes:
+        if not serials or not self._confirm_delete(serials):
             return
         for s in serials:
             self.db.delete(s)
