@@ -184,3 +184,11 @@ def test_get_errors(monkeypatch):
     with pytest.raises(labdoo.LabdooError) as info:
         labdoo.parse_dashboard("<html>maintenance</html>")
     assert info.value.kind == "page"
+
+
+def test_labels_urls():
+    base = "https://platform.labdoo.org/content/tag-one-dooject?"
+    assert labdoo.labels_urls(["67220", "000067212", "67220"]) == [base + "id=000067220&id=000067212"]
+    assert labdoo.labels_urls([]) == []
+    urls = labdoo.labels_urls([str(n) for n in range(1, 251)])
+    assert len(urls) == 3 and urls[2].count("id=") == 50 and all(len(u) < 2000 for u in urls)

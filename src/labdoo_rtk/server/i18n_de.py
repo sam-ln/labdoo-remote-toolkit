@@ -458,6 +458,23 @@ DE = {
     "labdoo.org sent a page this version cannot read. The site may have changed; please report it.": (
         "labdoo.org hat eine Seite geschickt, die diese Version nicht lesen kann. Die Seite hat sich eventuell geändert; bitte melden."
     ),
+    "Print labels": "Etiketten drucken",
+    "Print labels…": "Etiketten drucken…",
+    "Print labels of {n}": "Etiketten von {n} drucken",
+    "Print the Labdoo labels of the selected laptops. With none selected, choose them in a list.": (
+        "Druckt die Labdoo-Etiketten der ausgewählten Laptops. Ist keiner ausgewählt, werden sie in einer Liste ausgewählt."
+    ),
+    "Select the laptops whose labels you want to print. The labels open on labdoo.org in the browser; print them from there.": (
+        "Laptops auswählen, deren Etiketten gedruckt werden sollen. Die Etiketten öffnen sich auf labdoo.org im Browser und werden dort gedruckt."
+    ),
+    "{n} laptop(s) without Labdoo ID are not listed.": "{n} Laptop(s) ohne Labdoo-ID werden nicht angezeigt.",
+    "None of the selected laptops has a Labdoo ID yet. Tag them on labdoo.org first.": (
+        "Keiner der ausgewählten Laptops hat schon eine Labdoo-ID. Zuerst auf labdoo.org taggen."
+    ),
+    "Opened the labels of {n} laptop(s) in the browser. Print them from there.": (
+        "Etiketten von {n} Laptop(s) im Browser geöffnet. Von dort drucken."
+    ),
+    "{n} without Labdoo ID skipped.": "{n} ohne Labdoo-ID übersprungen.",
     "Import from Labdoo…": "Von Labdoo importieren…",
     "Add a laptop from labdoo.org by its Labdoo ID": "Laptop anhand seiner Labdoo-ID von labdoo.org hinzufügen",
     "Loading the list of dootronics from labdoo.org …": "Liste der Dootronics wird von labdoo.org geladen …",

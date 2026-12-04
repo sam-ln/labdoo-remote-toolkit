@@ -408,3 +408,44 @@ def test_labdoo_update_at_start(app, monkeypatch):
     w.cfg.labdoo_asked = True
     gui.MainWindow._startup_labdoo(w)
     assert calls == [True]
+
+
+def test_print_labels(app, tmp_path, monkeypatch):
+    db = Database(str(tmp_path / "d.sqlite3"))
+    for n, serial in enumerate(("A1", "B2", "C3", "D4")):
+        db.touch(serial, "h", "10.0.0.5")
+        if serial != "D4":
+            db.set_labdoo(serial, f"0000672{10 + n}", "S1")
+    cfg = Cfg()
+    cfg.labdoo_online = True
+    monkeypatch.setattr(gui.MainWindow, "_startup_labdoo", lambda self: None)
+    w = gui.MainWindow(cfg, db, FakeBackend(), gui.Bridge())
+    opened = []
+    monkeypatch.setattr(gui.QDesktopServices, "openUrl", lambda u: opened.append(u.toString()))
+    assert not w.btn_labels.isHidden()
+
+    # selected laptops: their labels on one page, untagged ones skipped
+    w.table.selectAll()
+    w.print_labels()
+    assert len(opened) == 1 and opened[0].count("id=") == 3 and "id=000067212" in opened[0]
+    assert "1 without Labdoo ID skipped" in w.statusBar().currentMessage()
+
+    # nothing selected: choose in the dialog
+    w.table.clearSelection()
+    picked = {}
+
+    def fake_exec(dlg):
+        picked["rows"] = dlg.pick.table.rowCount()
+        assert "1 laptop(s) without Labdoo ID" in dlg.findChildren(QtWidgets.QLabel)[0].text()
+        assert not dlg.btn_print.isEnabled()
+        dlg.pick.table.setCurrentCell(1, 0)  # 67211, sorted newest first
+        dlg.pick.select_from(newer=False)
+        assert dlg.btn_print.text() == "Print labels of 2"
+        dlg.do_print()
+        return dlg.result()
+
+    monkeypatch.setattr(gui.PrintLabelsDialog, "exec", fake_exec)
+    opened.clear()
+    w.print_labels()
+    assert picked["rows"] == 3
+    assert opened == ["https://platform.labdoo.org/content/tag-one-dooject?id=000067211&id=000067210"]

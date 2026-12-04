@@ -65,6 +65,7 @@ Python 3.9+. Server data: `%APPDATA%\LabdooRTK\`, `~/Library/Application Support
 - Labdoo ID: 9 digits with leading zeros (`000067212`); page `https://platform.labdoo.org/content/000067212` (404 if unknown).
 - Public dashboard `https://platform.labdoo.org/content/dootronics-dashboard` (no login, ~66 MB, ~6 MB gzip) holds every dootronic: ID, status, hub, country, serial, model, date. Rows end with a free-text column `id:… status:… serialnumber:… pickmeup:… model:… createddate:…`. About 67,000 entries; ~7,000 placeholder serials ("unknown", "NA", …); ~1,000 serials on several IDs.
 - `robots.txt` disallows crawlers, so downloads only happen on user request and only when "Allow connections to labdoo.org" is on.
+- Labels: `https://platform.labdoo.org/content/tag-one-dooject?id=000067212&id=000067220` shows three labels (device, adapter, battery compartment) per ID on one page; repeated `id` keeps the order, unknown IDs are skipped, no login. `id_first`/`id_last` gives a range. Comma lists don't work.
 - Statuses: S0 Tagged, S1 Donated (QA pending), S2 Passed QA, S3 Assigned to an edoovillage, S4 Deployed, S5 Waiting for repair/recycling, S6 Recycled, S7/S8 Library, S9 Deployed but not working, T1/T2 In transit, L1 Lost. German names are in `i18n_de.py`.
 
 ## History (main decisions)

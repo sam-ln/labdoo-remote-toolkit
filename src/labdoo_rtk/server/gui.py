@@ -808,6 +808,121 @@ def labdoo_error_text(exc, error=""):
     return _("Could not load the data from labdoo.org.") + "\n" + reason
 
 
+class PickList(QWidget):
+    """Table of dootronics (first column the Labdoo ID) to pick several
+    from: Shift/Ctrl+click, select all or none, all newer or older than
+    the current one. Rows carry a dict with at least "id"."""
+
+    changed = Signal()
+
+    def __init__(self, cols, widths=(), parent=None):
+        super().__init__(parent)
+        self.cols = cols
+        lay = QVBoxLayout(self)
+        lay.setContentsMargins(0, 0, 0, 0)
+        self.table = QTableWidget(0, len(cols))
+        self.table.setHorizontalHeaderLabels([_(c) for c in cols])
+        self.table.setSelectionBehavior(QAbstractItemView.SelectRows)
+        self.table.setSelectionMode(QAbstractItemView.ExtendedSelection)
+        self.table.setEditTriggers(QAbstractItemView.NoEditTriggers)
+        self.table.verticalHeader().setVisible(False)
+        self.table.setAlternatingRowColors(True)
+        self.table.setContextMenuPolicy(Qt.ActionsContextMenu)
+        h = self.table.horizontalHeader()
+        h.setStretchLastSection(True)
+        for col, width in enumerate(widths):
+            h.resizeSection(col, width)
+        self.table.itemSelectionChanged.connect(self.changed)
+        self.table.currentCellChanged.connect(lambda *a: self.update_buttons(self._enabled))
+        lay.addWidget(self.table, 1)
+
+        sel = QHBoxLayout()
+        self.btn_all = QPushButton(_("Select all"))
+        self.btn_none = QPushButton(_("Select none"))
+        self.btn_newer = QPushButton(_("All newer than this"))
+        self.btn_older = QPushButton(_("All older than this"))
+        self.btn_newer.setToolTip(_("Selects this dootronic and all with a higher Labdoo ID"))
+        self.btn_older.setToolTip(_("Selects this dootronic and all with a lower Labdoo ID"))
+        self.buttons = (self.btn_all, self.btn_none, self.btn_newer, self.btn_older)
+        for b, fn in zip(self.buttons, (
+            self.table.selectAll,
+            self.table.clearSelection,
+            lambda: self.select_from(newer=True),
+            lambda: self.select_from(newer=False),
+        )):
+            b.setAutoDefault(False)
+            b.clicked.connect(fn)
+            sel.addWidget(b)
+            act = QAction(b.text(), self.table)
+            act.triggered.connect(fn)
+            self.table.addAction(act)
+        sel.addStretch(1)
+        tip = QLabel(_("Shift+click selects a range, Ctrl+click adds single ones."))
+        tip.setStyleSheet("color: #666;")
+        sel.addWidget(tip)
+        lay.addLayout(sel)
+        self._enabled = True
+        self.update_buttons()
+
+    def set_rows(self, rows):
+        """rows: (entry, values after the ID, grey tooltip or None), shown
+        newest (highest ID) first."""
+        self.table.setSortingEnabled(False)
+        self.table.clearContents()
+        self.table.setRowCount(len(rows))
+        status_col = list(self.cols).index("Labdoo status") if "Labdoo status" in self.cols else -1
+        for r, (e, values, grey) in enumerate(rows):
+            for c, v in enumerate((labdoo.short_id(e["id"]),) + tuple(values)):
+                item = QTableWidgetItem(v)
+                if c == 0:
+                    item.setData(Qt.UserRole, e)
+                    item.setData(Qt.DisplayRole, int(e["id"]))
+                if c == status_col and v:
+                    item.setToolTip(present.labdoo_status_text(v))
+                if grey:
+                    item.setForeground(QBrush(GREY))
+                    item.setToolTip(grey)
+                self.table.setItem(r, c, item)
+        self.table.setSortingEnabled(True)
+        self.table.sortItems(0, Qt.DescendingOrder)
+        if rows:
+            self.table.setCurrentCell(0, 0, QItemSelectionModel.NoUpdate)
+        self.update_buttons(self._enabled)
+
+    def selected_rows(self):
+        return sorted({i.row() for i in self.table.selectionModel().selectedRows()})
+
+    def entry_at(self, row):
+        item = self.table.item(row, 0)
+        return item.data(Qt.UserRole) if item else None
+
+    def selected_entries(self):
+        return [self.entry_at(r) for r in self.selected_rows()]
+
+    def select_from(self, newer):
+        """Select the current dootronic and all newer (higher ID) or older ones."""
+        cur = self.entry_at(self.table.currentRow())
+        if not cur:
+            return
+        sel = QItemSelection()
+        for r in range(self.table.rowCount()):
+            e = self.entry_at(r)
+            if e and (int(e["id"]) >= int(cur["id"]) if newer else int(e["id"]) <= int(cur["id"])):
+                sel.select(self.table.model().index(r, 0), self.table.model().index(r, len(self.cols) - 1))
+        self.table.selectionModel().select(sel, QItemSelectionModel.ClearAndSelect)
+
+    def update_buttons(self, enabled=True):
+        self._enabled = enabled
+        has_rows = self.table.rowCount() > 0
+        current = self.table.currentRow() >= 0
+        for b in (self.btn_all, self.btn_none):
+            b.setEnabled(has_rows and enabled)
+        for b in (self.btn_newer, self.btn_older):
+            b.setEnabled(has_rows and current and enabled)
+        for a, b in zip(self.table.actions(), self.buttons):
+            a.setEnabled(b.isEnabled())
+
+
 class LabdooImportDialog(QDialog):
     """Import dootronics from labdoo.org: a list of Labdoo IDs, or all
     dootronics of one user, picked from a list. After exec(), entries holds
@@ -857,45 +972,12 @@ class LabdooImportDialog(QDialog):
         row.addWidget(hint, 1)
         ul.addLayout(row)
 
-        self.table = QTableWidget(0, len(self.COLS))
-        self.table.setHorizontalHeaderLabels([_(c) for c in self.COLS])
-        self.table.setSelectionBehavior(QAbstractItemView.SelectRows)
-        self.table.setSelectionMode(QAbstractItemView.ExtendedSelection)
-        self.table.setEditTriggers(QAbstractItemView.NoEditTriggers)
-        self.table.verticalHeader().setVisible(False)
-        self.table.setAlternatingRowColors(True)
-        self.table.setContextMenuPolicy(Qt.ActionsContextMenu)
-        h = self.table.horizontalHeader()
-        h.setStretchLastSection(True)
-        for col, width in enumerate((90, 110, 260, 170)):
-            h.resizeSection(col, width)
-        self.table.itemSelectionChanged.connect(self._update_buttons)
-        ul.addWidget(self.table, 1)
-
-        sel = QHBoxLayout()
-        self.btn_all = QPushButton(_("Select all"))
-        self.btn_none = QPushButton(_("Select none"))
-        self.btn_newer = QPushButton(_("All newer than this"))
-        self.btn_older = QPushButton(_("All older than this"))
-        self.btn_newer.setToolTip(_("Selects this dootronic and all with a higher Labdoo ID"))
-        self.btn_older.setToolTip(_("Selects this dootronic and all with a lower Labdoo ID"))
-        for b, fn in (
-            (self.btn_all, self.table.selectAll),
-            (self.btn_none, self.table.clearSelection),
-            (self.btn_newer, lambda: self.select_from(newer=True)),
-            (self.btn_older, lambda: self.select_from(newer=False)),
-        ):
-            b.setAutoDefault(False)
-            b.clicked.connect(fn)
-            sel.addWidget(b)
-            act = QAction(b.text(), self.table)
-            act.triggered.connect(fn)
-            self.table.addAction(act)
-        sel.addStretch(1)
-        tip = QLabel(_("Shift+click selects a range, Ctrl+click adds single ones."))
-        tip.setStyleSheet("color: #666;")
-        sel.addWidget(tip)
-        ul.addLayout(sel)
+        self.pick = PickList(self.COLS, (90, 110, 260, 170))
+        self.pick.changed.connect(self._update_buttons)
+        self.table = self.pick.table
+        self.btn_all, self.btn_none = self.pick.btn_all, self.pick.btn_none
+        self.btn_newer, self.btn_older = self.pick.btn_newer, self.pick.btn_older
+        ul.addWidget(self.pick, 1)
         self.tabs.addTab(user, _("All of a user"))
         self.tabs.currentChanged.connect(self._update_buttons)
         lay.addWidget(self.tabs, 1)
@@ -926,11 +1008,10 @@ class LabdooImportDialog(QDialog):
         return [d["serial"] for d in devs], {d.get("labdoo_id") for d in devs if d.get("labdoo_id")}
 
     def _selected_rows(self):
-        return sorted({i.row() for i in self.table.selectionModel().selectedRows()})
+        return self.pick.selected_rows()
 
     def _entry_at(self, row):
-        item = self.table.item(row, 0)
-        return item.data(Qt.UserRole) if item else None
+        return self.pick.entry_at(row)
 
     def _update_buttons(self):
         busy = self.job is not None
@@ -943,15 +1024,8 @@ class LabdooImportDialog(QDialog):
             enabled = n > 0
             self.btn_import.setText(_("Import {n}", n=n) if n else _("Import"))
         self.btn_import.setEnabled(enabled and not busy)
-        has_rows = self.table.rowCount() > 0
-        current = self.table.currentRow() >= 0
-        for b in (self.btn_all, self.btn_none):
-            b.setEnabled(has_rows and not busy)
-        for b in (self.btn_newer, self.btn_older):
-            b.setEnabled(has_rows and current and not busy)
+        self.pick.update_buttons(not busy)
         self.btn_load.setEnabled(not busy)
-        for a, b in zip(self.table.actions(), (self.btn_all, self.btn_none, self.btn_newer, self.btn_older)):
-            a.setEnabled(b.isEnabled())
 
     def _run(self, fn, done, text):
         self.job = Job(fn)
@@ -1005,33 +1079,13 @@ class LabdooImportDialog(QDialog):
                 pass
         self.user_entries = entries
         serials, ids = self._known()
-        self.table.setSortingEnabled(False)
-        self.table.clearContents()
-        self.table.setRowCount(len(entries))
-        for r, e in enumerate(entries):
+        rows = []
+        for e in entries:
             known = e["id"] in ids or any(labdoo.same_serial(s, e.get("serial") or "") for s in serials)
-            values = (
-                labdoo.short_id(e["id"]),
-                e.get("status") or "",
-                e.get("model") or "",
-                e.get("serial") or "",
-                e.get("created") or "",
-            )
-            for c, v in enumerate(values):
-                item = QTableWidgetItem(v)
-                if c == 0:
-                    item.setData(Qt.UserRole, e)
-                    item.setData(Qt.DisplayRole, int(e["id"]))
-                if c == 1 and v:
-                    item.setToolTip(present.labdoo_status_text(v))
-                if known:
-                    item.setForeground(QBrush(GREY))
-                    item.setToolTip(_("Already in the list; importing updates its Labdoo ID and status"))
-                self.table.setItem(r, c, item)
-        self.table.setSortingEnabled(True)
-        self.table.sortItems(0, Qt.DescendingOrder)
+            values = (e.get("status") or "", e.get("model") or "", e.get("serial") or "", e.get("created") or "")
+            rows.append((e, values, _("Already in the list; importing updates its Labdoo ID and status") if known else None))
+        self.pick.set_rows(rows)
         if entries:
-            self.table.setCurrentCell(0, 0, QItemSelectionModel.NoUpdate)
             self.status.setStyleSheet("")
             self.status.setText(_("{n} dootronics of user {id}. Select the ones to import.", n=len(entries), id=uid))
         else:
@@ -1039,17 +1093,7 @@ class LabdooImportDialog(QDialog):
         self._update_buttons()
 
     def select_from(self, newer):
-        """Select the current dootronic and all newer (higher ID) or older ones."""
-        cur = self._entry_at(self.table.currentRow())
-        if not cur:
-            return
-        sm = self.table.selectionModel()
-        sel = QItemSelection()
-        for r in range(self.table.rowCount()):
-            e = self._entry_at(r)
-            if e and (e["id"] >= cur["id"] if newer else e["id"] <= cur["id"]):
-                sel.select(self.table.model().index(r, 0), self.table.model().index(r, len(self.COLS) - 1))
-        sm.select(sel, QItemSelectionModel.ClearAndSelect)
+        self.pick.select_from(newer)
 
     # -- import
 
@@ -1086,6 +1130,62 @@ class LabdooImportDialog(QDialog):
             return
         self.entries, self.missing = result
         self.accept()
+
+
+class PrintLabelsDialog(QDialog):
+    """Pick laptops with a Labdoo ID whose labels to print. After exec(),
+    ids holds the chosen Labdoo IDs."""
+
+    COLS = ("Labdoo ID", "Labdoo status", "Model", "Serial", "Date added")
+
+    def __init__(self, parent, db):
+        super().__init__(parent)
+        self.ids = []
+        self.setWindowTitle(_("Print labels"))
+        self.resize(820, 560)
+        lay = QVBoxLayout(self)
+        devs = db.all()
+        tagged = [d for d in devs if d.get("labdoo_id")]
+        text = _("Select the laptops whose labels you want to print. The labels open on labdoo.org in the browser; print them from there.")
+        if len(tagged) < len(devs):
+            text += " " + _("{n} laptop(s) without Labdoo ID are not listed.", n=len(devs) - len(tagged))
+        info = QLabel(text)
+        info.setWordWrap(True)
+        lay.addWidget(info)
+        self.pick = PickList(self.COLS, (90, 110, 260, 170))
+        self.pick.set_rows([
+            (
+                {"id": d["labdoo_id"], "serial": d["serial"]},
+                (d.get("labdoo_status") or "", present.model(d), d["serial"], present.fmt_time(d.get("first_seen")) or ""),
+                None,
+            )
+            for d in tagged
+        ])
+        self.pick.changed.connect(self._update_buttons)
+        self.pick.table.doubleClicked.connect(lambda *_a: self.do_print())
+        lay.addWidget(self.pick, 1)
+        bottom = QHBoxLayout()
+        bottom.addStretch(1)
+        self.btn_print = QPushButton(_("Print labels"))
+        self.btn_print.setDefault(True)
+        self.btn_print.clicked.connect(self.do_print)
+        cancel = QPushButton(_("Cancel"))
+        cancel.setAutoDefault(False)
+        cancel.clicked.connect(self.reject)
+        bottom.addWidget(self.btn_print)
+        bottom.addWidget(cancel)
+        lay.addLayout(bottom)
+        self._update_buttons()
+
+    def _update_buttons(self):
+        n = len(self.pick.selected_rows())
+        self.btn_print.setText(_("Print labels of {n}", n=n) if n else _("Print labels"))
+        self.btn_print.setEnabled(n > 0)
+
+    def do_print(self):
+        self.ids = [e["id"] for e in self.pick.selected_entries()]
+        if self.ids:
+            self.accept()
 
 
 def load_usb_state(path):
@@ -1904,8 +2004,12 @@ class MainWindow(QMainWindow):
         self.btn_labdoo_import = QPushButton(_("Import from Labdoo…"))
         self.btn_labdoo_import.setToolTip(_("Add a laptop from labdoo.org by its Labdoo ID"))
         self.btn_labdoo_import.clicked.connect(self.import_labdoo)
+        self.btn_labels = QPushButton(_("Print labels…"))
+        self.btn_labels.setToolTip(_("Print the Labdoo labels of the selected laptops. With none selected, choose them in a list."))
+        self.btn_labels.clicked.connect(self.print_labels)
         top.addWidget(self.btn_labdoo_update)
         top.addWidget(self.btn_labdoo_import)
+        top.addWidget(self.btn_labels)
         self.btn_clientcfg = QPushButton(_("Prepare USB Boot Device…"))
         self.btn_clientcfg.clicked.connect(lambda: self.generate_client_config())
         top.addWidget(self.btn_clientcfg)
@@ -2141,7 +2245,34 @@ class MainWindow(QMainWindow):
             self.table.setColumnHidden([k for k, _l in COLUMNS].index(key), not on)
         self.btn_labdoo_update.setVisible(on)
         self.btn_labdoo_import.setVisible(on)
+        self.btn_labels.setVisible(on)
         self.detail.set_labdoo_on(on)
+
+    def print_labels(self):
+        """Open Labdoo's label page for the selected laptops; with none
+        selected, choose them in a dialog first."""
+        serials = self.selected_serials()
+        if serials:
+            devs = [self.db.get(s) for s in serials]
+            ids = [d["labdoo_id"] for d in devs if d and d.get("labdoo_id")]
+            if not ids:
+                QMessageBox.information(
+                    self, _("Print labels"),
+                    _("None of the selected laptops has a Labdoo ID yet. Tag them on labdoo.org first."),
+                )
+                return
+            skipped = len(serials) - len(ids)
+        else:
+            dlg = PrintLabelsDialog(self, self.db)
+            if not dlg.exec():
+                return
+            ids, skipped = dlg.ids, 0
+        for u in labdoo.labels_urls(ids):
+            QDesktopServices.openUrl(QUrl(u))
+        msg = _("Opened the labels of {n} laptop(s) in the browser. Print them from there.", n=len(ids))
+        if skipped:
+            msg += " " + _("{n} without Labdoo ID skipped.", n=skipped)
+        self.statusBar().showMessage(msg, 15000)
 
     def _open_on_labdoo(self, index):
         if not getattr(self.cfg, "labdoo_online", False):
