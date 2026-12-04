@@ -226,6 +226,7 @@ def page(target, target_id=0):
         "error": _("Upload failed: {error}"),
         "gone": _("The web server on the computer has stopped."),
         "serial": _("Serial number"),
+        "empty": _("Take or choose a picture of the laptop"),
         "changed": _("The laptop on the computer has changed. Check the name above before you use the picture."),
     }
     model = target.get("model") or ""
@@ -239,6 +240,7 @@ def page(target, target_id=0):
         take=html.escape(texts["take"]),
         choose=html.escape(texts["choose"]),
         upload=html.escape(texts["upload"]),
+        empty=html.escape(texts["empty"]),
         # JSON inside <script>: "<" escaped so no text can end the script
         texts=json.dumps(texts).replace("<", "\\u003c"),
         target_id=int(target_id),
@@ -249,42 +251,69 @@ PAGE = """<!doctype html>
 <html lang="{lang}">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>{title}</title>
 <style>
-  :root {{ --accent: #f14e00; --fg: #222; --bg: #fff; --muted: #666; --line: #ddd; }}
-  @media (prefers-color-scheme: dark) {{ :root {{ --fg: #eee; --bg: #181818; --muted: #aaa; --line: #444; }} }}
+  :root {{ --accent: #f14e00; --fg: #222; --bg: #fff; --muted: #666; --line: #ccc; --stage: #f4f4f4; }}
+  @media (prefers-color-scheme: dark) {{ :root {{ --fg: #eee; --bg: #181818; --muted: #aaa; --line: #555; --stage: #222; }} }}
+  * {{ box-sizing: border-box; }}
+  html, body {{ height: 100%; }}
   body {{ margin: 0; font: 16px/1.4 system-ui, sans-serif; color: var(--fg); background: var(--bg); }}
-  main {{ max-width: 560px; margin: 0 auto; padding: 16px; }}
-  header {{ font-weight: 600; color: var(--accent); margin-bottom: 12px; }}
+  /* the whole screen: laptop and buttons on top, the picture in the middle, "Use this picture" at the bottom */
+  main {{ display: flex; flex-direction: column; gap: 10px; height: 100vh; height: 100dvh; max-width: 720px; margin: 0 auto;
+    padding: max(12px, env(safe-area-inset-top)) max(16px, env(safe-area-inset-right))
+             max(12px, env(safe-area-inset-bottom)) max(16px, env(safe-area-inset-left)); }}
+  .top {{ display: flex; align-items: baseline; justify-content: space-between; gap: 8px; }}
+  header {{ font-weight: 600; color: var(--accent); font-size: 14px; }}
   .muted {{ color: var(--muted); font-size: 14px; }}
-  h1 {{ font-size: 22px; margin: 2px 0 2px; overflow-wrap: anywhere; }}
-  .buttons {{ display: flex; gap: 10px; margin: 18px 0 12px; }}
-  .buttons label, button {{ flex: 1; text-align: center; padding: 14px 8px; border-radius: 8px; font: inherit; font-weight: 600;
+  h1 {{ font-size: 20px; line-height: 1.25; margin: 0; overflow-wrap: anywhere; border-radius: 4px; }}
+  .buttons {{ display: flex; gap: 10px; }}
+  .buttons label, button {{ flex: 1; text-align: center; padding: 14px 8px; border-radius: 10px; font: inherit; font-weight: 600;
     border: 2px solid var(--accent); background: var(--bg); color: var(--accent); cursor: pointer; }}
-  button {{ width: 100%; background: var(--accent); color: #fff; }}
+  button {{ flex: none; width: 100%; background: var(--accent); color: #fff; }}
   button:disabled {{ opacity: .4; }}
   input[type=file] {{ display: none; }}
-  #preview {{ display: none; width: 100%; max-height: 55vh; object-fit: contain; border: 1px solid var(--line); border-radius: 8px; margin-bottom: 12px; }}
-  #status {{ margin-top: 12px; min-height: 1.4em; }}
+  #stage {{ flex: 1; min-height: 0; display: flex; align-items: center; justify-content: center; overflow: hidden;
+    border-radius: 12px; background: var(--stage); border: 2px dashed var(--line); cursor: pointer; }}
+  #stage.has {{ border-style: solid; border-color: transparent; }}
+  #preview {{ display: none; width: 100%; height: 100%; object-fit: contain; }}
+  #stage.has #preview {{ display: block; }}
+  #stage.has #placeholder {{ display: none; }}
+  #placeholder {{ display: flex; flex-direction: column; align-items: center; gap: 12px; padding: 16px; color: var(--muted); text-align: center; }}
+  #placeholder svg {{ width: min(60vw, 240px); height: auto; }}
+  #status {{ min-height: 1.4em; font-size: 15px; }}
+  #status:empty {{ display: none; }}
   h1.changed {{ animation: changed 1.5s; }}
   @keyframes changed {{ from {{ background: var(--accent); color: #fff; }} to {{ background: transparent; }} }}
   .ok {{ color: #2e7d32; }} .bad {{ color: #c62828; }}
+  @media (prefers-color-scheme: dark) {{ .ok {{ color: #66bb6a; }} .bad {{ color: #ef5350; }} }}
 </style>
 </head>
 <body>
 <main>
-  <header>Labdoo RTK</header>
-  <div class="muted">{photo_of}</div>
-  <h1 id="model">{model}</h1>
-  <div class="muted" id="serial">{serial}</div>
+  <div>
+    <div class="top"><span class="muted">{photo_of}</span><header>Labdoo RTK</header></div>
+    <h1 id="model">{model}</h1>
+    <div class="muted" id="serial">{serial}</div>
+  </div>
   <div class="buttons">
     <label>{take}<input id="camera" type="file" accept="image/*" capture="environment"></label>
     <label>{choose}<input id="file" type="file" accept="image/*"></label>
   </div>
-  <img id="preview" alt="">
-  <button id="upload" type="button" disabled>{upload}</button>
+  <label id="stage" for="camera">
+    <span id="placeholder">
+      <svg viewBox="0 0 240 160" fill="none" stroke="currentColor" stroke-width="4" stroke-linejoin="round" stroke-linecap="round" aria-hidden="true">
+        <rect x="44" y="14" width="152" height="100" rx="8"/>
+        <path d="M20 128h200l-12 18H32z"/>
+        <path d="M100 52h10l6-9h18l6 9h10a5 5 0 0 1 5 5v28a5 5 0 0 1-5 5h-50a5 5 0 0 1-5-5V57a5 5 0 0 1 5-5z"/>
+        <circle cx="125" cy="71" r="10"/>
+      </svg>
+      <span>{empty}</span>
+    </span>
+    <img id="preview" alt="">
+  </label>
   <div id="status"></div>
+  <button id="upload" type="button" disabled>{upload}</button>
 </main>
 <script>
 const T = {texts};
@@ -315,8 +344,10 @@ async function picked(input) {{
   status("");
   try {{ blob = await shrink(file); }} catch (e) {{ blob = null; }}
   if (!blob) {{ status(T.error.replace("{{error}}", "?"), "bad"); return; }}
+  const old = $("preview").src;
   $("preview").src = URL.createObjectURL(blob);
-  $("preview").style.display = "block";
+  if (old) URL.revokeObjectURL(old);
+  $("stage").classList.add("has");
   $("upload").disabled = false;
 }}
 

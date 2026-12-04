@@ -595,6 +595,7 @@ DE = {
     "The picture is too large": "Das Bild ist zu groß",
     "The web server on the computer has stopped.": "Der Webserver auf dem Computer wurde beendet.",
     "Use this picture": "Dieses Bild verwenden",
+    "Take or choose a picture of the laptop": "Foto des Laptops aufnehmen oder auswählen",
     "Labtix by Labdoo volunteers (installers by thomsen, sanitize scripts by Javier Prieto Sabugo), based on antiX Linux by anticapitalista and the antiX team.": (
         "Labtix von Labdoo-Helfern (Installer von thomsen, Sanitize-Skripte von Javier Prieto Sabugo), basiert auf antiX Linux von anticapitalista und dem antiX-Team."
     ),
