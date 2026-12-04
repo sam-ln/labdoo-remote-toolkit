@@ -113,6 +113,7 @@ def test_usb_dialog(app, monkeypatch, tmp_path):
 
     monkeypatch.setattr(flash, "usb_disks", lambda: [flash.Disk("/dev/sdz", -1, "Stick", 16_000_000_000)])
     monkeypatch.setattr(stick, "discover", lambda extra=(): [stick.Target("raw-disk", "/dev/sdz", "Stick", current="")])
+    monkeypatch.setattr(flash, "can_install_ventoy", lambda: True)  # the tests also run on macOS
     monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path))
     monkeypatch.setenv("APPDATA", str(tmp_path))
 
