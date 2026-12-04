@@ -538,8 +538,9 @@ def client_version_text(v):
 
 
 @_safe(lambda dev, *a, **k: [(_("Device"), [row(_("Serial number"), dev["serial"]), row(_("Note"), _(UNREADABLE))])])
-def info_sections(dev, online, progress=None):
-    """List of (title, [row]) for the information tab."""
+def info_sections(dev, online, progress=None, labdoo_on=False):
+    """List of (title, [row]) for the information tab. labdoo_on adds the
+    Labdoo section (only when loading from labdoo.org is on)."""
     r = dev.get("report") or {}
     system = r.get("system") or {}
     cpu = r.get("cpu") or {}
@@ -639,6 +640,18 @@ def info_sections(dev, online, progress=None):
         )
 
     out = [(_("Device"), device), (_("Hardware"), hardware)]
+    if labdoo_on:
+        lid = dev.get("labdoo_id")
+        code = dev.get("labdoo_status")
+        out.append(
+            (
+                "Labdoo",
+                [
+                    row(_("Labdoo ID"), lid or _("untagged")),
+                    row(_("Labdoo status"), labdoo_status_text(code) if code else None),
+                ],
+            )
+        )
 
     shred = r.get("shred")
     if shred:
@@ -666,9 +679,9 @@ STATE_MARK = {PASS: "OK", FAIL: "FAILED", WARN: "WARNING", RUNNING: "running", M
 
 
 @_safe(lambda dev, *a, **k: f"{dev['serial']}: {_(UNREADABLE)}")
-def as_text(dev, online):
+def as_text(dev, online, labdoo_on=False):
     lines = []
-    for title, rows in info_sections(dev, online):
+    for title, rows in info_sections(dev, online, labdoo_on=labdoo_on):
         if not rows:
             continue
         lines.append(f"[{title}]")

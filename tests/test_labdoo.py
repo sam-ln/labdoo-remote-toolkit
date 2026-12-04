@@ -102,7 +102,7 @@ def test_backend_takes_id_from_cache(tmp_path, monkeypatch):
     monkeypatch.setattr(labdoo.config, "config_dir", lambda: str(tmp_path))
     labdoo.download_list(get=lambda url, timeout=0: dashboard(LIST))
     db = Database(str(tmp_path / "d.sqlite3"))
-    be = Backend(type("C", (), {"bind": "127.0.0.1", "port": 0, "token": "t", "advertise": False}), db, lambda *a: None)
+    be = Backend(type("C", (), {"bind": "127.0.0.1", "port": 0, "token": "t", "advertise": False, "labdoo_online": True}), db, lambda *a: None)
     db.touch("C02NK77BG086")
     be._labdoo_id_from_cache("C02NK77BG086")
     assert db.get("C02NK77BG086")["labdoo_id"] == "000067212"

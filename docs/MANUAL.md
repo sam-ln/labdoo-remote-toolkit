@@ -180,14 +180,12 @@ The language of the extension can be chosen at the top of this page.
 
 ## Labdoo IDs
 
-The list shows each laptop's **Labdoo ID** (without the leading zeros) and its **Labdoo status** (S0, S1, …). A laptop without an ID shows "untagged".
+Turn on **Settings → Load information from labdoo.org** (off by default). The server then loads the Labdoo data right away, and the list shows each laptop's **Labdoo ID** (without the leading zeros) and its **Labdoo status** (S0, S1, …). A laptop without an ID shows "untagged". When the setting is off, the server never connects to labdoo.org, and the Labdoo columns, buttons and details are hidden.
 
-- **In the details** the ID is shown with all 9 digits, e.g. `000067212`, next to the full status name. Type the number and press **Save**; the zeros are added. An empty field removes the ID. **View on Labdoo website** opens the laptop's page.
-- **Update Labdoo IDs** loads the list of all dootronics from platform.labdoo.org (about 6 MB) and fills in the ID and status of every laptop whose serial number is on it. When a serial number belongs to several dootronics (entered twice), nothing is guessed: the message lists them, and you enter the right ID in the details. The list is kept, so a laptop that connects later gets its ID right away.
-- **Import from Labdoo…** adds a laptop by its Labdoo ID, with only its serial number, model and status. It stays grey until the laptop itself connects.
+- **In the details**, the Information tab has a Labdoo section with the ID (all 9 digits, e.g. `000067212`) and the full status name. **View on Labdoo website** opens the laptop's page. Double-clicking a laptop in the list does the same.
+- **Update Labdoo data** loads the list of all dootronics from platform.labdoo.org (about 6 MB) and fills in the ID and status of every laptop whose serial number is on it. When a serial number belongs to several dootronics (entered twice), nothing is guessed: the message lists them, and you set the right one with **Import from Labdoo…**. The list is kept, so a laptop that connects later gets its ID right away.
+- **Import from Labdoo…** adds a laptop by its Labdoo ID, with only its serial number, model and status. It stays grey until the laptop itself connects. If the laptop is already in the list, it gets this ID.
 - **Firefox extension:** after you fill the form with the extension and save it on the website, the new Labdoo ID is stored with the laptop in the server.
-
-The server only connects to labdoo.org when **Settings → Allow connections to labdoo.org** is on (off by default). If it is off, the buttons ask first.
 
 ## Settings, data and versions
 
