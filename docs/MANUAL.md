@@ -34,11 +34,11 @@ Click **Prepare USB Boot Device…** (top right of the main window, or File menu
 1. **Image:** "Download from GitHub" takes the Labtix image that belongs to this server version (about 1.3 GB, downloaded once and kept). "ISO file" uses an image you already have.
 2. **Method:**
    - *Write directly to the stick* — the usual choice. The stick then only holds Labtix.
-   - *Ventoy* — installs [Ventoy](https://www.ventoy.net), a boot menu that can hold several ISO files, and copies Labtix onto it. Ventoy is downloaded once after asking. If the stick already has Ventoy, the image is only added and your other ISOs stay.
+   - *Ventoy* — installs [Ventoy](https://www.ventoy.net), a boot menu that can hold several ISO files, and copies Labtix onto it. Ventoy is downloaded once after asking. If the stick already has Ventoy, the image is only added and your other ISOs stay. If it already holds a Labtix RTK image, you choose whether to replace it or keep both.
 3. **USB stick:** pick the stick. Only USB drives are listed, never your computer's own disks. **Refresh** looks again after plugging one in; **Eject** removes it safely.
 4. Click **Flash…** and confirm. Writing takes a few minutes; a direct write is read back and checked.
 
-Writing to a stick needs administrator rights. On Windows the dialog offers **Restart as administrator**; on macOS you are asked for your password; on Linux start the server with `sudo`. Ventoy cannot be installed on macOS, but the image can be added to a stick that has Ventoy already.
+Writing to a stick needs administrator rights. On Windows the dialog offers **Restart as administrator** and opens again with your settings; on macOS you are asked for your password; on Linux start the server with `sudo`. On macOS there is no Ventoy: the image is always written directly.
 
 ### 2. Configure client
 
@@ -100,7 +100,7 @@ Select several laptops with Ctrl or Shift to send a command to all of them.
 
 ### Information
 
-The Information tab shows the device and its hardware. Rows with an arrow open on click: the model's product number and BIOS, CPU name and threads, each RAM module, battery details, each drive, and under **Details** the IP address, the date it was added and the client version. Hover any value and click **Copy** to copy it; **Copy all** copies everything as text, **Copy JSON** the raw data.
+The Information tab shows the device and its hardware. Rows with an arrow open on click: the model's product number and BIOS, CPU name and threads, each RAM module, battery details, each drive, and, while the laptop is connected, its IP address and client version under **Status**. Hover any value and click **Copy** to copy it; **Copy all** copies everything as text, **Copy JSON** the raw data.
 
 Under **Battery** you find the battery's **design voltage** and the **highest voltage measured** since the laptop started (it rises while the battery charges). The higher of the two is shown in bold and goes into the Labdoo form.
 
@@ -111,7 +111,7 @@ Under **Battery** you find the battery's **design voltage** and the **highest vo
 Each test has a check mark, a red X, or a dash when it does not apply. Click a test for its details.
 
 - **Drives:** the SMART health of every internal drive (power-on hours, reallocated sectors, wear on SSDs). The boot stick is left out.
-- **Battery:** fails when the laptop reports the battery as defect, or when it is likely defect: less than 10 Wh capacity, no charge increase after 5 minutes on AC, or two weak signs (100 % health, health not reported, 0 cycles, charging at 0 %). Used laptops with a battery that reports itself as new are suspicious. Unplug the charger for a few minutes to get a measured runtime instead of an estimate.
+- **Battery:** passes only once its charge is seen rising on AC or falling on battery. Until then it shows a yellow **?**; a full battery needs the charger unplugged for a few minutes. It fails when the laptop reports it as defect, below 10 Wh capacity, under 30 minutes estimated runtime, or with no charge increase after 5 minutes on AC. Unplugging also gives a measured runtime instead of an estimate.
 - **Wi-Fi:** the laptop connected or found networks.
 - **Bluetooth:** the adapter switches on (the details show how many devices nearby it saw). Does not count when the laptop has no Bluetooth; fails when hardware is there but has no driver or is switched off.
 - **Stress test:** 3 minutes of full CPU load; fails when the CPU overheats.
@@ -161,10 +161,12 @@ In the server, click **Help → Get browser extension…**. Firefox opens the do
 1. On platform.labdoo.org, open **Create Dootronic**.
 2. Click the orange laptop in the Firefox toolbar (it may be under the puzzle piece).
 3. Pick the laptop from the list; type in the search field to find it by serial number or model.
-4. Wait until the summary says "form filled". Fields marked red need a look.
+4. The popup closes and a box on the page shows the result ("form filled"). Fields marked red need a look.
 5. Add a photo, check the values and save the form on the website.
 
-![Extension popup after filling the form](extension.png)
+Or start from the server: select the laptop and click **Tag on labdoo.org** in the details. Firefox opens Create Dootronic, and the extension fills the form with that laptop and your default values. If the site asks you to log in first, the form is filled once it opens after the login. The request is used once and expires after an hour.
+
+![Extension popup with the laptops from the server](extension.png)
 
 From the laptop it fills: Model, Serial number, Device type, CPU speed, Number of cores, Memory, Hard drive, Battery duration, Volts (the higher of the battery's design and highest measured voltage) and Amp hours. A defect battery is entered as 0 minutes and 0 mAh. For a wiped laptop, Current operating system is set to `none` and "Data has been securely wiped." is added to the Technical notes.
 
@@ -180,14 +182,14 @@ The language of the extension can be chosen at the top of this page.
 
 ## Labdoo IDs
 
-The list shows each laptop's **Labdoo ID** (without the leading zeros) and its **Labdoo status** (S0, S1, …). A laptop without an ID shows "untagged".
+At the first start the server asks whether to load information from labdoo.org; later you change it in **Settings → Load information from labdoo.org** (off unless you said yes). The server then loads the Labdoo data right away, and the list shows each laptop's **Labdoo ID** (without the leading zeros) and its **Labdoo status** (S0, S1, …). A laptop without an ID shows "untagged". When the setting is off, the server never connects to labdoo.org, and the Labdoo columns, buttons and details are hidden.
 
-- **In the details** the ID is shown with all 9 digits, e.g. `000067212`, next to the full status name. Type the number and press **Save**; the zeros are added. An empty field removes the ID. **View on Labdoo website** opens the laptop's page.
-- **Update Labdoo IDs** loads the list of all dootronics from platform.labdoo.org (about 6 MB) and fills in the ID and status of every laptop whose serial number is on it. When a serial number belongs to several dootronics (entered twice), nothing is guessed: the message lists them, and you enter the right ID in the details. The list is kept, so a laptop that connects later gets its ID right away.
-- **Import from Labdoo…** adds a laptop by its Labdoo ID, with only its serial number, model and status. It stays grey until the laptop itself connects.
+- **In the details**, the Information tab has a Labdoo section with the ID (all 9 digits, e.g. `000067212`) and the full status name. **View on Labdoo website** opens the laptop's page. Double-clicking a laptop in the list does the same. A laptop without an ID shows **Tag on labdoo.org** instead (see [Firefox extension](#use)).
+- **Update Labdoo data** loads the list of all dootronics from platform.labdoo.org (about 6 MB) and fills in the ID and status of every laptop whose serial number is on it. When a serial number belongs to several dootronics (entered twice), nothing is guessed: the message lists them, and you set the right one with **Import from Labdoo…**. The list is kept, so a laptop that connects later gets its ID right away.
+- **Import from Labdoo…** adds laptops from labdoo.org with only their serial number, model, Labdoo ID and status. They stay grey until the laptop itself connects. A laptop that is already in the list gets the ID and status. Two ways:
+  - **Labdoo IDs:** type or paste one or more IDs (separated by spaces, commas or new lines; links to a dootronic's page work too).
+  - **All of a user:** enter a user ID (the number in the link to the profile, e.g. 7575) and click **Load**. The list shows that user's dootronics, newest first; the ones already in the server are grey. Select with click, Shift+click (range) and Ctrl+click (single ones), or with **Select all**, **All newer than this** and **All older than this** (from the clicked row, by Labdoo ID). Then click **Import**. The user ID is remembered.
 - **Firefox extension:** after you fill the form with the extension and save it on the website, the new Labdoo ID is stored with the laptop in the server.
-
-The server only connects to labdoo.org when **Settings → Allow connections to labdoo.org** is on (off by default). If it is off, the buttons ask first.
 
 ## Settings, data and versions
 

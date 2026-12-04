@@ -298,16 +298,31 @@ def is_admin():
     return os.geteuid() == 0
 
 
-def relaunch_as_admin():
+def relaunch_args(argv, extra=()):
+    """Arguments for the restarted process: the old ones without a previous
+    --usb-dialog, plus extra."""
+    args, skip = [], False
+    for a in argv:
+        if skip:
+            skip = False
+        elif a == "--usb-dialog":
+            skip = True
+        elif not a.startswith("--usb-dialog="):
+            args.append(a)
+    return args + list(extra)
+
+
+def relaunch_as_admin(extra=()):
     """Windows: start this program again with a UAC prompt. Returns True if
     the new process was started."""
     if not IS_WINDOWS:
         return False
     import ctypes
 
+    args = " ".join(f'"{a}"' for a in relaunch_args(sys.argv[1:], extra))
     if getattr(sys, "frozen", False):
-        exe, params = sys.executable, " ".join(f'"{a}"' for a in sys.argv[1:])
+        exe, params = sys.executable, args
     else:
-        exe, params = sys.executable, "-m labdoo_rtk.server " + " ".join(f'"{a}"' for a in sys.argv[1:])
+        exe, params = sys.executable, "-m labdoo_rtk.server " + args
     rc = ctypes.windll.shell32.ShellExecuteW(None, "runas", exe, params, None, 1)
     return rc > 32

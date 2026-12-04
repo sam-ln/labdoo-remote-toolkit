@@ -87,7 +87,7 @@ def form_values(dev):
         disk_bytes = sum(d.get("size_bytes") or 0 for d in present.internal_disks(r))
     runtime_h = bat.get("runtime_estimate_h")
     # a defect battery counts as none: Labdoo asks for 0 in that case
-    bat_defect = bool(bat) and present.battery_verdict(bat)[0] != "ok"
+    bat_defect = bool(bat) and present.battery_verdict(bat)[0] == "defect"
 
     return {
         "model": model_name(system),
@@ -152,6 +152,39 @@ def store_labdoo_id(db_path, serial, labdoo_id, status=None):
         conn.close()
 
 
+# "Tag on labdoo.org" in the server leaves the serial here; the extension
+# fills the form with it when the Create Dootronic page opens (also after
+# logging in first).
+FILL_REQUEST_NAME = "labdoo-fill-request.json"
+FILL_REQUEST_MAX_AGE = 3600
+
+
+def fill_request_path(db_path):
+    return os.path.join(os.path.dirname(os.path.abspath(db_path)), FILL_REQUEST_NAME)
+
+
+def request_fill(db_path, serial, now=None):
+    path = fill_request_path(db_path)
+    with open(path + ".tmp", "w", encoding="utf-8") as f:
+        json.dump({"serial": serial, "time": time.time() if now is None else now}, f)
+    os.replace(path + ".tmp", path)
+
+
+def take_fill_request(db_path, now=None, max_age=FILL_REQUEST_MAX_AGE):
+    """Serial of a pending fill request (removed when read), or None."""
+    path = fill_request_path(db_path)
+    try:
+        with open(path, encoding="utf-8") as f:
+            req = json.load(f)
+        os.remove(path)
+    except (OSError, ValueError):
+        return None
+    now = time.time() if now is None else now
+    if not isinstance(req, dict) or not req.get("serial") or not 0 <= now - float(req.get("time") or 0) <= max_age:
+        return None
+    return str(req["serial"])
+
+
 def read_devices(db_path):
     if not os.path.isfile(db_path):
         raise FileNotFoundError(f"database not found: {db_path}")
@@ -183,6 +216,15 @@ def handle(msg, db_path):
         except (OSError, sqlite3.Error) as exc:
             return {"ok": False, "error": str(exc)}
         return {"ok": True, "version": __version__, "database": db_path, "devices": devices}
+    if cmd == "take_fill":
+        serial = take_fill_request(db_path)
+        if not serial:
+            return {"ok": True, "device": None}
+        try:
+            dev = next((d for d in read_devices(db_path) if d["serial"] == serial), None)
+        except (OSError, sqlite3.Error) as exc:
+            return {"ok": False, "error": str(exc)}
+        return {"ok": True, "device": safe_entry(dev) if dev else None}
     if cmd == "set_labdoo_id":
         # the extension saw the page of a dootronic it filled the form for
         try:

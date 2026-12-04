@@ -17,7 +17,8 @@ SAMPLE = {
         "name": "BAT0", "present": True, "status": "Charging", "full_mah": 3510, "design_mah": 3690, "health_percent": 95.1,
         "full_wh": 53.9, "voltage_now_v": 16.21, "voltage_design_v": 15.28, "runtime_estimate_h": 5.4,
         "runtime_basis": "assumed 10 W average draw (unplug AC for a measured value)", "reported_defect": False, "defect_reasons": [],
-        "charge_percent": 87, "cycle_count": 212, "manufacturer": "SMP", "model": "01AV430", "technology": "Li-poly"}]},
+        "charge_percent": 87, "cycle_count": 212, "manufacturer": "SMP", "model": "01AV430", "technology": "Li-poly",
+        "charge_trend": {"minutes": 6, "start_percent": 84, "delta_percent": 3, "delta_mah": 105}}]},
     "keyboard": {"layout": "QWERTZ", "country": "Germany", "basis": "Lenovo MTM suffix GE"},
     "manufacture_year": {"estimate": 2017, "basis": "panel_edid", "sources": {"panel_edid": 2017, "bios_date": 2022}},
     "storage": {"boot_device": "sdb", "internal_total": "256.1 GB", "internal_total_bytes": 256060514304, "disks": [

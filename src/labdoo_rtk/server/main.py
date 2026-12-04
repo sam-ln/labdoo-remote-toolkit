@@ -50,6 +50,8 @@ def main(argv=None):
     ap.add_argument("-c", "--config", help="path to labdoo-server.ini")
     ap.add_argument("-v", "--verbose", action="store_true")
     ap.add_argument("--version", action="version", version=__version__)
+    # set by "Restart as administrator": reopen the USB dialog with these settings
+    ap.add_argument("--usb-dialog", help=argparse.SUPPRESS)
     args = ap.parse_args(argv)
 
     cfg = config.load(args.config)
@@ -100,7 +102,7 @@ def main(argv=None):
     if cfg.token_generated:
         logging.info("generated a new token in %s", cfg.path)
 
-    win = MainWindow(cfg, db, backend, bridge)
+    win = MainWindow(cfg, db, backend, bridge, usb_state=args.usb_dialog)
     win.show()
     rc = app.exec()
     backend.stop()

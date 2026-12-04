@@ -28,8 +28,6 @@ var LRTK_DE = {
   "No match.": "Kein Treffer.",
   "Filling in {serial}…": "Fülle {serial} aus…",
   "Filling failed.": "Ausfüllen fehlgeschlagen.",
-  "{serial}: check {n} field(s)": "{serial}: {n} Feld(er) prüfen",
-  "{serial}: form filled": "{serial}: Formular ausgefüllt",
   "Saved as defaults.": "Als Standard gespeichert.",
   "Could not read the form: {error}": "Formular konnte nicht gelesen werden: {error}",
   "Open the ": "Zuerst die Seite ",

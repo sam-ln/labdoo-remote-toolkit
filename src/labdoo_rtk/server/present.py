@@ -37,6 +37,7 @@ def _safe(fallback):
 
 # test states
 PASS, FAIL, WARN, RUNNING, MISSING, NA = "pass", "fail", "warn", "running", "missing", "na"
+UNVERIFIED = "unverified"  # nothing wrong found, but not seen working either
 RUNNING_STAGES = ("connected", "collecting", "stress_test")
 
 
@@ -192,6 +193,7 @@ def battery_reason(text):
     for pattern, template in (
         (r"very low capacity \((.+) Wh\)", "very low capacity ({v} Wh)"),
         (r"does not charge \(no increase in (.+) min on AC\)", "does not charge (no increase in {v} min on AC)"),
+        (r"estimated runtime only (.+) min", "estimated runtime only {v} min"),
     ):
         m = re.fullmatch(pattern, text)
         if m:
@@ -222,14 +224,21 @@ def _battery_test(dev, online):
         verdict, reasons = battery_verdict(b)
         p = (b.get("name") or "battery") + " " if len(bats) > 1 else ""
         reasons = [battery_reason(x) for x in reasons]
-        if verdict != "ok":
+        values = _join(_v(b.get("full_mah"), " mAh"), _v(b.get("health_percent"), _(" % health")), sep=", ")
+        if verdict == "defect":
             state = FAIL
             summaries.append(p + _(verdict) + ": " + "; ".join(reasons))
+        elif verdict == "unverified":
+            if state != FAIL:
+                state = UNVERIFIED
+            summaries.append(p + _join(values, reasons[0], sep="; "))
+            reasons = reasons[1:]
         else:
-            summaries.append(p + (_join(_v(b.get("full_mah"), " mAh"), _v(b.get("health_percent"), _(" % health")), sep=", ") or "OK"))
+            summaries.append(p + (values or "OK"))
         trend = b.get("charge_trend") or {}
+        dtrend = b.get("discharge_trend") or {}
         details += [
-            (p + _("Note"), "; ".join(reasons) if verdict == "ok" and reasons else None),
+            (p + _("Note"), "; ".join(reasons) if verdict != "defect" and reasons else None),
             (p + _("Capacity now (full)"), _v(b.get("full_mah"), " mAh")),
             (p + _("Design capacity"), _v(b.get("design_mah"), " mAh")),
             (p + _("Health"), _v(b.get("health_percent"), " %")),
@@ -242,6 +251,12 @@ def _battery_test(dev, online):
                 p + _("Charge on AC"),
                 _("{delta} % in {minutes} min", delta=f"{trend['delta_percent']:+}", minutes=f"{trend.get('minutes') or 0:g}")
                 if isinstance(trend.get("delta_percent"), (int, float))
+                else None,
+            ),
+            (
+                p + _("Charge on battery"),
+                _("{delta} % in {minutes} min", delta=f"{dtrend['delta_percent']:+}", minutes=f"{dtrend.get('minutes') or 0:g}")
+                if isinstance(dtrend.get("delta_percent"), (int, float))
                 else None,
             ),
             (p + _("Firmware health"), b.get("health")),
@@ -390,6 +405,7 @@ def status(dev, online, progress=None, eta=None):
     """Values for the status column: text, overall state, shred progress."""
     results = tests(dev, online)
     passed, counted, failed, running = test_counts(results)
+    unverified = any(t["state"] == UNVERIFIED for t in results)
     score = _("{passed}/{counted} passed", passed=passed, counted=counted)
     stage = dev.get("stage") or ""
     shred = (dev.get("report") or {}).get("shred")
@@ -423,6 +439,8 @@ def status(dev, online, progress=None, eta=None):
         state = RUNNING
     elif passed == counted and counted:
         state = PASS
+    elif unverified and passed + 1 == counted:
+        state = UNVERIFIED
     else:
         state = MISSING
     return {
@@ -450,7 +468,9 @@ def labdoo_values(dev):
     lid = dev.get("labdoo_id")
     return {
         "labdoo_id": labdoo.short_id(lid) if lid else _("untagged"),
-        "labdoo_id_sort": int(lid) if lid else 0,
+        "tagged": bool(lid),
+        # untagged sorts after the highest ID
+        "labdoo_id_sort": int(lid) if lid else 10 ** labdoo.ID_DIGITS,
         "labdoo_status": dev.get("labdoo_status") or "",
         "connected": bool(dev.get("last_seen") or dev.get("report")),
     }
@@ -538,8 +558,9 @@ def client_version_text(v):
 
 
 @_safe(lambda dev, *a, **k: [(_("Device"), [row(_("Serial number"), dev["serial"]), row(_("Note"), _(UNREADABLE))])])
-def info_sections(dev, online, progress=None):
-    """List of (title, [row]) for the information tab."""
+def info_sections(dev, online, progress=None, labdoo_on=False):
+    """List of (title, [row]) for the information tab. labdoo_on adds the
+    Labdoo section (only when loading from labdoo.org is on)."""
     r = dev.get("report") or {}
     system = r.get("system") or {}
     cpu = r.get("cpu") or {}
@@ -561,15 +582,16 @@ def info_sections(dev, online, progress=None):
             ],
         ),
         row(_("Manufacturing year"), year.get("estimate")),
-        row(_("Status"), status(dev, online, progress)["text"]),
+        # IP address and client version only while the laptop is connected
+        row(
+            _("Status"),
+            status(dev, online, progress)["text"],
+            [(_("IP address"), dev.get("ip")), (_("Client version"), client_version_text(r.get("client_version")))]
+            if online
+            else None,
+        ),
+        row(_("Date added"), fmt_time(dev.get("first_seen"))),
     ]
-    more = [
-        (_("IP address"), dev.get("ip")),
-        (_("Date added"), fmt_time(dev.get("first_seen"))),
-        (_("Client version"), client_version_text(r.get("client_version"))),
-    ]
-    if any(v for _k, v in more):
-        device.append(row(_("Details"), ", ".join(k for k, v in more if v), more))
 
     cpu_txt = _join(
         cpu_name(cpu.get("model")),
@@ -639,6 +661,18 @@ def info_sections(dev, online, progress=None):
         )
 
     out = [(_("Device"), device), (_("Hardware"), hardware)]
+    if labdoo_on:
+        lid = dev.get("labdoo_id")
+        code = dev.get("labdoo_status")
+        out.append(
+            (
+                "Labdoo",
+                [
+                    row(_("Labdoo ID"), lid or _("untagged")),
+                    row(_("Labdoo status"), labdoo_status_text(code) if code else None),
+                ],
+            )
+        )
 
     shred = r.get("shred")
     if shred:
@@ -662,13 +696,13 @@ def info_sections(dev, online, progress=None):
     return [(title, [x for x in rows if x["value"] is not None]) for title, rows in out]
 
 
-STATE_MARK = {PASS: "OK", FAIL: "FAILED", WARN: "WARNING", RUNNING: "running", MISSING: "not run", NA: "n/a"}
+STATE_MARK = {PASS: "OK", FAIL: "FAILED", WARN: "WARNING", RUNNING: "running", MISSING: "not run", NA: "n/a", UNVERIFIED: "unverified"}
 
 
 @_safe(lambda dev, *a, **k: f"{dev['serial']}: {_(UNREADABLE)}")
-def as_text(dev, online):
+def as_text(dev, online, labdoo_on=False):
     lines = []
-    for title, rows in info_sections(dev, online):
+    for title, rows in info_sections(dev, online, labdoo_on=labdoo_on):
         if not rows:
             continue
         lines.append(f"[{title}]")
@@ -734,7 +768,7 @@ def csv_row(dev):
 
     def t(key):
         x = results[key]
-        return f"{_(STATE_MARK[x['state']])}: {x['summary']}" if x["state"] in (FAIL, WARN) else _(STATE_MARK[x["state"]])
+        return f"{_(STATE_MARK[x['state']])}: {x['summary']}" if x["state"] in (FAIL, WARN, UNVERIFIED) else _(STATE_MARK[x["state"]])
 
     return {
         "serial": dev["serial"],

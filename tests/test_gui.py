@@ -113,6 +113,7 @@ def test_usb_dialog(app, monkeypatch, tmp_path):
 
     monkeypatch.setattr(flash, "usb_disks", lambda: [flash.Disk("/dev/sdz", -1, "Stick", 16_000_000_000)])
     monkeypatch.setattr(stick, "discover", lambda extra=(): [stick.Target("raw-disk", "/dev/sdz", "Stick", current="")])
+    monkeypatch.setattr(flash, "can_install_ventoy", lambda: True)  # the tests also run on macOS
     monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path))
     monkeypatch.setenv("APPDATA", str(tmp_path))
 
@@ -138,6 +139,14 @@ def test_usb_dialog(app, monkeypatch, tmp_path):
     assert "erases it" in d.disk_hint.text()
     assert d.list.count() == 1 and d.btn_write.isEnabled()
     assert not d.adv.isVisibleTo(d)
+
+    # without Ventoy (macOS) there is no method choice, even for a Ventoy stick
+    monkeypatch.setattr(flash, "can_install_ventoy", lambda: False)
+    d.refresh_disks()
+    assert not d.method_box.isVisibleTo(d) and d.m_direct.isChecked() and "erases it" in d.disk_hint.text()
+    monkeypatch.setattr(flash, "can_install_ventoy", lambda: True)
+    d.refresh_disks()
+    assert d.method_box.isVisibleTo(d)
     d.adv_toggle.setChecked(True)
     assert d.adv.isVisibleTo(d)
 
@@ -147,6 +156,53 @@ def test_usb_dialog(app, monkeypatch, tmp_path):
     d.job.wait()
     app.processEvents()
     assert results == [(42, "")] and d.job is None
+
+
+def test_usb_dialog_state_after_restart(app, monkeypatch, tmp_path):
+    import json
+
+    from labdoo_rtk.server import flash, stick
+
+    disks = [flash.Disk("/dev/sdy", -1, "A", 8_000_000_000), flash.Disk("/dev/sdz", -1, "B", 16_000_000_000, True)]
+    monkeypatch.setattr(flash, "usb_disks", lambda: disks)
+    monkeypatch.setattr(stick, "discover", lambda extra=(): [
+        stick.Target("raw-disk", "/dev/sdy", "A", current=""), stick.Target("raw-disk", "/dev/sdz", "B", current="")])
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path))
+    monkeypatch.setenv("APPDATA", str(tmp_path))
+
+    class C(Cfg):
+        path = str(tmp_path / "labdoo-server.ini")
+
+    d = gui.UsbDialog(None, C())
+    d.refresh_all()
+    d.src_file.setChecked(True)
+    d.iso_path.setText("C:/x.iso")
+    d.disk_combo.setCurrentIndex(1)
+    d.m_direct.setChecked(True)  # Ventoy stick, but written directly
+    d.ssid.setText("Lab")
+    d.psk.setText("secret123")
+    d.stress.setValue(60)
+    d.adv_toggle.setChecked(True)
+    d.list.setCurrentRow(1)
+    path = tmp_path / "state.json"
+    path.write_text(json.dumps(d.state()))
+
+    st = gui.load_usb_state(str(path))
+    assert not path.exists() and gui.load_usb_state(str(path)) is None
+    e = gui.UsbDialog(None, C(), state=st)
+    e.refresh_all()
+    assert e.src_file.isChecked() and e.iso_path.text() == "C:/x.iso"
+    assert e.disk_combo.currentIndex() == 1 and e.m_direct.isChecked()
+    assert (e.ssid.text(), e.psk.text(), e.stress.value()) == ("Lab", "secret123", 60)
+    assert e.adv_toggle.isChecked() and e.list.currentRow() == 1
+
+
+def test_relaunch_args():
+    from labdoo_rtk.server import stick
+
+    assert stick.relaunch_args(["-c", "x.ini", "--usb-dialog", "old.json"], ["--usb-dialog", "new.json"]) == [
+        "-c", "x.ini", "--usb-dialog", "new.json"]
+    assert stick.relaunch_args(["--usb-dialog=a", "-v"]) == ["-v"]
 
 
 def test_extension_link():
@@ -189,6 +245,7 @@ def test_labdoo_column_and_details(app, tmp_path, monkeypatch):
     db.import_device("C02NK77BG086", "MacBookAir6,2", "000067212", "S1")
     cfg = Cfg()
     cfg.path = str(tmp_path / "s.ini")
+    (tmp_path / "s.ini").write_text("[server]\n")
     cfg.labdoo_online = False
     w = gui.MainWindow(cfg, db, FakeBackend(), gui.Bridge())
     m = w.model
@@ -199,16 +256,139 @@ def test_labdoo_column_and_details(app, tmp_path, monkeypatch):
     assert m.data(imported, gui.Qt.ForegroundRole).color() == gui.GREY
     assert m.data(m.index(rows["C02NK77BG086"], col["labdoo_status"])) == "S1"
     assert m.data(m.index(rows["PF0ABCDE"], col["labdoo_id"])) == "untagged"
+    # untagged sorts after the highest ID
+    w.table.sortByColumn(col["labdoo_id"], gui.Qt.AscendingOrder)
+    order = [w.proxy.index(r, col["labdoo_id"]).data() for r in range(w.proxy.rowCount())]
+    assert order == ["67212", "untagged"]
 
-    w.set_labdoo_id("PF0ABCDE", "4711")
-    assert db.get("PF0ABCDE")["labdoo_id"] == "000004711"
+    # off: columns, buttons and the Labdoo section are hidden
+    assert w.table.isColumnHidden(col["labdoo_id"]) and w.table.isColumnHidden(col["labdoo_status"])
+    assert not w.btn_labdoo_update.isVisibleTo(w)
+    w.select_serial("C02NK77BG086")
+    titles = [b.title() for b in w.detail.findChildren(QtWidgets.QGroupBox)]
+    assert "Labdoo" not in titles
+    # tagged: "View on Labdoo website" (opening the page is not a server connection)
+    assert w.detail.labdoo_view.isVisibleTo(w.detail) and not w.detail.labdoo_tag.isVisibleTo(w.detail)
+    opened = []
+    monkeypatch.setattr(gui.QDesktopServices, "openUrl", lambda url: opened.append(url.toString()))
+    w._open_on_labdoo(w.table.currentIndex())
+    assert opened == []
+
+    # untagged: "Tag on labdoo.org"
     w.select_serial("PF0ABCDE")
-    assert w.detail.labdoo_edit.text() == "000004711" and w.detail.labdoo_view.isVisibleTo(w.detail)
-    w.set_labdoo_id("PF0ABCDE", "")
-    assert db.get("PF0ABCDE")["labdoo_id"] is None
+    assert w.detail.labdoo_tag.isVisibleTo(w.detail) and not w.detail.labdoo_view.isVisibleTo(w.detail)
+    requests = []
+    monkeypatch.setattr(gui.firefox, "request_fill", lambda db_path, serial: requests.append(serial))
+    monkeypatch.setattr(gui, "find_firefox", lambda: None)
+    w.detail.labdoo_tag.click()
+    assert requests == ["PF0ABCDE"] and opened == [gui.DOOTRONIC_URL]
+    opened.clear()
+    w.select_serial("C02NK77BG086")
 
-    # not allowed and declined: nothing is downloaded
-    monkeypatch.setattr(gui.QMessageBox, "question", lambda *a, **k: gui.QMessageBox.No)
-    monkeypatch.setattr(labdoo, "download_list", lambda *a, **k: pytest.fail("must not connect"))
-    w.update_labdoo()
-    assert w.labdoo_job is None
+    # turning it on shows them and loads the list
+    loads = []
+    monkeypatch.setattr(w, "update_labdoo", lambda: loads.append(1))
+    w.act_labdoo_online.setChecked(True)
+    assert cfg.labdoo_online and loads == [1]
+    assert not w.table.isColumnHidden(col["labdoo_id"]) and w.btn_labdoo_update.isVisibleTo(w)
+    titles = [b.title() for b in w.detail.findChildren(QtWidgets.QGroupBox) if not b.isHidden()]
+    assert "Labdoo" in titles and w.detail.labdoo_view.isVisibleTo(w.detail)
+    assert not w.detail.labdoo_tag.isVisibleTo(w.detail)  # it has an ID
+    text = gui.present.as_text(db.get("C02NK77BG086"), False, True)
+    assert "Labdoo ID: 000067212" in text and "[S1]" in text
+    w._open_on_labdoo(w.table.currentIndex())
+    assert opened == ["https://platform.labdoo.org/content/000067212"]
+
+
+def test_labdoo_import_dialog(app, tmp_path, monkeypatch):
+    from labdoo_rtk.server import labdoo
+
+    db = Database(str(tmp_path / "d.sqlite3"))
+    db.touch("PF0ABCDE", "h", "10.0.0.5")
+    db.update_report("PF0ABCDE", copy.deepcopy(SAMPLE))
+    cfg = Cfg()
+    cfg.path = str(tmp_path / "s.ini")
+    (tmp_path / "s.ini").write_text("[server]\n")
+    cfg.labdoo_online = True
+    cfg.labdoo_user = ""
+    entries = [
+        {"id": f"0000672{n:02d}", "status": "S1", "serial": f"SER{n}", "model": f"Model {n}", "created": "2026-12-01"}
+        for n in (10, 11, 12, 13)
+    ] + [{"id": "000012345", "status": "S2", "serial": "PF0ABCDE", "model": "ThinkPad", "created": "2020-01-01"}]
+    monkeypatch.setattr(labdoo, "fetch_user", lambda uid: sorted(entries, key=lambda e: e["id"], reverse=True))
+
+    def run(dlg):
+        while dlg.job is not None:
+            dlg.job.wait(50)
+            app.processEvents()
+
+    d = gui.LabdooImportDialog(None, cfg, db)
+    d.tabs.setCurrentIndex(1)
+    d.user.setText("7575")
+    d.load_user()
+    run(d)
+    assert cfg.labdoo_user == "7575" and "labdoo_user = 7575" in (tmp_path / "s.ini").read_text()
+    assert d.table.rowCount() == 5 and d.table.item(0, 0).text() == "67213"
+    # already in the list: grey
+    assert d.table.item(4, 3).foreground().color() == gui.GREY
+    # "all older than this" from 67211
+    d.table.setCurrentCell(2, 0)
+    d.select_from(newer=False)
+    assert [d._entry_at(r)["id"] for r in d._selected_rows()] == ["000067211", "000067210", "000012345"]
+    assert d.btn_import.text() == "Import 3"
+    d.select_from(newer=True)
+    assert len(d._selected_rows()) == 3 and d._entry_at(d._selected_rows()[0])["id"] == "000067213"
+    d.table.selectAll()
+    assert d.btn_import.text() == "Import 5"
+    d.do_import()
+    assert d.result() == gui.QDialog.Accepted and len(d.entries) == 5
+
+    w = gui.MainWindow(cfg, db, FakeBackend(), gui.Bridge())
+    shown = []
+    monkeypatch.setattr(gui.QMessageBox, "information", lambda *a: shown.append(a[2]))
+    w.import_entries(d.entries, ["000099999"])
+    assert db.get("SER12")["labdoo_id"] == "000067212" and db.get("PF0ABCDE")["labdoo_id"] == "000012345"
+    assert "4 laptop(s) imported" in shown[0] and "1 already in the list" in shown[0] and "99999" in shown[0]
+
+    # by IDs: pages are read one by one
+    monkeypatch.setattr(labdoo, "fetch_entry", lambda lid: {"id": lid, "serial": "NEW1", "model": "X", "status": "S0"}
+                        if lid == "000000777" else None)
+    d = gui.LabdooImportDialog(None, cfg, db)
+    assert d.tabs.currentIndex() == 1  # the last user is remembered
+    d.tabs.setCurrentIndex(0)
+    d.ids.setPlainText("abc")
+    d.do_import()
+    assert "Not a Labdoo ID: abc" in d.status.text()
+    d.ids.setPlainText("777, 778")
+    d.do_import()
+    run(d)
+    assert [e["serial"] for e in d.entries] == ["NEW1"] and d.missing == ["000000778"]
+
+
+def test_labdoo_error_text():
+    from labdoo_rtk.server import labdoo
+
+    t = gui.labdoo_error_text(labdoo.LabdooError("cannot reach labdoo.org: x", "offline"), "cannot reach labdoo.org: x")
+    assert t.startswith("Could not load the data from labdoo.org.") and "internet connection" in t
+    assert "error 503" in gui.labdoo_error_text(labdoo.LabdooError("x", "http", 503))
+    assert "broke off" in gui.labdoo_error_text(labdoo.LabdooError("x", "broken"))
+    assert gui.labdoo_error_text(ValueError("odd"), "odd").endswith("\nodd")
+
+
+def test_ask_labdoo_online_once(app, tmp_path, monkeypatch):
+    from labdoo_rtk.server import config
+
+    path = tmp_path / "labdoo-server.ini"
+    cfg = config.load(str(path))
+    assert cfg.labdoo_asked is False and cfg.labdoo_online is False
+    w = QtWidgets.QWidget()
+    w.cfg = cfg
+    turned = []
+    w.set_labdoo_online = lambda on: turned.append(on)
+    asked = []
+    monkeypatch.setattr(gui.QMessageBox, "question", lambda *a: asked.append(a[1]) or gui.QMessageBox.Yes)
+    gui.MainWindow.ask_labdoo_online(w)
+    assert asked and turned == [True]
+    assert config.load(str(path)).labdoo_asked is True
+    gui.MainWindow.ask_labdoo_online(w)
+    assert len(asked) == 1

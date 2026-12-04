@@ -154,3 +154,38 @@ def test_mac_usb_disks():
     assert [(d.path, d.name, d.size, d.ventoy) for d in disks] == [("/dev/rdisk4", "SanDisk Cruzer", 16008609792, True)]
     assert flash.mac_whole_disk("/dev/rdisk4") == "disk4"
     assert flash.mac_whole_disk("disk12s1") == "disk12"
+
+
+def _ventoy_root(tmp_path, monkeypatch):
+    root = tmp_path / "ventoy"
+    (root / "old").mkdir(parents=True)
+    (root / "Labtix_3.01_labdoo-rtk-0.11.0.iso").write_bytes(b"old")
+    (root / "old" / "Labtix_3.01_labdoo-rtk-0.10.0.iso").write_bytes(b"older")
+    (root / "other.iso").write_bytes(b"keep")
+    monkeypatch.setattr(flash, "ventoy_mount", lambda disk: (str(root), lambda: None))
+    iso = tmp_path / "Labtix_3.01_labdoo-rtk-0.11.0.iso"
+    iso.write_bytes(b"new")
+    return root, str(iso), flash.Disk("/dev/sdz", -1, "Stick", 16_000_000_000, True)
+
+
+def test_ventoy_labtix_isos(tmp_path, monkeypatch):
+    root, iso, disk = _ventoy_root(tmp_path, monkeypatch)
+    assert flash.ventoy_labtix_isos(disk) == sorted(
+        ["Labtix_3.01_labdoo-rtk-0.11.0.iso", os.path.join("old", "Labtix_3.01_labdoo-rtk-0.10.0.iso")]
+    )
+
+
+def test_ventoy_replace(tmp_path, monkeypatch):
+    root, iso, disk = _ventoy_root(tmp_path, monkeypatch)
+    dest = flash.ventoy_flash(None, iso, disk, install=False, keep_mounted=False, replace=True)
+    assert open(dest, "rb").read() == b"new"
+    assert flash.labtix_isos(str(root)) == ["Labtix_3.01_labdoo-rtk-0.11.0.iso"]
+    assert (root / "other.iso").read_bytes() == b"keep"
+
+
+def test_ventoy_keep_both(tmp_path, monkeypatch):
+    root, iso, disk = _ventoy_root(tmp_path, monkeypatch)
+    dest = flash.ventoy_flash(None, iso, disk, install=False, keep_mounted=False, replace=False)
+    assert os.path.basename(dest) == "Labtix_3.01_labdoo-rtk-0.11.0-2.iso"
+    assert (root / "Labtix_3.01_labdoo-rtk-0.11.0.iso").read_bytes() == b"old"
+    assert len(flash.labtix_isos(str(root))) == 3

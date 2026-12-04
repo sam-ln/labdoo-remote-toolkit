@@ -1,7 +1,8 @@
 /* global LRTK_DATA_FIELDS, LRTK_DEFAULT_FIELDS, LRTK_FORM_ID, lrtkRowId, lrtkLabel, lrtkT */
 /* exported LRTK_LANG */
-// Fills the Labdoo form. Injected into the page by the popup together
-// with fields.js; talks to the popup through runtime messages.
+// Fills the Labdoo form. Loaded on the Create Dootronic page (or injected
+// by the popup) together with fields.js; talks to the popup through
+// runtime messages and to autofill.js through window.__lrtk.
 
 (function () {
   if (window.__lrtkFill) return;

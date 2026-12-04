@@ -166,6 +166,13 @@ DE = {
     ),
     "Needs root. Start the server with sudo.": "Braucht Root-Rechte. Den Server mit sudo starten.",
     "Add to Ventoy stick": "Zum Ventoy-Stick hinzufügen",
+    "This Ventoy stick has a Labtix RTK image already:\n\n{files}\n\nReplace it, or keep it and add the new one next to it?": (
+        "Auf diesem Ventoy-Stick ist schon ein Labtix-RTK-Image:\n\n{files}\n\n"
+        "Ersetzen, oder behalten und das neue daneben hinzufügen?"
+    ),
+    "Replace": "Ersetzen",
+    "Keep both": "Beide behalten",
+    "Reading {disk}": "{disk} wird gelesen",
     "Add the Labtix image to this Ventoy stick?\n\n    {disk}\n\nOther ISOs stay.": (
         "Das Labtix-Image zu diesem Ventoy-Stick hinzufügen?\n\n    {disk}\n\nAndere ISOs bleiben erhalten."
     ),
@@ -270,14 +277,14 @@ DE = {
     "{n} warnings": "{n} Warnungen",
     "{n} notes": "{n} Hinweise",
     "no battery installed": "kein Akku eingebaut",
-    "likely defect": "wahrscheinlich defekt",
     "defect": "defekt",
+    "unverified": "nicht bestätigt",
+    "not seen charging or discharging yet": "noch nicht beim Laden oder Entladen gesehen",
+    "estimated runtime only {v} min": "geschätzte Laufzeit nur {v} min",
+    "Charge on battery": "Ladung im Akkubetrieb",
     "very low capacity ({v} Wh)": "sehr geringe Kapazität ({v} Wh)",
     "does not charge (no increase in {v} min on AC)": "lädt nicht (kein Anstieg in {v} min am Netz)",
     "charging but at 0 %": "lädt, steht aber bei 0 %",
-    "health not reported": "Zustand nicht gemeldet",
-    "reports 100 % health (unusual for a used battery)": "meldet 100 % Zustand (ungewöhnlich für einen gebrauchten Akku)",
-    "0 charge cycles": "0 Ladezyklen",
     "Note": "Hinweis",
     "Capacity now (full)": "Kapazität jetzt (voll)",
     "Design capacity": "Nennkapazität",
@@ -326,7 +333,6 @@ DE = {
     "Product name": "Produktname",
     "Product version": "Produktversion",
     "Manufacturing year": "Baujahr",
-    "Details": "Details",
     "IP address": "IP-Adresse",
     "Date added": "Hinzugefügt am",
     "Client version": "Client-Version",
@@ -382,33 +388,78 @@ DE = {
     # Labdoo IDs
     "Labdoo ID": "Labdoo-ID",
     "Labdoo status": "Labdoo-Status",
-    "Labdoo ID:": "Labdoo-ID:",
     "untagged": "ungetaggt",
     "not connected yet": "noch nicht verbunden",
     "Imported from labdoo.org, not connected yet": "Von labdoo.org importiert, noch nicht verbunden",
-    "Save": "Speichern",
     "View on Labdoo website": "Auf der Labdoo-Website ansehen",
-    "Enter the number; the leading zeros are added.": "Nummer eingeben; die führenden Nullen werden ergänzt.",
     "A Labdoo ID is a number with up to 9 digits.": "Eine Labdoo-ID ist eine Zahl mit bis zu 9 Ziffern.",
-    "Update Labdoo IDs": "Labdoo-IDs aktualisieren",
+    "Update Labdoo data": "Labdoo-Daten aktualisieren",
+    "Tag on labdoo.org": "Auf labdoo.org taggen",
+    "Opens Create Dootronic on labdoo.org; with the Firefox extension the form is filled in with this laptop": (
+        "Öffnet „Dootronic erstellen“ auf labdoo.org; mit der Firefox-Erweiterung wird das Formular mit diesem Laptop ausgefüllt"
+    ),
+    "Opened Create Dootronic. With the Firefox extension the form is filled in with {serial}, also after logging in.": (
+        "„Dootronic erstellen“ geöffnet. Mit der Firefox-Erweiterung wird das Formular mit {serial} ausgefüllt, auch nach dem Anmelden."
+    ),
+    "Load information from labdoo.org": "Informationen von labdoo.org laden",
+    "Load the Labdoo ID and status of your laptops from labdoo.org?\n\nThe server then downloads the public list of dootronics from platform.labdoo.org (about 6 MB) and can import dootronics. You can change this in the settings.": (
+        "Labdoo-ID und Status der Laptops von labdoo.org laden?\n\n"
+        "Der Server lädt dann die öffentliche Liste der Dootronics von platform.labdoo.org (etwa 6 MB) "
+        "und kann Dootronics importieren. Das lässt sich in den Einstellungen ändern."
+    ),
+    'Several dootronics have the same serial number. Use "Import from Labdoo…" with the right ID:': (
+        'Mehrere Dootronics haben dieselbe Seriennummer. "Von Labdoo importieren…" mit der richtigen ID verwenden:'
+    ),
     "Load the list of dootronics from labdoo.org and fill in the IDs by serial number": "Liste der Dootronics von labdoo.org laden und die IDs anhand der Seriennummer eintragen",
     "Import from Labdoo": "Von Labdoo importieren",
+    "One or more Labdoo IDs, separated by spaces, commas or new lines. Leading zeros are optional.": (
+        "Eine oder mehrere Labdoo-IDs, getrennt durch Leerzeichen, Kommas oder Zeilen. Führende Nullen sind optional."
+    ),
+    "Labdoo IDs": "Labdoo-IDs",
+    "All of a user": "Alle eines Benutzers",
+    "User ID:": "Benutzer-ID:",
+    "Load": "Laden",
+    "The number in the link to the user's profile, e.g. 7575 in platform.labdoo.org/user/7575.": (
+        "Die Nummer im Link zum Profil, z. B. 7575 in platform.labdoo.org/user/7575."
+    ),
+    "Created": "Erstellt",
+    "Select all": "Alle auswählen",
+    "Select none": "Keine auswählen",
+    "All newer than this": "Alle neueren als diese",
+    "All older than this": "Alle älteren als diese",
+    "Selects this dootronic and all with a higher Labdoo ID": "Wählt diese Dootronic und alle mit höherer Labdoo-ID",
+    "Selects this dootronic and all with a lower Labdoo ID": "Wählt diese Dootronic und alle mit niedrigerer Labdoo-ID",
+    "Shift+click selects a range, Ctrl+click adds single ones.": "Umschalt+Klick wählt einen Bereich, Strg+Klick einzelne dazu.",
+    "Import": "Importieren",
+    "Import {n}": "{n} importieren",
+    "Loading the dootronics of user {id} from labdoo.org …": "Lade die Dootronics von Benutzer {id} von labdoo.org …",
+    "Already in the list; importing updates its Labdoo ID and status": "Schon in der Liste; Importieren aktualisiert Labdoo-ID und Status",
+    "{n} dootronics of user {id}. Select the ones to import.": "{n} Dootronics von Benutzer {id}. Die zu importierenden auswählen.",
+    "No dootronics found for user {id}.": "Keine Dootronics für Benutzer {id} gefunden.",
+    "Not a Labdoo ID: {value}": "Keine Labdoo-ID: {value}",
+    "Loading {n} dootronic(s) from labdoo.org …": "Lade {n} Dootronic(s) von labdoo.org …",
+    "{n} laptop(s) imported. They appear in grey until they connect.": "{n} Laptop(s) importiert. Sie bleiben grau, bis sie sich verbinden.",
+    "{n} already in the list; Labdoo ID and status updated.": "{n} schon in der Liste; Labdoo-ID und Status aktualisiert.",
+    "No serial number on labdoo.org: {ids}": "Keine Seriennummer auf labdoo.org: {ids}",
+    "Not found: {ids}": "Nicht gefunden: {ids}",
+    "Nothing imported.": "Nichts importiert.",
+    "Could not load the data from labdoo.org.": "Die Daten von labdoo.org konnten nicht geladen werden.",
+    "No connection to labdoo.org. Check the internet connection and try again.": (
+        "Keine Verbindung zu labdoo.org. Internetverbindung prüfen und erneut versuchen."
+    ),
+    "labdoo.org did not answer in time. Try again later.": "labdoo.org hat nicht rechtzeitig geantwortet. Später erneut versuchen.",
+    "The connection to labdoo.org broke off. Try again.": "Die Verbindung zu labdoo.org ist abgebrochen. Erneut versuchen.",
+    "labdoo.org answered with error {code}. The site may be down; try again later.": (
+        "labdoo.org hat mit Fehler {code} geantwortet. Die Seite ist eventuell nicht erreichbar; später erneut versuchen."
+    ),
+    "labdoo.org sent a page this version cannot read. The site may have changed; please report it.": (
+        "labdoo.org hat eine Seite geschickt, die diese Version nicht lesen kann. Die Seite hat sich eventuell geändert; bitte melden."
+    ),
     "Import from Labdoo…": "Von Labdoo importieren…",
     "Add a laptop from labdoo.org by its Labdoo ID": "Laptop anhand seiner Labdoo-ID von labdoo.org hinzufügen",
-    "Allow connections to labdoo.org": "Verbindungen zu labdoo.org erlauben",
-    "Labdoo website": "Labdoo-Website",
-    "Do you want to allow connections to the Labdoo website? You can change this in the settings.": "Verbindungen zur Labdoo-Website erlauben? Das lässt sich in den Einstellungen ändern.",
     "Loading the list of dootronics from labdoo.org …": "Liste der Dootronics wird von labdoo.org geladen …",
-    "Loading {id} from labdoo.org …": "{id} wird von labdoo.org geladen …",
     "{n} Labdoo ID(s) found, {m} status(es) updated.": "{n} Labdoo-ID(s) gefunden, {m} Status aktualisiert.",
     "{n} laptop(s) not found on labdoo.org (untagged).": "{n} Laptop(s) nicht auf labdoo.org gefunden (ungetaggt).",
-    "Several dootronics have the same serial number. Enter the right ID in the details:": "Mehrere Dootronics haben dieselbe Seriennummer. Die richtige ID in den Details eintragen:",
-    "Labdoo ID {id} was not found.": "Labdoo-ID {id} wurde nicht gefunden.",
-    "Labdoo ID {id} is not in the saved list. Allow connections to labdoo.org to load it.": "Labdoo-ID {id} ist nicht in der gespeicherten Liste. Zum Laden Verbindungen zu labdoo.org erlauben.",
-    "Labdoo ID {id} has no serial number on labdoo.org.": "Labdoo-ID {id} hat auf labdoo.org keine Seriennummer.",
-    "{serial} is already in the list; its Labdoo ID is now {id}.": "{serial} ist schon in der Liste; seine Labdoo-ID ist jetzt {id}.",
-    "Imported {id} ({serial}). It appears in grey until the laptop connects.": "{id} ({serial}) importiert. Er bleibt grau, bis sich der Laptop verbindet.",
-    "{other} has Labdoo ID {id} already. Use it for {serial} too?": "{other} hat schon die Labdoo-ID {id}. Trotzdem auch für {serial} verwenden?",
     # Labdoo statuses (names as on the German Labdoo site)
     "Tagged with a Labdoo ID": "Unter einer Labdoo-ID registriert (getagged)",
     "Donated, waiting to pass quality assurance": "Gespendet, Installation und Qualitätskontrolle laufen",

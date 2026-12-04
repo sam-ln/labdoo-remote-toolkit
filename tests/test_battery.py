@@ -7,31 +7,44 @@ GOOD = {
 }
 
 
+SEEN = {"minutes": 4, "start_percent": 80, "delta_percent": 2}
+
+
 def test_used_battery_ok():
-    assert evaluate(GOOD) == ("ok", [])
+    assert evaluate(dict(GOOD, charge_trend=SEEN)) == ("ok", [])
+    # falling on battery counts as well
+    assert evaluate(dict(GOOD, discharge_trend={"minutes": 3, "delta_percent": 0, "delta_mah": -40}))[0] == "ok"
 
 
-def test_broken_battery_that_looks_new():
-    # seen on a real laptop: charging at 0 %, 100 % health, 7 Wh, 0 cycles
+def test_not_seen_working_is_unverified():
+    verdict, reasons = evaluate(GOOD)
+    assert verdict == "unverified" and reasons == ["not seen charging or discharging yet"]
+    # full on AC: nothing moves yet
+    b = dict(GOOD, charge_percent=100, charge_trend={"minutes": 10, "start_percent": 100, "delta_percent": 0, "delta_mah": 0})
+    assert evaluate(b)[0] == "unverified"
+
+
+def test_new_looking_values_are_fine():
+    b = dict(GOOD, full_mah=3690, design_mah=3690, health_percent=100.0, cycle_count=0, charge_trend=SEEN)
+    assert evaluate(b) == ("ok", [])
+
+
+def test_broken_battery():
+    # seen on a real laptop: charging at 0 %, 7 Wh
     b = dict(GOOD, full_mah=480, design_mah=480, health_percent=100.0, full_wh=7.1, charge_percent=0, cycle_count=0)
     verdict, reasons = evaluate(b)
-    assert verdict == "likely defect"
-    assert any("7.1 Wh" in r for r in reasons)
-    assert any("0 charge cycles" in r for r in reasons)
+    assert verdict == "defect" and any("7.1 Wh" in r for r in reasons)
 
 
-def test_pristine_values_alone():
-    b = dict(GOOD, full_mah=3690, health_percent=100.0, cycle_count=0)
-    assert evaluate(b)[0] == "likely defect"
-    # 100 % health alone is only a note
-    b = dict(GOOD, full_mah=3690, health_percent=100.0)
-    verdict, reasons = evaluate(b)
-    assert verdict == "ok" and reasons
+def test_short_runtime_fails():
+    verdict, reasons = evaluate(dict(GOOD, charge_trend=SEEN, runtime_estimate_h=0.4))
+    assert verdict == "defect" and reasons == ["estimated runtime only 24 min"]
+    assert evaluate(dict(GOOD, charge_trend=SEEN, runtime_estimate_h=0.5))[0] == "ok"
 
 
 def test_does_not_charge():
     b = dict(GOOD, charge_percent=40, charge_trend={"minutes": 6, "start_percent": 40, "delta_percent": 0, "delta_mah": 0})
-    assert evaluate(b)[0] == "likely defect"
+    assert evaluate(b)[0] == "defect"
     b["charge_trend"] = {"minutes": 6, "start_percent": 40, "delta_percent": 3}
     assert evaluate(b)[0] == "ok"
 
@@ -50,3 +63,13 @@ def test_charge_trend():
     assert t["minutes"] == 10 and t["delta_percent"] == 5 and t["delta_mah"] == 100
     assert battery._charge_trend(b, False, now=700) is None
     assert "BAT9" not in battery._ac_start
+
+
+def test_discharge_trend():
+    battery._bat_start.clear()
+    b = {"name": "BAT9", "charge_percent": 80, "now_mah": 3000}
+    assert battery._discharge_trend(b, True, now=0) is None
+    assert battery._discharge_trend(b, False, now=0)["delta_percent"] == 0
+    b = {"name": "BAT9", "charge_percent": 78, "now_mah": 2900}
+    t = battery._discharge_trend(b, False, now=300)
+    assert t["minutes"] == 5 and t["delta_percent"] == -2 and t["delta_mah"] == -100

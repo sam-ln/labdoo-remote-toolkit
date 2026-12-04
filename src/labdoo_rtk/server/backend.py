@@ -99,6 +99,8 @@ class Backend:
     def _labdoo_id_from_cache(self, serial):
         """Take the Labdoo ID from the cached labdoo.org list when exactly one
         dootronic has this serial."""
+        if not getattr(self.cfg, "labdoo_online", False):
+            return
         try:
             dev = self.db.get(serial)
             if dev is None or dev.get("labdoo_id"):

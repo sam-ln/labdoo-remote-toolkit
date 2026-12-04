@@ -2,20 +2,24 @@
 
 import csv
 import json
+import logging
 import os
+import re
 import subprocess
+import tempfile
 
 from PySide6.QtCore import (
     QAbstractTableModel,
+    QItemSelection,
     QItemSelectionModel,
     QModelIndex,
     QObject,
-    QSortFilterProxyModel,
-    Qt,
-    QThread,
     QRegularExpression,
+    QSortFilterProxyModel,
+    QThread,
     QTimer,
     QUrl,
+    Qt,
     Signal,
 )
 from PySide6.QtGui import (
@@ -35,13 +39,13 @@ from PySide6.QtGui import (
 from PySide6.QtWidgets import (
     QAbstractItemView,
     QApplication,
+    QButtonGroup,
     QCheckBox,
     QComboBox,
     QDialog,
     QDialogButtonBox,
     QFileDialog,
     QFormLayout,
-    QButtonGroup,
     QFrame,
     QGroupBox,
     QHBoxLayout,
@@ -54,18 +58,19 @@ from PySide6.QtWidgets import (
     QMessageBox,
     QPlainTextEdit,
     QProgressBar,
-    QInputDialog,
     QPushButton,
     QRadioButton,
     QScrollArea,
     QSpinBox,
     QSplitter,
     QStyle,
-    QStyledItemDelegate,
     QStyleOption,
     QStyleOptionProgressBar,
-    QTableView,
+    QStyledItemDelegate,
     QTabWidget,
+    QTableView,
+    QTableWidget,
+    QTableWidgetItem,
     QToolButton,
     QVBoxLayout,
     QWidget,
@@ -75,18 +80,21 @@ from .. import __version__
 from ..common import fmt
 from ..common import version as versions
 from ..common.discovery import local_ipv4_addresses
-from . import clientconfig, flash, labdoo, present, stick
+from . import clientconfig, firefox, flash, labdoo, present, stick
 from . import config as server_config
 from . import i18n
 from .i18n import _
 
+log = logging.getLogger(__name__)
+
 COLUMNS = [
-    ("serial", "Serial"),
     ("labdoo_id", "Labdoo ID"),
-    ("model", "Model"),
     ("labdoo_status", "Labdoo status"),
+    ("model", "Model"),
+    ("serial", "Serial"),
     ("status", "Status"),
 ]
+COLUMN_WIDTHS = {"labdoo_id": 80, "labdoo_status": 95, "model": 220, "serial": 150}
 STATUS_COL = [k for k, _l in COLUMNS].index("status")
 
 GREEN = QColor("#2e7d32")
@@ -94,6 +102,7 @@ GREY = QColor("#9e9e9e")
 RED = QColor("#c62828")
 ORANGE = QColor("#ef6c00")
 BLUE = QColor("#1565c0")
+YELLOW = QColor("#f9a825")
 
 STATE_COLOR = {
     present.PASS: GREEN,
@@ -102,6 +111,7 @@ STATE_COLOR = {
     present.RUNNING: BLUE,
     present.MISSING: GREY,
     present.NA: GREY,
+    present.UNVERIFIED: YELLOW,
 }
 STATE_MARK = {
     present.PASS: "✔",
@@ -110,6 +120,7 @@ STATE_MARK = {
     present.RUNNING: "…",
     present.MISSING: "–",
     present.NA: "–",
+    present.UNVERIFIED: "?",
 }
 
 
@@ -185,7 +196,7 @@ class DeviceModel(QAbstractTableModel):
             return self.icons[row["online"]]
         if role == Qt.ForegroundRole:
             # imported from labdoo.org, never connected
-            if not row["connected"] or (key == "labdoo_id" and not row["labdoo_id_sort"]):
+            if not row["connected"] or (key == "labdoo_id" and not row["tagged"]):
                 return QBrush(GREY)
             if key == "status":
                 if not row["online"] and row["state"] != present.FAIL:
@@ -398,7 +409,7 @@ class ExpandableRow(QWidget):
 
 class DetailPanel(QWidget):
     copied = Signal(str)
-    labdoo_id_entered = Signal(str, str)  # serial, text as typed
+    tag_requested = Signal(str)  # serial
 
     def __init__(self):
         super().__init__()
@@ -415,35 +426,21 @@ class DetailPanel(QWidget):
         btns = QHBoxLayout()
         self.copy_all = QPushButton(_("Copy all"))
         self.copy_json = QPushButton(_("Copy JSON"))
+        self.labdoo_view = QPushButton(_("View on Labdoo website"))
+        self.labdoo_view.hide()
+        self.labdoo_view.clicked.connect(self._labdoo_open)
+        self.labdoo_tag = QPushButton(_("Tag on labdoo.org"))
+        self.labdoo_tag.setToolTip(
+            _("Opens Create Dootronic on labdoo.org; with the Firefox extension the form is filled in with this laptop")
+        )
+        self.labdoo_tag.hide()
+        self.labdoo_tag.clicked.connect(lambda: self.dev and self.tag_requested.emit(self.dev["serial"]))
         btns.addWidget(self.copy_all)
         btns.addWidget(self.copy_json)
+        btns.addWidget(self.labdoo_view)
+        btns.addWidget(self.labdoo_tag)
         btns.addStretch(1)
         outer.addLayout(btns)
-
-        lab = QHBoxLayout()
-        lab.addWidget(QLabel(_("Labdoo ID")))
-        self.labdoo_edit = QLineEdit()
-        self.labdoo_edit.setPlaceholderText(_("untagged"))
-        self.labdoo_edit.setMaxLength(labdoo.ID_DIGITS)
-        self.labdoo_edit.setFixedWidth(self.labdoo_edit.fontMetrics().horizontalAdvance("0" * 12))
-        self.labdoo_edit.setValidator(QRegularExpressionValidator(QRegularExpression(r"\d{0,9}")))
-        self.labdoo_edit.setToolTip(_("Enter the number; the leading zeros are added."))
-        self.labdoo_save = QPushButton(_("Save"))
-        self.labdoo_status = QLabel()
-        self.labdoo_status.setWordWrap(True)
-        self.labdoo_view = QPushButton(_("View on Labdoo website"))
-        lab.addWidget(self.labdoo_edit)
-        lab.addWidget(self.labdoo_save)
-        lab.addWidget(self.labdoo_status, 1)
-        lab.addWidget(self.labdoo_view)
-        self.labdoo_row = QWidget()
-        self.labdoo_row.setLayout(lab)
-        lab.setContentsMargins(0, 4, 0, 4)
-        self.labdoo_row.hide()
-        outer.addWidget(self.labdoo_row)
-        self.labdoo_save.clicked.connect(self._labdoo_entered)
-        self.labdoo_edit.returnPressed.connect(self._labdoo_entered)
-        self.labdoo_view.clicked.connect(self._labdoo_open)
 
         self.wipe_box = QWidget()
         wl = QVBoxLayout(self.wipe_box)
@@ -483,34 +480,22 @@ class DetailPanel(QWidget):
         outer.addWidget(split, 1)
 
         self.dev = None
-        self._labdoo_serial = None
+        self.labdoo_on = False  # show Labdoo ID and status
         self.online = False
         self.signature = None
         self.expanded = set()  # keys of expanded rows, kept across devices
         self.copy_all.clicked.connect(self._copy_all)
         self.copy_json.clicked.connect(self._copy_json)
 
-    def _labdoo_entered(self):
-        if self.dev:
-            self.labdoo_id_entered.emit(self.dev["serial"], self.labdoo_edit.text())
-
     def _labdoo_open(self):
         lid = (self.dev or {}).get("labdoo_id")
         if lid:
             QDesktopServices.openUrl(QUrl(labdoo.url(lid)))
 
-    def _show_labdoo(self, dev):
-        if dev is None:
-            self.labdoo_row.hide()
-            return
-        self.labdoo_row.show()
-        lid = dev.get("labdoo_id") or ""
-        if not self.labdoo_edit.hasFocus() or self._labdoo_serial != dev["serial"]:
-            self.labdoo_edit.setText(lid)
-        self._labdoo_serial = dev["serial"]
-        status = dev.get("labdoo_status")
-        self.labdoo_status.setText(present.labdoo_status_text(status) if status else "")
-        self.labdoo_view.setVisible(bool(lid))
+    def set_labdoo_on(self, on):
+        self.labdoo_on = bool(on)
+        self.signature = None
+        self.show_device(self.dev, self.online)
 
     def _scroll_page(self):
         scroll = QScrollArea()
@@ -523,7 +508,7 @@ class DetailPanel(QWidget):
 
     def _copy_all(self):
         if self.dev:
-            QGuiApplication.clipboard().setText(present.as_text(self.dev, self.online))
+            QGuiApplication.clipboard().setText(present.as_text(self.dev, self.online, self.labdoo_on))
             self.copied.emit(_("all details"))
 
     def _copy_json(self):
@@ -549,7 +534,10 @@ class DetailPanel(QWidget):
     def show_device(self, dev, online, progress=None, eta=None):
         self.dev = dev
         self.online = online
-        self._show_labdoo(dev)
+        # tagged: view its page; not yet: tag it
+        tagged = bool(dev and dev.get("labdoo_id"))
+        self.labdoo_view.setVisible(tagged)
+        self.labdoo_tag.setVisible(bool(dev) and not tagged)
         if dev is None:
             self.signature = None
             self._clear(self.info_layout)
@@ -568,6 +556,7 @@ class DetailPanel(QWidget):
                 dev.get("lost_during"),
                 dev.get("ip"),
                 online,
+                self.labdoo_on and [dev.get("labdoo_id"), dev.get("labdoo_status")],
             ],
             sort_keys=True,
             default=str,
@@ -581,7 +570,7 @@ class DetailPanel(QWidget):
 
         self._clear(self.info_layout)
         pos = 0
-        for title, rows in present.info_sections(dev, online):
+        for title, rows in present.info_sections(dev, online, labdoo_on=self.labdoo_on):
             if not rows:
                 continue
             box = QGroupBox(title)
@@ -779,6 +768,7 @@ class Job(QThread):
         super().__init__()
         self.fn = fn
         self.cancelled = False
+        self.exc = None  # the exception, if fn failed
 
     def run(self):
         try:
@@ -787,14 +777,330 @@ class Job(QThread):
         except flash.Cancelled:
             self.finished_with.emit(None, _("Cancelled."))
         except Exception as exc:
+            self.exc = exc
             self.finished_with.emit(None, str(exc) or type(exc).__name__)
+
+
+def labdoo_error_text(exc, error=""):
+    """What went wrong loading from labdoo.org, in plain words."""
+    log.warning("loading from labdoo.org failed: %s", error or exc)
+    kind = getattr(exc, "kind", None)
+    if kind == "offline":
+        reason = _("No connection to labdoo.org. Check the internet connection and try again.")
+    elif kind == "timeout":
+        reason = _("labdoo.org did not answer in time. Try again later.")
+    elif kind == "broken":
+        reason = _("The connection to labdoo.org broke off. Try again.")
+    elif kind == "http":
+        reason = _("labdoo.org answered with error {code}. The site may be down; try again later.", code=exc.code)
+    elif kind == "page":
+        reason = _("labdoo.org sent a page this version cannot read. The site may have changed; please report it.")
+    else:
+        reason = error or str(exc)
+    return _("Could not load the data from labdoo.org.") + "\n" + reason
+
+
+class LabdooImportDialog(QDialog):
+    """Import dootronics from labdoo.org: a list of Labdoo IDs, or all
+    dootronics of one user, picked from a list. After exec(), entries holds
+    the dootronics to import and missing the IDs that were not found."""
+
+    COLS = ("Labdoo ID", "Labdoo status", "Model", "Serial", "Created")
+
+    def __init__(self, parent, cfg, db):
+        super().__init__(parent)
+        self.cfg = cfg
+        self.db = db
+        self.job = None
+        self.user_entries = []
+        self.entries, self.missing = [], []
+        self.setWindowTitle(_("Import from Labdoo"))
+        self.resize(820, 560)
+        lay = QVBoxLayout(self)
+
+        self.tabs = QTabWidget()
+        # ---- by Labdoo IDs
+        ids = QWidget()
+        il = QVBoxLayout(ids)
+        il.addWidget(QLabel(_("One or more Labdoo IDs, separated by spaces, commas or new lines. Leading zeros are optional.")))
+        self.ids = QPlainTextEdit()
+        self.ids.setPlaceholderText("67212, 67213\n000067220")
+        self.ids.textChanged.connect(self._update_buttons)
+        il.addWidget(self.ids, 1)
+        self.tabs.addTab(ids, _("Labdoo IDs"))
+
+        # ---- all of a user
+        user = QWidget()
+        ul = QVBoxLayout(user)
+        row = QHBoxLayout()
+        row.addWidget(QLabel(_("User ID:")))
+        self.user = QLineEdit(getattr(cfg, "labdoo_user", "") or "")
+        self.user.setValidator(QRegularExpressionValidator(QRegularExpression(r"\d{0,10}")))
+        self.user.setFixedWidth(self.user.fontMetrics().horizontalAdvance("0" * 14))
+        self.user.returnPressed.connect(self.load_user)
+        self.btn_load = QPushButton(_("Load"))
+        self.btn_load.setAutoDefault(False)
+        self.btn_load.clicked.connect(self.load_user)
+        row.addWidget(self.user)
+        row.addWidget(self.btn_load)
+        hint = QLabel(_("The number in the link to the user's profile, e.g. 7575 in platform.labdoo.org/user/7575."))
+        hint.setStyleSheet("color: #666;")
+        hint.setWordWrap(True)
+        row.addWidget(hint, 1)
+        ul.addLayout(row)
+
+        self.table = QTableWidget(0, len(self.COLS))
+        self.table.setHorizontalHeaderLabels([_(c) for c in self.COLS])
+        self.table.setSelectionBehavior(QAbstractItemView.SelectRows)
+        self.table.setSelectionMode(QAbstractItemView.ExtendedSelection)
+        self.table.setEditTriggers(QAbstractItemView.NoEditTriggers)
+        self.table.verticalHeader().setVisible(False)
+        self.table.setAlternatingRowColors(True)
+        self.table.setContextMenuPolicy(Qt.ActionsContextMenu)
+        h = self.table.horizontalHeader()
+        h.setStretchLastSection(True)
+        for col, width in enumerate((90, 110, 260, 170)):
+            h.resizeSection(col, width)
+        self.table.itemSelectionChanged.connect(self._update_buttons)
+        ul.addWidget(self.table, 1)
+
+        sel = QHBoxLayout()
+        self.btn_all = QPushButton(_("Select all"))
+        self.btn_none = QPushButton(_("Select none"))
+        self.btn_newer = QPushButton(_("All newer than this"))
+        self.btn_older = QPushButton(_("All older than this"))
+        self.btn_newer.setToolTip(_("Selects this dootronic and all with a higher Labdoo ID"))
+        self.btn_older.setToolTip(_("Selects this dootronic and all with a lower Labdoo ID"))
+        for b, fn in (
+            (self.btn_all, self.table.selectAll),
+            (self.btn_none, self.table.clearSelection),
+            (self.btn_newer, lambda: self.select_from(newer=True)),
+            (self.btn_older, lambda: self.select_from(newer=False)),
+        ):
+            b.setAutoDefault(False)
+            b.clicked.connect(fn)
+            sel.addWidget(b)
+            act = QAction(b.text(), self.table)
+            act.triggered.connect(fn)
+            self.table.addAction(act)
+        sel.addStretch(1)
+        tip = QLabel(_("Shift+click selects a range, Ctrl+click adds single ones."))
+        tip.setStyleSheet("color: #666;")
+        sel.addWidget(tip)
+        ul.addLayout(sel)
+        self.tabs.addTab(user, _("All of a user"))
+        self.tabs.currentChanged.connect(self._update_buttons)
+        lay.addWidget(self.tabs, 1)
+
+        self.status = QLabel()
+        self.status.setWordWrap(True)
+        lay.addWidget(self.status)
+        bottom = QHBoxLayout()
+        bottom.addStretch(1)
+        self.btn_import = QPushButton(_("Import"))
+        self.btn_import.setAutoDefault(False)
+        self.btn_import.clicked.connect(self.do_import)
+        self.btn_cancel = QPushButton(_("Cancel"))
+        self.btn_cancel.setAutoDefault(False)
+        self.btn_cancel.clicked.connect(self.reject)
+        bottom.addWidget(self.btn_import)
+        bottom.addWidget(self.btn_cancel)
+        lay.addLayout(bottom)
+        if self.user.text():
+            self.tabs.setCurrentIndex(1)
+        self._update_buttons()
+
+    # -- helpers
+
+    def _known(self):
+        """Serials and Labdoo IDs already in the server's list."""
+        devs = self.db.all()
+        return [d["serial"] for d in devs], {d.get("labdoo_id") for d in devs if d.get("labdoo_id")}
+
+    def _selected_rows(self):
+        return sorted({i.row() for i in self.table.selectionModel().selectedRows()})
+
+    def _entry_at(self, row):
+        item = self.table.item(row, 0)
+        return item.data(Qt.UserRole) if item else None
+
+    def _update_buttons(self):
+        busy = self.job is not None
+        if self.tabs.currentIndex() == 0:
+            n = len(re.findall(r"[^\s,;]+", self.ids.toPlainText()))
+            enabled = n > 0
+            self.btn_import.setText(_("Import"))
+        else:
+            n = len(self._selected_rows())
+            enabled = n > 0
+            self.btn_import.setText(_("Import {n}", n=n) if n else _("Import"))
+        self.btn_import.setEnabled(enabled and not busy)
+        has_rows = self.table.rowCount() > 0
+        current = self.table.currentRow() >= 0
+        for b in (self.btn_all, self.btn_none):
+            b.setEnabled(has_rows and not busy)
+        for b in (self.btn_newer, self.btn_older):
+            b.setEnabled(has_rows and current and not busy)
+        self.btn_load.setEnabled(not busy)
+        for a, b in zip(self.table.actions(), (self.btn_all, self.btn_none, self.btn_newer, self.btn_older)):
+            a.setEnabled(b.isEnabled())
+
+    def _run(self, fn, done, text):
+        self.job = Job(fn)
+        self.job.finished_with.connect(lambda r, e: self._job_done(done, r, e))
+        self.status.setStyleSheet("")
+        self.status.setText(text)
+        QGuiApplication.setOverrideCursor(Qt.BusyCursor)
+        self._update_buttons()
+        self.job.start()
+
+    def _job_done(self, done, result, error):
+        self.job.wait()
+        exc, self.job = self.job.exc, None
+        QGuiApplication.restoreOverrideCursor()
+        self.status.setText("")
+        self._update_buttons()
+        done(result, labdoo_error_text(exc, error) if error else "")
+
+    def _error(self, text):
+        self.status.setStyleSheet("color: #c62828;")
+        self.status.setText(text)
+
+    def reject(self):
+        if self.job is None:
+            super().reject()
+
+    def closeEvent(self, event):
+        if self.job is not None:
+            event.ignore()
+            return
+        super().closeEvent(event)
+
+    # -- user list
+
+    def load_user(self):
+        uid = self.user.text().strip()
+        if not uid or self.job is not None:
+            return
+        self._run(lambda progress, cancel: labdoo.fetch_user(uid), lambda r, e: self._user_loaded(uid, r, e),
+                  _("Loading the dootronics of user {id} from labdoo.org …", id=uid))
+
+    def _user_loaded(self, uid, entries, error):
+        if error:
+            self._error(error)
+            return
+        if uid != getattr(self.cfg, "labdoo_user", ""):
+            try:
+                server_config.set_value(self.cfg.path, "labdoo_user", uid)
+                self.cfg.labdoo_user = uid
+            except OSError:
+                pass
+        self.user_entries = entries
+        serials, ids = self._known()
+        self.table.setSortingEnabled(False)
+        self.table.clearContents()
+        self.table.setRowCount(len(entries))
+        for r, e in enumerate(entries):
+            known = e["id"] in ids or any(labdoo.same_serial(s, e.get("serial") or "") for s in serials)
+            values = (
+                labdoo.short_id(e["id"]),
+                e.get("status") or "",
+                e.get("model") or "",
+                e.get("serial") or "",
+                e.get("created") or "",
+            )
+            for c, v in enumerate(values):
+                item = QTableWidgetItem(v)
+                if c == 0:
+                    item.setData(Qt.UserRole, e)
+                    item.setData(Qt.DisplayRole, int(e["id"]))
+                if c == 1 and v:
+                    item.setToolTip(present.labdoo_status_text(v))
+                if known:
+                    item.setForeground(QBrush(GREY))
+                    item.setToolTip(_("Already in the list; importing updates its Labdoo ID and status"))
+                self.table.setItem(r, c, item)
+        self.table.setSortingEnabled(True)
+        self.table.sortItems(0, Qt.DescendingOrder)
+        if entries:
+            self.table.setCurrentCell(0, 0, QItemSelectionModel.NoUpdate)
+            self.status.setStyleSheet("")
+            self.status.setText(_("{n} dootronics of user {id}. Select the ones to import.", n=len(entries), id=uid))
+        else:
+            self._error(_("No dootronics found for user {id}.", id=uid))
+        self._update_buttons()
+
+    def select_from(self, newer):
+        """Select the current dootronic and all newer (higher ID) or older ones."""
+        cur = self._entry_at(self.table.currentRow())
+        if not cur:
+            return
+        sm = self.table.selectionModel()
+        sel = QItemSelection()
+        for r in range(self.table.rowCount()):
+            e = self._entry_at(r)
+            if e and (e["id"] >= cur["id"] if newer else e["id"] <= cur["id"]):
+                sel.select(self.table.model().index(r, 0), self.table.model().index(r, len(self.COLS) - 1))
+        sm.select(sel, QItemSelectionModel.ClearAndSelect)
+
+    # -- import
+
+    def do_import(self):
+        if self.tabs.currentIndex() == 1:
+            self.entries = [self._entry_at(r) for r in self._selected_rows()]
+            self.missing = []
+            if self.entries:
+                self.accept()
+            return
+        try:
+            ids = labdoo.parse_ids(self.ids.toPlainText())
+        except ValueError as exc:
+            self._error(_("Not a Labdoo ID: {value}", value=str(exc)))
+            return
+        if not ids:
+            return
+
+        def work(progress, cancel):
+            found, missing = [], []
+            for i, lid in enumerate(ids):
+                if cancel():
+                    break
+                progress(lid, i / len(ids))
+                e = labdoo.fetch_entry(lid)
+                (found.append(e) if e else missing.append(lid))
+            return found, missing
+
+        self._run(work, self._ids_loaded, _("Loading {n} dootronic(s) from labdoo.org …", n=len(ids)))
+
+    def _ids_loaded(self, result, error):
+        if error:
+            self._error(error)
+            return
+        self.entries, self.missing = result
+        self.accept()
+
+
+def load_usb_state(path):
+    """Read and delete the settings the USB dialog saved before
+    "Restart as administrator". Returns a dict or None."""
+    try:
+        with open(path, encoding="utf-8") as f:
+            st = json.load(f)
+    except (OSError, ValueError):
+        return None
+    finally:
+        try:
+            os.remove(path)
+        except OSError:
+            pass
+    return st if isinstance(st, dict) else None
 
 
 class UsbDialog(QDialog):
     """Prepare a Labtix USB stick: 1. flash the image, 2. write the client
     configuration into it."""
 
-    def __init__(self, parent, cfg, first_start=False):
+    def __init__(self, parent, cfg, first_start=False, state=None):
         super().__init__(parent)
         self.cfg = cfg
         self.extra_isos = []
@@ -839,11 +1145,15 @@ class UsbDialog(QDialog):
         self.method_group = QButtonGroup(self)
         self.method_group.addButton(self.m_direct)
         self.method_group.addButton(self.m_ventoy)
-        m = QVBoxLayout()
+        self.method_box = QWidget()
+        m = QVBoxLayout(self.method_box)
+        m.setContentsMargins(0, 0, 0, 0)
         m.addWidget(self.m_direct)
         m.addWidget(self.m_ventoy)
-        f1.addRow(self._separator())
-        f1.addRow(_("Method:"), m)
+        self.form1 = f1
+        self.method_sep = self._separator()
+        f1.addRow(self.method_sep)
+        f1.addRow(_("Method:"), self.method_box)
         f1.addRow(self._separator())
         disk_row = QHBoxLayout()
         self.disk_combo = QComboBox()
@@ -975,7 +1285,45 @@ class UsbDialog(QDialog):
         self.btn_close.clicked.connect(self.accept)
         self.adv_toggle.toggled.connect(self._toggle_advanced)
         self.list.currentRowChanged.connect(lambda _: self._update_buttons())
+        self._want = {}
+        if state:
+            self.set_state(state)
         QTimer.singleShot(0, self.refresh_all)
+
+    # -- settings kept over "Restart as administrator"
+
+    def state(self):
+        d, t = self._disk(), self._selected()
+        return {
+            "source": "file" if self.src_file.isChecked() else "release",
+            "iso": self.iso_path.text(),
+            "method": "ventoy" if self.m_ventoy.isChecked() else "direct",
+            "disk": d.path if d else None,
+            "ssid": self.ssid.text(),
+            "psk": self.psk.text(),
+            "host": self.host.currentText(),
+            "port": self.port.value(),
+            "stress": self.stress.value(),
+            "advanced": self.adv_toggle.isChecked(),
+            "extra_isos": list(self.extra_isos),
+            "target": t.path if t else None,
+        }
+
+    def set_state(self, st):
+        (self.src_file if st.get("source") == "file" else self.src_release).setChecked(True)
+        self.iso_path.setText(st.get("iso") or "")
+        for key, widget in (("ssid", self.ssid), ("psk", self.psk)):
+            if isinstance(st.get(key), str):
+                widget.setText(st[key])
+        if st.get("host"):
+            self.host.setCurrentText(str(st["host"]))
+        for key, widget in (("port", self.port), ("stress", self.stress)):
+            if isinstance(st.get(key), int):
+                widget.setValue(st[key])
+        self.adv_toggle.setChecked(bool(st.get("advanced")))
+        self.extra_isos = [p for p in st.get("extra_isos") or [] if isinstance(p, str) and os.path.exists(p)]
+        # the disk list and the stick list are filled later
+        self._want = {k: st.get(k) for k in ("disk", "method", "target")}
 
     # -- helpers
 
@@ -992,10 +1340,21 @@ class UsbDialog(QDialog):
         i = self.disk_combo.currentIndex()
         return self.disks[i] if 0 <= i < len(self.disks) else None
 
+    @staticmethod
+    def _method_shown():
+        """Without Ventoy (macOS) there is no method choice: the image is
+        always written directly."""
+        return flash.can_install_ventoy()
+
     def _disk_changed(self):
         d = self._disk()
-        if d is not None and d.ventoy:
+        shown = self._method_shown()
+        if shown and d is not None and d.ventoy:
             self.m_ventoy.setChecked(True)
+        if not shown:
+            self.m_direct.setChecked(True)
+        self.form1.setRowVisible(self.method_sep, shown)
+        self.form1.setRowVisible(self.method_box, shown)
         self._update_disk_hint()
         self._update_buttons()
 
@@ -1085,7 +1444,14 @@ class UsbDialog(QDialog):
             self.disk_combo.addItem(d.describe())
         if not self.disks:
             self.disk_combo.addItem(_("no USB stick found - plug one in and press Refresh"))
+        want = self._want.pop("disk", None)
+        for i, d in enumerate(self.disks):
+            if d.path == want:
+                self.disk_combo.setCurrentIndex(i)
         self._disk_changed()
+        method = self._want.pop("method", None)
+        if method and self._method_shown():
+            (self.m_ventoy if method == "ventoy" else self.m_direct).setChecked(True)
         self._update_admin()
         self._update_buttons()
 
@@ -1122,13 +1488,17 @@ class UsbDialog(QDialog):
             self.btn_admin.setVisible(stick.IS_WINDOWS)
             return
         if add_only:
-            if QMessageBox.question(
-                self,
-                _("Add to Ventoy stick"),
-                _("Add the Labtix image to this Ventoy stick?\n\n    {disk}\n\nOther ISOs stay.", disk=disk.describe()),
-                QMessageBox.Ok | QMessageBox.Cancel,
-            ) != QMessageBox.Ok:
-                return
+            def done(found, error):
+                if error:
+                    self._message(_("Flashing failed: {error}", error=error), error=True)
+                else:
+                    ok, replace = self._ask_ventoy(disk, found or [])
+                    if ok:
+                        self._start_flash(disk, iso, ventoy, add_only, replace)
+
+            self._run(lambda progress, cancel: flash.ventoy_labtix_isos(disk), done,
+                      _("Reading {disk}", disk=disk.describe()))
+            return
         else:
             text = _("Erase this device?\n\n    {disk}\n\nAll data on it is lost.", disk=disk.describe())
             if disk.ventoy:
@@ -1151,13 +1521,44 @@ class UsbDialog(QDialog):
                 QMessageBox.Ok | QMessageBox.Cancel,
             ) != QMessageBox.Ok:
                 return
+        self._start_flash(disk, iso, ventoy, add_only)
 
+    def _ask_ventoy(self, disk, found):
+        """Ask before adding to a Ventoy stick. Returns (ok, replace):
+        replace is None when there is no Labtix RTK ISO on it yet."""
+        if not found:
+            ok = QMessageBox.question(
+                self,
+                _("Add to Ventoy stick"),
+                _("Add the Labtix image to this Ventoy stick?\n\n    {disk}\n\nOther ISOs stay.", disk=disk.describe()),
+                QMessageBox.Ok | QMessageBox.Cancel,
+            )
+            return ok == QMessageBox.Ok, None
+        box = QMessageBox(
+            QMessageBox.Question,
+            _("Add to Ventoy stick"),
+            _(
+                "This Ventoy stick has a Labtix RTK image already:\n\n{files}\n\n"
+                "Replace it, or keep it and add the new one next to it?",
+                files="\n".join("    " + f for f in found),
+            ),
+            QMessageBox.Cancel,
+            self,
+        )
+        b_replace = box.addButton(_("Replace"), QMessageBox.AcceptRole)
+        b_keep = box.addButton(_("Keep both"), QMessageBox.AcceptRole)
+        box.setDefaultButton(b_replace)
+        box.exec()
+        clicked = box.clickedButton()
+        return clicked in (b_replace, b_keep), clicked is b_replace
+
+    def _start_flash(self, disk, iso, ventoy, add_only, replace=None):
         def work(progress, cancel):
             path = iso
             if path is None:
                 path = flash.download_release_iso(lambda f: progress(_("downloading image"), f), cancel)
             if add_only:
-                return flash.ventoy_flash(None, path, disk, progress, cancel, install=False)
+                return flash.ventoy_flash(None, path, disk, progress, cancel, install=False, replace=replace)
             if ventoy:
                 tool = flash.ventoy_cached() or flash.fetch_ventoy(lambda f: progress(_("downloading Ventoy"), f), cancel)
                 return flash.ventoy_flash(tool, path, disk, progress, cancel)
@@ -1190,6 +1591,8 @@ class UsbDialog(QDialog):
         if error:
             self._message(_("Flashing failed: {error}", error=error), error=True)
             return
+        # a replaced ISO is gone
+        self.extra_isos = [p for p in self.extra_isos if os.path.exists(p)]
         if result and not stick.IS_WINDOWS:
             self.extra_isos.append(result)
         self.refresh_all()
@@ -1245,6 +1648,8 @@ class UsbDialog(QDialog):
                 item.setForeground(QBrush(GREY))
             self.list.addItem(item)
         usable = [i for i, t in enumerate(self.targets) if t.usable]
+        want = self._want.pop("target", None)
+        usable.sort(key=lambda i: self.targets[i].path != want)
         if usable:
             self.list.setCurrentRow(usable[0])
         self._update_admin()
@@ -1265,10 +1670,18 @@ class UsbDialog(QDialog):
         self.refresh()
 
     def restart_admin(self):
-        if stick.relaunch_as_admin():
+        try:
+            fd, path = tempfile.mkstemp(prefix="labdoo-usb-", suffix=".json")
+            with os.fdopen(fd, "w", encoding="utf-8") as f:
+                json.dump(self.state(), f)
+        except OSError:
+            path = None
+        if stick.relaunch_as_admin(["--usb-dialog", path] if path else []):
             QGuiApplication.instance().quit()
-        else:
-            self._message(_("Could not restart as administrator."), error=True)
+            return
+        if path:
+            os.remove(path)
+        self._message(_("Could not restart as administrator."), error=True)
 
     def write_selected(self):
         t = self._selected()
@@ -1435,7 +1848,7 @@ class CommandDialog(QDialog):
 
 
 class MainWindow(QMainWindow):
-    def __init__(self, cfg, db, backend, bridge):
+    def __init__(self, cfg, db, backend, bridge, usb_state=None):
         super().__init__()
         self.cfg = cfg
         self.db = db
@@ -1464,8 +1877,9 @@ class MainWindow(QMainWindow):
         h = self.table.horizontalHeader()
         h.setSectionResizeMode(QHeaderView.Interactive)
         h.setStretchLastSection(True)
-        for col, width in enumerate((150, 80, 220, 90)):
-            h.resizeSection(col, width)
+        for col, (key, _l) in enumerate(COLUMNS):
+            if key in COLUMN_WIDTHS:
+                h.resizeSection(col, COLUMN_WIDTHS[key])
 
         self.filter = QLineEdit()
         self.filter.setPlaceholderText(_("Filter (serial, model, status ...)"))
@@ -1476,7 +1890,7 @@ class MainWindow(QMainWindow):
         ll.setContentsMargins(0, 0, 0, 0)
         top = QHBoxLayout()
         top.addWidget(self.filter, 1)
-        self.btn_labdoo_update = QPushButton(_("Update Labdoo IDs"))
+        self.btn_labdoo_update = QPushButton(_("Update Labdoo data"))
         self.btn_labdoo_update.setToolTip(_("Load the list of dootronics from labdoo.org and fill in the IDs by serial number"))
         self.btn_labdoo_update.clicked.connect(self.update_labdoo)
         self.btn_labdoo_import = QPushButton(_("Import from Labdoo…"))
@@ -1509,7 +1923,7 @@ class MainWindow(QMainWindow):
 
         self.detail = DetailPanel()
         self.detail.copied.connect(lambda t: self.statusBar().showMessage(_("Copied: {text}", text=t[:80]), 2500))
-        self.detail.labdoo_id_entered.connect(self.set_labdoo_id)
+        self.detail.tag_requested.connect(self.tag_on_labdoo)
 
         split = QSplitter()
         split.addWidget(left)
@@ -1528,6 +1942,7 @@ class MainWindow(QMainWindow):
         self.statusBar().addPermanentWidget(self.server_label)
 
         self.table.selectionModel().selectionChanged.connect(self._selection_changed)
+        self.table.doubleClicked.connect(self._open_on_labdoo)
         self.btn_shred.clicked.connect(self.do_shred)
         self.btn_stop.clicked.connect(self.do_stop_shred)
         self.btn_cmd.clicked.connect(self.do_command)
@@ -1545,12 +1960,47 @@ class MainWindow(QMainWindow):
         self._db_timer.start(3000)
         self._pending_reload = False
         self.current = None
+        self._show_labdoo(bool(getattr(cfg, "labdoo_online", False)))
         self.reload()
         self._update_buttons()
-        if getattr(cfg, "show_intro", False):
-            QTimer.singleShot(300, self.show_intro)
-        elif cfg.token_generated:
-            QTimer.singleShot(300, lambda: self.generate_client_config(first_start=True))
+        state = load_usb_state(usb_state) if usb_state else None
+        if state is not None:
+            QTimer.singleShot(300, lambda: self.generate_client_config(state=state))
+        else:
+            QTimer.singleShot(300, self._first_dialogs)
+
+    def _first_dialogs(self):
+        """At start: ask once about labdoo.org, then the intro or, on the
+        very first start, the USB dialog."""
+        self.ask_labdoo_online()
+        if getattr(self.cfg, "show_intro", False):
+            self.show_intro()
+        elif self.cfg.token_generated:
+            self.generate_client_config(first_start=True)
+
+    def ask_labdoo_online(self):
+        """Ask once (first start, or the first start of a version with this
+        setting) whether to load information from labdoo.org."""
+        if getattr(self.cfg, "labdoo_asked", True):
+            return
+        if not getattr(self.cfg, "labdoo_online", False):
+            answer = QMessageBox.question(
+                self,
+                _("Load information from labdoo.org"),
+                _(
+                    "Load the Labdoo ID and status of your laptops from labdoo.org?\n\n"
+                    "The server then downloads the public list of dootronics from platform.labdoo.org "
+                    "(about 6 MB) and can import dootronics. You can change this in the settings."
+                ),
+                QMessageBox.Yes | QMessageBox.No,
+                QMessageBox.Yes,
+            )
+            self.set_labdoo_online(answer == QMessageBox.Yes)
+        try:
+            server_config.set_value(self.cfg.path, "labdoo_asked", "yes")
+        except OSError:
+            pass
+        self.cfg.labdoo_asked = True
 
     def _menu(self):
         m = self.menuBar().addMenu(_("&File"))
@@ -1580,7 +2030,7 @@ class MainWindow(QMainWindow):
             a.triggered.connect(lambda _checked=False, c=code: self.set_language(c))
             group.addAction(a)
             lang_menu.addAction(a)
-        self.act_labdoo_online = QAction(_("Allow connections to labdoo.org"), self, checkable=True)
+        self.act_labdoo_online = QAction(_("Load information from labdoo.org"), self, checkable=True)
         self.act_labdoo_online.setChecked(bool(getattr(self.cfg, "labdoo_online", False)))
         self.act_labdoo_online.toggled.connect(self.set_labdoo_online)
         st.addAction(self.act_labdoo_online)
@@ -1625,43 +2075,71 @@ class MainWindow(QMainWindow):
         self.cfg.language = code
         QMessageBox.information(self, _("Language"), _("The language changes after a restart of the server."))
 
-    def get_extension(self):
-        """Open the Firefox extension of this server's release in Firefox,
-        which then offers to install it."""
-        url = extension_url()
+    @staticmethod
+    def _open_in_firefox(url):
+        """Open url in Firefox (the extension lives there), else in the
+        default browser. Returns True if Firefox was used."""
         ff = find_firefox()
         if ff:
             try:
                 # a second Firefox process on macOS only says "already running"
                 subprocess.Popen(["open", "-a", ff, url] if ff.endswith(".app") else [ff, url])
-                self.statusBar().showMessage(_("Opened the extension download in Firefox. Open the file there to install it."), 10000)
-                return
+                return True
             except OSError:
                 pass
         QDesktopServices.openUrl(QUrl(url))
-        self.statusBar().showMessage(_("Download the extension and open it in Firefox to install it."), 10000)
+        return False
+
+    def get_extension(self):
+        """Open the Firefox extension of this server's release in Firefox,
+        which then offers to install it."""
+        if self._open_in_firefox(extension_url()):
+            self.statusBar().showMessage(_("Opened the extension download in Firefox. Open the file there to install it."), 10000)
+        else:
+            self.statusBar().showMessage(_("Download the extension and open it in Firefox to install it."), 10000)
+
+    def tag_on_labdoo(self, serial):
+        """Open Create Dootronic; the extension fills the form with this
+        laptop when the page opens (after logging in, if needed)."""
+        try:
+            firefox.request_fill(self.cfg.db_path, serial)
+        except OSError as exc:
+            log.warning("could not store the fill request: %s", exc)
+        self._open_in_firefox(DOOTRONIC_URL)
+        self.statusBar().showMessage(
+            _("Opened Create Dootronic. With the Firefox extension the form is filled in with {serial}, also after logging in.", serial=serial),
+            15000,
+        )
 
     # ---------------------------------------------------------- Labdoo
 
     def set_labdoo_online(self, on):
-        if bool(on) != bool(getattr(self.cfg, "labdoo_online", False)):
+        on = bool(on)
+        changed = on != bool(getattr(self.cfg, "labdoo_online", False))
+        if changed:
             server_config.set_value(self.cfg.path, "labdoo_online", "yes" if on else "no")
-            self.cfg.labdoo_online = bool(on)
-        if self.act_labdoo_online.isChecked() != bool(on):
-            self.act_labdoo_online.setChecked(bool(on))
+            self.cfg.labdoo_online = on
+        if self.act_labdoo_online.isChecked() != on:
+            self.act_labdoo_online.setChecked(on)
+        self._show_labdoo(on)
+        if changed and on:
+            self.update_labdoo()
 
-    def _labdoo_allowed(self):
-        if getattr(self.cfg, "labdoo_online", False):
-            return True
-        answer = QMessageBox.question(
-            self,
-            _("Labdoo website"),
-            _("Do you want to allow connections to the Labdoo website? You can change this in the settings."),
-        )
-        if answer != QMessageBox.Yes:
-            return False
-        self.set_labdoo_online(True)
-        return True
+    def _show_labdoo(self, on):
+        """Labdoo columns, buttons and details only when loading from
+        labdoo.org is on."""
+        for key in ("labdoo_id", "labdoo_status"):
+            self.table.setColumnHidden([k for k, _l in COLUMNS].index(key), not on)
+        self.btn_labdoo_update.setVisible(on)
+        self.btn_labdoo_import.setVisible(on)
+        self.detail.set_labdoo_on(on)
+
+    def _open_on_labdoo(self, index):
+        if not getattr(self.cfg, "labdoo_online", False):
+            return
+        dev = self.db.get(self.model.serial_at(self.proxy.mapToSource(index).row()))
+        if dev and dev.get("labdoo_id"):
+            QDesktopServices.openUrl(QUrl(labdoo.url(dev["labdoo_id"])))
 
     def _labdoo_run(self, fn, done, text):
         if self.labdoo_job is not None:
@@ -1676,7 +2154,9 @@ class MainWindow(QMainWindow):
 
     def _labdoo_finished(self, done, result, error):
         self.labdoo_job.wait()
-        self.labdoo_job = None
+        exc, self.labdoo_job = self.labdoo_job.exc, None
+        if error:
+            error = labdoo_error_text(exc, error)
         QGuiApplication.restoreOverrideCursor()
         for b in (self.btn_labdoo_update, self.btn_labdoo_import):
             b.setEnabled(True)
@@ -1684,8 +2164,6 @@ class MainWindow(QMainWindow):
         done(result, error)
 
     def update_labdoo(self):
-        if not self._labdoo_allowed():
-            return
         self._labdoo_run(
             lambda progress, cancel: labdoo.download_list(),
             self._labdoo_updated,
@@ -1694,7 +2172,7 @@ class MainWindow(QMainWindow):
 
     def _labdoo_updated(self, index, error):
         if error:
-            QMessageBox.warning(self, _("Update Labdoo IDs"), error)
+            QMessageBox.warning(self, _("Update Labdoo data"), error)
             return
         done = labdoo.apply(self.db, index)
         self.reload()
@@ -1704,81 +2182,53 @@ class MainWindow(QMainWindow):
         ]
         if done["several"]:
             lines.append("")
-            lines.append(_("Several dootronics have the same serial number. Enter the right ID in the details:"))
+            lines.append(_("Several dootronics have the same serial number. Use \"Import from Labdoo…\" with the right ID:"))
             for serial, ids in done["several"]:
                 lines.append(f"{serial}: " + ", ".join(labdoo.short_id(i) for i in ids))
-        QMessageBox.information(self, _("Update Labdoo IDs"), "\n".join(lines))
+        QMessageBox.information(self, _("Update Labdoo data"), "\n".join(lines))
 
     def import_labdoo(self):
-        text, ok = QInputDialog.getText(self, _("Import from Labdoo"), _("Labdoo ID:"))
-        if not ok or not text.strip():
+        dlg = LabdooImportDialog(self, self.cfg, self.db)
+        if dlg.exec() != QDialog.Accepted:
             return
-        try:
-            lid = labdoo.normalize_id(text)
-        except ValueError:
-            QMessageBox.warning(self, _("Import from Labdoo"), _("A Labdoo ID is a number with up to 9 digits."))
-            return
-        online = self._labdoo_allowed()
+        self.import_entries(dlg.entries, dlg.missing)
 
-        def work(progress, cancel):
-            entry = labdoo.fetch_entry(lid) if online else None
-            if entry is None:
-                index = labdoo.cached_index()
-                entry = index.get(lid) if index else None
-            return entry
-
-        self._labdoo_run(work, lambda e, err: self._labdoo_imported(lid, e, err, online), _("Loading {id} from labdoo.org …", id=lid))
-
-    def _labdoo_imported(self, lid, entry, error, online):
-        title = _("Import from Labdoo")
-        if error:
-            QMessageBox.warning(self, title, error)
-            return
-        if entry is None:
-            QMessageBox.warning(
-                self,
-                title,
-                _("Labdoo ID {id} was not found.", id=lid)
-                if online
-                else _("Labdoo ID {id} is not in the saved list. Allow connections to labdoo.org to load it.", id=lid),
-            )
-            return
-        serial = (entry.get("serial") or "").strip()
-        if not labdoo.serial_keys(serial):
-            QMessageBox.warning(self, title, _("Labdoo ID {id} has no serial number on labdoo.org.", id=lid))
-            return
-        known = next((d for d in self.db.all() if labdoo.same_serial(d["serial"], serial)), None)
-        if known:
-            self.db.set_labdoo(known["serial"], lid, entry.get("status") or None)
-            message = _("{serial} is already in the list; its Labdoo ID is now {id}.", serial=known["serial"], id=lid)
-            serial = known["serial"]
-        else:
-            self.db.import_device(serial, entry.get("model") or "", lid, entry.get("status") or None)
-            message = _("Imported {id} ({serial}). It appears in grey until the laptop connects.", id=lid, serial=serial)
+    def import_entries(self, entries, missing=()):
+        """Add dootronics from labdoo.org to the list. A laptop that is in
+        the list already gets the Labdoo ID and status."""
+        imported, updated, no_serial = [], [], []
+        devs = self.db.all()
+        for e in entries:
+            lid = e["id"]
+            serial = (e.get("serial") or "").strip()
+            if not labdoo.serial_keys(serial):
+                no_serial.append(labdoo.short_id(lid))
+                continue
+            known = next((d for d in devs if labdoo.same_serial(d["serial"], serial)), None)
+            if known:
+                self.db.set_labdoo(known["serial"], lid, e.get("status") or None)
+                updated.append(known["serial"])
+            else:
+                self.db.import_device(serial, e.get("model") or "", lid, e.get("status") or None)
+                devs.append({"serial": serial})
+                imported.append(serial)
         self.reload()
-        self.select_serial(serial)
-        self.statusBar().showMessage(message, 10000)
-
-    def set_labdoo_id(self, serial, text):
-        text = (text or "").strip()
-        if not text:
-            self.db.set_labdoo(serial, clear=True)
-        else:
-            try:
-                lid = labdoo.normalize_id(text)
-            except ValueError:
-                QMessageBox.warning(self, _("Labdoo ID"), _("A Labdoo ID is a number with up to 9 digits."))
-                return
-            other = next((d["serial"] for d in self.db.all() if d.get("labdoo_id") == lid and d["serial"] != serial), None)
-            if other and QMessageBox.question(
-                self, _("Labdoo ID"), _("{other} has Labdoo ID {id} already. Use it for {serial} too?", other=other, id=lid, serial=serial)
-            ) != QMessageBox.Yes:
-                return
-            index = labdoo.cached_index()
-            entry = index.get(lid) if index else None
-            self.db.set_labdoo(serial, clear=True)
-            self.db.set_labdoo(serial, lid, (entry or {}).get("status") or None)
-        self.reload()
+        last = (imported or updated or [None])[-1]
+        if last:
+            self.select_serial(last)
+        lines = []
+        if imported:
+            lines.append(_("{n} laptop(s) imported. They appear in grey until they connect.", n=len(imported)))
+        if updated:
+            lines.append(_("{n} already in the list; Labdoo ID and status updated.", n=len(updated)))
+        if no_serial:
+            lines.append(_("No serial number on labdoo.org: {ids}", ids=", ".join(no_serial)))
+        if missing:
+            lines.append(_("Not found: {ids}", ids=", ".join(labdoo.short_id(i) for i in missing)))
+        if no_serial or missing or len(entries) > 1:
+            QMessageBox.information(self, _("Import from Labdoo"), "\n".join(lines) or _("Nothing imported."))
+        elif lines:
+            self.statusBar().showMessage(lines[0], 10000)
 
     def select_serial(self, serial):
         for row in range(self.proxy.rowCount()):
@@ -2002,8 +2452,8 @@ class MainWindow(QMainWindow):
         self.reload()
         self.show_detail(None)
 
-    def generate_client_config(self, first_start=False):
-        dlg = UsbDialog(self, self.cfg, first_start)
+    def generate_client_config(self, first_start=False, state=None):
+        dlg = UsbDialog(self, self.cfg, first_start, state)
         dlg.exec()
 
     def export_csv(self):
