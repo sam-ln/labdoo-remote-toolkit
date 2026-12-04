@@ -121,7 +121,9 @@ Under **Battery** you find the battery's **design voltage** and the **highest vo
 
 Each test has a check mark, a red X, or a dash when it does not apply. Click a test for its details.
 
-- **Drives:** the SMART health of every internal drive (power-on hours, reallocated sectors, wear on SSDs). The boot stick is left out.
+The tests run once when a laptop connects for the first time. When a laptop the list has tested before starts again (for example after the wipe), it only reads its information; **Re-run checks** runs the tests again.
+
+- **Drives:** every internal drive runs its short SMART self-test (1-2 minutes, while the other checks go on), and its SMART values are read. The boot stick is left out. The test fails when SMART or the self-test fails, the drive reports a critical condition or an SSD has used up its rated life. It warns at reallocated, unreadable or uncorrectable sectors, media errors, trouble spinning up, 90 % of an SSD's rated life used, 10 or more errors in the drive's error log, or 50 or more transfer errors (connector or cable). After a wipe the drive is judged again: SMART is read once more, I/O errors during the wipe and unreadable sectors left after it fail the drive, new reallocated sectors and an average speed under 20 MB/s (5 MB/s on eMMC) give a warning.
 - **Battery:** passes only once its charge is seen rising on AC or falling on battery. Until then it shows a yellow **?**; a full battery needs the charger unplugged for a few minutes. It fails when the laptop reports it as defect, below 20 % of its original capacity (Labdoo's limit for replacing it), below 10 Wh capacity, under 30 minutes estimated runtime, or with no charge increase after 5 minutes on AC. Unplugging also gives a measured runtime instead of an estimate.
 - **Wi-Fi:** the laptop connected or found networks.
 - **Bluetooth:** the adapter switches on (the details show how many devices nearby it saw). Does not count when the laptop has no Bluetooth; fails when hardware is there but has no driver or is switched off.
@@ -157,7 +159,7 @@ After the wipe, the result per drive is under **Wipe** in the Information tab, a
 
   ![Command log with output](manual/command-log.png)
 
-- **Re-run checks** runs all hardware checks again, for example after plugging in a charger.
+- **Re-run checks** runs all hardware checks and tests again, for example after plugging in a charger.
 - **Reboot** / **Shut down** restart or switch off the laptops.
 - **Delete record** (or the Del key in the list) removes the laptops from the list (a connected laptop reappears with its next report). The question before it has a **Don't ask again** box; turn it back on in **Settings → Ask before deleting records**.
 - **File → Export CSV…** saves all laptops as a table for Excel or LibreOffice.

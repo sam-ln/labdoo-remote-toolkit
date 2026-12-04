@@ -332,12 +332,52 @@ def _is_zero_start(path):
         return None
 
 
+def uptime():
+    try:
+        with open("/proc/uptime") as f:
+            return float(f.read().split()[0])
+    except (OSError, ValueError, IndexError):
+        return None
+
+
+KERNEL_TS = re.compile(r"^\[\s*(\d+\.\d+)\]")
+KERNEL_IO_ERROR = re.compile(r"I/O error|Medium Error|medium error|Unrecovered (read|write) error")
+
+
+def kernel_io_errors(name, since):
+    """Kernel log lines about I/O errors on this disk since the given uptime."""
+    if since is None:
+        return []
+    rc, out, _err = run(["dmesg"], timeout=30)
+    if rc != 0:
+        return []
+    word = re.compile(r"\b" + re.escape(name) + r"\b")
+    lines = []
+    for line in out.splitlines():
+        m = KERNEL_TS.match(line)
+        if m and float(m.group(1)) >= since and word.search(line) and KERNEL_IO_ERROR.search(line):
+            lines.append(line.strip())
+    return lines
+
+
+SHRED_ERROR = re.compile(r"error writing at offset|Input/output error")
+
+
 def wipe_disk(disk, o, emit, progress=lambda f: None, stop=None):
     name = disk["name"]
-    say = lambda s: emit(f"[{name}] {s}")  # noqa: E731
+    write_errors = [0]
+
+    def say(text):
+        if SHRED_ERROR.search(text):
+            write_errors[0] += 1
+        emit(f"[{name}] {text}")
+
     stopped = lambda: stop is not None and stop.is_set()  # noqa: E731
     rc, method = 1, None
-    if stopped():
+    speed = None
+    started_up = uptime()
+    began = not stopped()
+    if not began:
         say("not started, the wipe was stopped")
     else:
         say(f"start: {disk['type']} {disk.get('model') or ''} {disk['size']}")
@@ -350,7 +390,12 @@ def wipe_disk(disk, o, emit, progress=lambda f: None, stop=None):
                 say("built-in erase not possible, overwriting instead")
         if rc != 0 and not stopped():
             progress(0.0)
+            t0 = time.monotonic()
             rc, method = overwrite(disk, o, say, progress, stop)
+            seconds = time.monotonic() - t0
+            if rc == 0 and seconds > 0 and disk.get("size_bytes"):
+                passes = o["passes"] + (1 if o["zero_pass"] else 0)
+                speed = round(disk["size_bytes"] * passes / seconds / 1e6, 1)
     run(["sync"])
     zero_last = o["pattern"] == "zeros" or o["zero_pass"]
     result = {
@@ -364,6 +409,18 @@ def wipe_disk(disk, o, emit, progress=lambda f: None, stop=None):
         "method": method,
         "first_mb_zero": _is_zero_start(disk["path"]) if rc == 0 and zero_last else None,
     }
+    if speed:
+        result["mb_per_s"] = speed
+    if began:
+        kernel = kernel_io_errors(name, started_up)
+        result["io_errors"] = max(len(kernel), write_errors[0])
+        if kernel:
+            result["io_error_lines"] = kernel[:5]
+        # new bad sectors often show up only after everything was written once
+        result["smart_after"] = storage.smart(disk["path"], disk["type"].startswith("NVMe"))
+        say(f"SMART after the wipe: {result['smart_after'].get('verdict')}"
+            + (f", {result['io_errors']} I/O errors" if result["io_errors"] else "")
+            + (f", {speed} MB/s" if speed else ""))
     if rc == 0:
         progress(1.0)
     say("done: " + (method if rc == 0 else "stopped" if result["stopped"] else f"FAILED rc={rc}"))

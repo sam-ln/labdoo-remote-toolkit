@@ -107,3 +107,144 @@ def test_ventoy_stick_is_boot_disk(monkeypatch):
     ]
     monkeypatch.setattr(storage, "_mount_sources", lambda: {})
     assert storage.boot_disks(devices) == {"sdb"}
+
+
+def _fake_smartctl(responses, calls):
+    """run() stand-in: answers smartctl calls by their arguments."""
+    import json as _json
+
+    def run(cmd, timeout=None, **kw):
+        calls.append(cmd)
+        for key, (rc, data) in responses.items():
+            if key in cmd:
+                return rc, _json.dumps(data), ""
+        return 0, _json.dumps({}), ""
+
+    return run
+
+
+def test_smart_wear_and_error_log(monkeypatch):
+    from labdoo_rtk.client.collectors import storage
+
+    data = {
+        "smart_status": {"passed": True},
+        "power_on_time": {"hours": 5000},
+        "ata_smart_attributes": {"table": [
+            {"id": 5, "name": "Reallocated_Sector_Ct", "value": 100, "raw": {"value": 0}},
+            {"id": 10, "name": "Spin_Retry_Count", "value": 100, "raw": {"value": 2}},
+            {"id": 177, "name": "Wear_Leveling_Count", "value": 5, "raw": {"value": 3000}},
+        ]},
+        "ata_smart_error_log": {"summary": {"count": 14}},
+        "ata_device_statistics": {"pages": [{"number": 7, "table": [
+            {"offset": 8, "name": "Percentage Used Endurance Indicator", "value": 95}]}]},
+    }
+    calls = []
+    monkeypatch.setattr(storage, "run", _fake_smartctl({"-H": (0, data)}, calls))
+    s = storage.smart("/dev/sda", False)
+    assert "-l" in calls[0] and "devstat" in calls[0]
+    assert s["error_log_count"] == 14 and s["percentage_used"] == 95 and s["spin_retries"] == 2
+    assert s["verdict"] == "WARNING" and "wear 95 %" in s["warnings"]
+
+
+def test_selftest_start_and_wait(monkeypatch):
+    from labdoo_rtk.client.collectors import storage
+
+    progress = {"n": 0}
+    calls = []
+
+    def run(cmd, timeout=None, **kw):
+        import json as _json
+
+        calls.append(cmd)
+        if "-t" in cmd:
+            return 0, _json.dumps({}), ""
+        progress["n"] += 1
+        if progress["n"] == 1:  # still running, 30 % left
+            return 0, _json.dumps({"ata_smart_data": {"self_test": {"status": {"value": 243, "remaining_percent": 30}}}}), ""
+        log = {"ata_smart_self_test_log": {"standard": {"table": [
+            {"type": {"value": 1}, "status": {"value": 0x73, "string": "Completed: read failure", "passed": False},
+             "lifetime_hours": 5001, "lba": 123456}]}}}
+        return 4, _json.dumps(log), ""
+
+    monkeypatch.setattr(storage, "run", run)
+    disks = [{"name": "sda", "path": "/dev/sda", "serial": "S1", "is_boot_device": False,
+              "smart": {"available": True, "power_on_hours": 5000}},
+             {"name": "sdb", "path": "/dev/sdb", "is_boot_device": True, "smart": {"available": True}}]
+    targets = storage.selftest_targets({"disks": disks})
+    assert [d["name"] for d in targets] == ["sda"]
+    running = storage.start_selftests(targets)
+    assert calls[0][-3:] == ["-t", "short", "/dev/sda"]
+    seen = []
+    res = storage.wait_selftests(running, seen.append, sleep=lambda s: None)
+    assert seen == [70]
+    assert res == [{"disk": "sda", "serial": "S1", "result": "failed", "text": "Completed: read failure",
+                    "first_error_lba": 123456}]
+    # a result from an earlier test is not taken for this one
+    assert storage._selftest_result({"ata_smart_self_test_log": {"standard": {"table": [
+        {"status": {"value": 0}, "lifetime_hours": 10}]}}}, 5000) is None
+
+
+def test_selftest_unsupported(monkeypatch):
+    import json as _json
+
+    from labdoo_rtk.client.collectors import storage
+
+    monkeypatch.setattr(storage, "run", lambda cmd, **k: (4, _json.dumps(
+        {"smartctl": {"messages": [{"string": "Self-test not supported"}]}}), ""))
+    running = storage.start_selftests([{"name": "nvme0n1", "path": "/dev/nvme0n1", "smart": {}}])
+    assert storage.wait_selftests(running, sleep=lambda s: None) == [
+        {"disk": "nvme0n1", "result": "unsupported", "text": "Self-test not supported"}]
+
+
+def test_kernel_io_errors(monkeypatch):
+    from labdoo_rtk.client import shred
+
+    log = "\n".join([
+        "[  100.000000] blk_update_request: I/O error, dev sda, sector 1234 op 0x1:(WRITE)",
+        "[  250.100000] blk_update_request: I/O error, dev sda, sector 99 op 0x1:(WRITE)",
+        "[  251.000000] sd 0:0:0:0: [sda] tag#3 Sense Key : Medium Error [current]",
+        "[  252.000000] I/O error, dev sdaa, sector 5",
+        "[  253.000000] usb 1-1: new high-speed USB device",
+    ])
+    monkeypatch.setattr(shred, "run", lambda *a, **k: (0, log, ""))
+    lines = shred.kernel_io_errors("sda", 200.0)
+    assert len(lines) == 2 and "sector 99" in lines[0]
+    assert shred.kernel_io_errors("sda", None) == []
+
+
+def test_wipe_speed_errors_and_smart_after(monkeypatch):
+    from labdoo_rtk.client import shred
+
+    clock = iter([1000.0, 1100.0])
+    monkeypatch.setattr(shred.time, "monotonic", lambda: next(clock, 1100.0))
+    monkeypatch.setattr(shred, "_release", lambda disk, say: None)
+    monkeypatch.setattr(shred, "run", lambda *a, **k: (0, "", ""))
+    monkeypatch.setattr(shred, "uptime", lambda: 50.0)
+    monkeypatch.setattr(shred, "kernel_io_errors", lambda name, since: [])
+    monkeypatch.setattr(shred.storage, "smart", lambda path, nvme: {"available": True, "passed": True, "verdict": "OK"})
+
+    def overwrite(disk, o, say, progress, stop=None):
+        say("shred: /dev/sda: error writing at offset 4096: Input/output error")
+        return 0, "overwrite 3x random"
+
+    monkeypatch.setattr(shred, "overwrite", overwrite)
+    disk = {"name": "sda", "path": "/dev/sda", "type": "HDD", "size": "500 GB", "size_bytes": 500 * 10**9}
+    res = shred.wipe_disk(disk, shred.options(), lambda s: None)
+    assert res["ok"] and res["mb_per_s"] == 15000.0  # 3 x 500 GB in 100 s
+    assert res["io_errors"] == 1 and res["smart_after"]["verdict"] == "OK"
+
+
+def test_checks_skip_tests_when_tested_before(monkeypatch):
+    from labdoo_rtk.client import checks
+    from labdoo_rtk.client.collectors import storage
+
+    monkeypatch.setattr(storage, "collect", lambda *a: {"disks": []})
+    started = []
+    monkeypatch.setattr(storage, "start_selftests", lambda *a: started.append(1) or [])
+    monkeypatch.setattr(checks.radio, "check_wifi", lambda *a: started.append("wifi"))
+    cfg = type("C", (), {"assumed_load_watts": 10, "shred_exclude_usb": True, "stress_seconds": 60,
+                         "critical_temp_c": 80, "bluetooth_scan_seconds": 1})()
+    report, stages = {}, []
+    checks.run_all(cfg, ("S", "dmi"), None, lambda s, d="": stages.append((s, d)), report.update, tests=False)
+    assert not started and "stress" not in report and "checks_done" not in report
+    assert stages[-1] == ("done", "information read, tested before")

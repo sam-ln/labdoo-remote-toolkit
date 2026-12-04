@@ -15,7 +15,7 @@ import uuid
 from .. import __version__
 from ..common import protocol
 from ..common.discovery import Advertiser
-from . import labdoo
+from . import labdoo, present
 
 log = logging.getLogger(__name__)
 
@@ -165,7 +165,12 @@ class Backend:
                 self.db.update_report(serial, {"client_version": str(client_version)})
             await ws.send(
                 protocol.encode(
-                    "welcome", server_time=time.time(), version=__version__, protocol=protocol.PROTOCOL_VERSION
+                    "welcome",
+                    server_time=time.time(),
+                    version=__version__,
+                    protocol=protocol.PROTOCOL_VERSION,
+                    # tested before: the client skips the tests on this boot
+                    tested=present.tested_before(self.db.get(serial)),
                 )
             )
             log.info("%s connected from %s (client %s)", serial, peer, client_version or "unknown")

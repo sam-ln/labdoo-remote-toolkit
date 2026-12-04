@@ -262,3 +262,83 @@ def test_speaker_sound(tmp_path, monkeypatch):
     assert ["amixer", "-q", "-M", "sset", "Master", "35%", "unmute"] in calls
     played = [c for c in calls if c[0] == "aplay"]
     assert [c[-1].endswith(s + ".wav") for c, s in zip(played, ("left", "right"))] == [True, True]
+
+
+def _drives(r, online=False, stage="done"):
+    t = {x["key"]: x for x in present.tests({"serial": "X", "report": r, "stage": stage}, online)}["drives"]
+    return t, {k: v for k, v, *_b in t["details"]}
+
+
+def test_drive_findings():
+    r = copy.deepcopy(SAMPLE)
+    s = r["storage"]["disks"][0]["smart"]
+    t, det = _drives(r)
+    assert t["state"] == present.PASS and det["nvme0n1 wear used"] == "7 %"
+    # SATA SSD of an older client: wear from the vendor attribute
+    del s["percentage_used"]
+    s["wear_attribute"] = {"id": 177, "name": "Wear_Leveling_Count", "normalized": 8}
+    t, _d = _drives(r)
+    assert t["state"] == present.WARN and t["summary"] == "nvme0n1: 92 % of its rated life used"
+    s["percentage_used"] = 100
+    assert _drives(r)[0]["state"] == present.FAIL
+    s["percentage_used"] = 3
+    s.update(error_log_count=12, crc_errors=60, spin_retries=0)
+    t, _d = _drives(r)
+    assert t["state"] == present.WARN and "12 errors in the drive's error log" in t["summary"]
+    assert "60 transfer errors" in t["summary"]
+    s.update(error_log_count=2, crc_errors=3)
+    assert _drives(r)[0]["state"] == present.PASS
+    # older client: attribute below its threshold
+    s["warnings"] = ["attribute 3 failed (past)"]
+    assert "SMART attribute 3 below its limit" in _drives(r)[0]["summary"]
+    s["warnings"] = []
+
+
+def test_drive_selftest_and_wipe():
+    r = copy.deepcopy(SAMPLE)
+    serial = r["storage"]["disks"][0].get("serial")
+    r["drive_selftest"] = {"running": True}
+    t, det = _drives(r, online=True, stage="collecting")
+    assert t["state"] == present.RUNNING and det["nvme0n1 self-test"] == "running"
+    t, det = _drives(r, online=False)
+    assert t["state"] == present.PASS and det["nvme0n1 self-test"] == "not finished"
+    r["drive_selftest"] = {"disks": [{"disk": "nvme0n1", "serial": serial, "result": "failed", "text": "Completed: read failure"}]}
+    t, det = _drives(r)
+    assert t["state"] == present.FAIL and t["summary"] == "nvme0n1: self-test failed"
+    assert det["nvme0n1 self-test"] == "failed (Completed: read failure)"
+    r["drive_selftest"]["disks"][0]["result"] = "unsupported"
+    assert _drives(r)[0]["state"] == present.PASS
+
+    # the wipe: slow, then I/O errors and new bad sectors
+    disk = {"disk": "nvme0n1", "serial": serial, "ok": True, "mb_per_s": 12.5, "io_errors": 0,
+            "smart_after": dict(r["storage"]["disks"][0]["smart"])}
+    r["shred"] = {"ok": True, "disks": [disk]}
+    t, det = _drives(r)
+    assert t["state"] == present.WARN and t["summary"] == "nvme0n1: very slow: 12.5 MB/s while wiping"
+    assert det["nvme0n1 wipe speed"] == "12.5 MB/s"
+    disk["mb_per_s"] = 180
+    r["storage"]["disks"][0]["smart"]["reallocated_sectors"] = 2
+    disk["smart_after"].update(reallocated_sectors=9, pending_sectors=0)
+    t, det = _drives(r)
+    assert t["summary"] == "nvme0n1: 9 reallocated sectors, 7 new during the wipe"
+    assert det["nvme0n1 reallocated sectors"] == "9 (2 before the wipe)"
+    disk["smart_after"]["pending_sectors"] = 4
+    disk["io_errors"] = 3
+    t, _d = _drives(r)
+    assert t["state"] == present.FAIL
+    assert t["summary"] == "nvme0n1: 3 I/O errors during the wipe, nvme0n1: 4 unreadable sectors left after the wipe"
+    disk["smart_after"]["passed"] = False
+    assert "SMART health check failed" in _drives(r)[0]["summary"]
+
+
+def test_tested_before_and_kept_results(tmp_path):
+    from labdoo_rtk.server.backend import Backend  # noqa: F401  (imports present)
+
+    assert not present.tested_before({"report": {"cpu": {}}})
+    assert present.tested_before({"report": {"checks_done": "2026-12-04 10:00:00"}})
+    assert present.tested_before({"report": dict(SAMPLE)})  # older client: stress result
+    db = Database(str(tmp_path / "d.sqlite3"))
+    db.touch("S1", "host", "10.0.0.5")
+    db.update_report("S1", {"stress": {"passed": True}, "wifi": {"working": True}, "checks_done": "x"})
+    r = db.update_report("S1", {"cpu": {"cores": 4}}, replace=True)
+    assert r["stress"] == {"passed": True} and r["wifi"] and r["checks_done"] == "x"

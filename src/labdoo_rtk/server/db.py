@@ -122,7 +122,8 @@ class Database:
             new = dict(part) if replace else merge(current, part)
             # server-side records survive a full resend from the client
             if replace:
-                for key in ("shred", "incidents"):
+                # (and test results from an earlier boot when this one skipped the tests)
+                for key in ("shred", "incidents", "checks_done", "drive_selftest", "wifi", "bluetooth", "stress"):
                     if key in current and key not in new:
                         new[key] = current[key]
             self.conn.execute(

@@ -198,6 +198,139 @@ def _missing(dev, online, name, waiting=None):
     return MISSING, _("not run")
 
 
+# Drive limits
+WEAR_WARN = 90  # % of the rated write endurance used
+WEAR_FAIL = 100
+ERROR_LOG_WARN = 10  # errors in the drive's own error log (SATA)
+CRC_WARN = 50  # transfer errors: connector or cable
+SLOW_MB_S = 20  # average write speed while wiping; eMMC: SLOW_MB_S_EMMC
+SLOW_MB_S_EMMC = 5
+WEAR_ATTRIBUTE = re.compile(r"Wear_Leveling|Life_Left|Wearout|Lifetime_Remain|Remaining_Lifetime", re.I)
+
+
+def _num(x):
+    return x if isinstance(x, (int, float)) and not isinstance(x, bool) else None
+
+
+def wear_used(s):
+    """% of the rated endurance used: the standard value (NVMe, SATA device
+    statistics) or, for older reports, 100 minus a vendor's life-left attribute."""
+    used = _num(s.get("percentage_used"))
+    if used is not None:
+        return used
+    a = s.get("wear_attribute") or {}
+    norm = _num(a.get("normalized"))
+    if norm is not None and 0 <= norm <= 100 and WEAR_ATTRIBUTE.search(a.get("name") or ""):
+        return 100 - norm
+    return None
+
+
+def _same_disk(d, rec):
+    if d.get("serial") and rec.get("serial"):
+        return d["serial"] == rec["serial"]
+    return (d.get("name") or None) == (rec.get("disk") or rec.get("name"))
+
+
+def _record_for(d, records):
+    return next((x for x in records or [] if isinstance(x, dict) and _same_disk(d, x)), None)
+
+
+def drive_findings(d, selftest=None, wipe=None):
+    """Problems of one drive as [(state, text)]: SMART before and after the
+    wipe, the self-test and the wipe itself."""
+    out = []
+    before = d.get("smart") or {}
+    after = (wipe or {}).get("smart_after") or {}
+    cur = after if after.get("available") else before
+    if not before.get("available") and not after.get("available"):
+        return [(WARN, _("SMART not available"))]
+    if before.get("passed") is False or before.get("verdict") == "FAILED" or after.get("passed") is False:
+        out.append((FAIL, _("SMART health check failed")))
+    crit = _num(cur.get("critical_warning")) or 0
+    if crit & 0x0D:  # spare used up, reliability degraded, read-only
+        out.append((FAIL, _("the drive reports a critical condition")))
+    elif crit:
+        out.append((WARN, _("the drive reports a warning")))
+    if (selftest or {}).get("result") == "failed":
+        out.append((FAIL, _("self-test failed")))
+
+    io = _num((wipe or {}).get("io_errors")) or 0
+    if io:
+        out.append((FAIL, _("{n} I/O errors during the wipe", n=io)))
+
+    pending = _num(cur.get("pending_sectors")) or 0
+    if pending and after.get("available"):
+        out.append((FAIL, _("{n} unreadable sectors left after the wipe", n=pending)))
+    elif pending:
+        out.append((WARN, _("{n} unreadable sectors", n=pending)))
+    realloc = _num(cur.get("reallocated_sectors")) or 0
+    grown = realloc - (_num(before.get("reallocated_sectors")) or 0) if after.get("available") else 0
+    if realloc and grown > 0:
+        out.append((WARN, _("{n} reallocated sectors, {new} new during the wipe", n=realloc, new=grown)))
+    elif realloc:
+        out.append((WARN, _("{n} reallocated sectors", n=realloc)))
+    unc = max(_num(cur.get("offline_uncorrectable")) or 0, _num(cur.get("reported_uncorrectable")) or 0)
+    if unc:
+        out.append((WARN, _("{n} uncorrectable errors", n=unc)))
+    media = _num(cur.get("media_errors")) or 0
+    if media:
+        out.append((WARN, _("{n} media errors", n=media)))
+    if _num(cur.get("spin_retries")):
+        out.append((WARN, _("trouble spinning up ({n} retries)", n=cur["spin_retries"])))
+    if (_num(cur.get("crc_errors")) or 0) >= CRC_WARN:
+        out.append((WARN, _("{n} transfer errors (connector or cable)", n=cur["crc_errors"])))
+    if (_num(cur.get("error_log_count")) or 0) >= ERROR_LOG_WARN:
+        out.append((WARN, _("{n} errors in the drive's error log", n=cur["error_log_count"])))
+    failed_attrs = list(cur.get("failed_attributes") or [])
+    for w in cur.get("warnings") or []:  # older clients
+        m = re.match(r"attribute (\d+) failed", str(w))
+        if m and int(m.group(1)) not in failed_attrs:
+            failed_attrs.append(int(m.group(1)))
+    for a in failed_attrs:
+        out.append((WARN, _("SMART attribute {n} below its limit", n=a)))
+
+    used = wear_used(cur)
+    if used is not None and used >= WEAR_FAIL:
+        out.append((FAIL, _("worn out, {n} % of its rated life used", n=f"{used:g}")))
+    elif used is not None and used >= WEAR_WARN:
+        out.append((WARN, _("{n} % of its rated life used", n=f"{used:g}")))
+
+    speed = _num((wipe or {}).get("mb_per_s"))
+    limit = SLOW_MB_S_EMMC if d.get("type") == "eMMC" else SLOW_MB_S
+    if speed is not None and speed < limit:
+        out.append((WARN, _("very slow: {v} MB/s while wiping", v=f"{speed:g}")))
+    return out
+
+
+def _selftest_text(result):
+    return {
+        "passed": _("passed"),
+        "aborted": _("interrupted"),
+        "timeout": _("not finished"),
+        "unsupported": _("not supported by the drive"),
+    }.get(result, result)
+
+
+def _selftest_value(st, rec, running):
+    if rec:
+        if rec.get("result") == "failed":
+            return _join(_("failed"), f"({rec['text']})" if rec.get("text") else None)
+        return _selftest_text(rec.get("result"))
+    if st.get("running"):
+        return _("running") if running else _("not finished")
+    return None
+
+
+def _before_after(before, after, after_known):
+    """'5' or '7 (5 before the wipe)'."""
+    now = after if after_known else before
+    if now is None:
+        return None
+    if after_known and before is not None and before != after:
+        return _("{n} ({m} before the wipe)", n=now, m=before)
+    return now
+
+
 def _drives_test(dev, online):
     r = dev.get("report") or {}
     name = _("Drives")
@@ -210,38 +343,59 @@ def _drives_test(dev, online):
     disks = internal_disks(r)
     if not disks:
         return _test("drives", name, FAIL, _("no internal drive found"))
+    selftest = r.get("drive_selftest") if isinstance(r.get("drive_selftest"), dict) else {}
+    running = bool(selftest.get("running")) and online and (dev.get("stage") or "connected") in RUNNING_STAGES
+    shred = r.get("shred") if isinstance(r.get("shred"), dict) else {}
     details = []
-    worst = PASS
-    bad = []
+    found = []
     for d in disks:
         s = d.get("smart") or {}
-        v = s.get("verdict") or "unavailable"
+        rec = _record_for(d, selftest.get("disks"))
+        wipe = _record_for(d, shred.get("disks"))
+        after = (wipe or {}).get("smart_after") or {}
+        known = bool(after.get("available"))
+        cur = after if known else s
         n = d.get("name") or _("disk")
+        problems = drive_findings(d, rec, wipe)
+        found += [(state, f"{n}: {text}") for state, text in problems]
+        health = s.get("passed") if s.get("available") else None
+        if known:
+            health = health is not False and after.get("passed") is not False
         details += [
             (n, _join(d.get("size"), d.get("type"), d.get("model"))),
-            (f"{n} SMART", v),
+            (f"{n} SMART", {True: "OK", False: _("FAILED")}.get(health, _("not available"))),
+            (_("{n} self-test", n=n), _selftest_value(selftest, rec, running)),
             (_("{n} serial", n=n), d.get("serial")),
-            (_("{n} power-on hours", n=n), s.get("power_on_hours")),
-            (_("{n} power cycles", n=n), s.get("power_cycles")),
-            (_("{n} temperature", n=n), _v(s.get("temperature_c"), " °C")),
-            (_("{n} reallocated sectors", n=n), s.get("reallocated_sectors")),
-            (_("{n} pending sectors", n=n), s.get("pending_sectors")),
-            (_("{n} uncorrectable", n=n), s.get("offline_uncorrectable") or s.get("reported_uncorrectable")),
-            (_("{n} media errors", n=n), s.get("media_errors")),
-            (_("{n} wear used", n=n), _v(s.get("percentage_used"), " %")),
-            (_("{n} spare left", n=n), _v(s.get("available_spare"), " %")),
-            (_("{n} warnings", n=n), "; ".join(s.get("warnings") or []) or None),
+            (_("{n} power-on hours", n=n), cur.get("power_on_hours")),
+            (_("{n} power cycles", n=n), cur.get("power_cycles")),
+            (_("{n} temperature", n=n), _v(cur.get("temperature_c"), " °C")),
+            (_("{n} reallocated sectors", n=n), _before_after(s.get("reallocated_sectors"), after.get("reallocated_sectors"), known)),
+            (_("{n} pending sectors", n=n), _before_after(s.get("pending_sectors"), after.get("pending_sectors"), known)),
+            (_("{n} uncorrectable", n=n), cur.get("offline_uncorrectable") or cur.get("reported_uncorrectable")),
+            (_("{n} media errors", n=n), cur.get("media_errors")),
+            (_("{n} error log", n=n), cur.get("error_log_count")),
+            (_("{n} transfer errors", n=n), cur.get("crc_errors") or None),
+            (_("{n} wear used", n=n), _v(wear_used(cur), " %")),
+            (_("{n} spare left", n=n), _v(cur.get("available_spare"), " %")),
+            (_("{n} wipe speed", n=n), _v((wipe or {}).get("mb_per_s"), " MB/s")),
+            (_("{n} I/O errors during the wipe", n=n), (wipe or {}).get("io_errors") or None),
+            (_("{n} problems", n=n), "; ".join(text for _s, text in problems) or None),
             (_("{n} notes", n=n), s.get("error") or "; ".join(s.get("messages") or []) or None),
         ]
-        if v == "FAILED":
-            worst = FAIL
-            bad.append(f"{n} SMART FAILED")
-        elif v != "OK":
-            worst = WARN if worst != FAIL else worst
-            bad.append(f"{n} SMART {v}")
-    count = _("{n} drives OK", n=len(disks)) if len(disks) > 1 else _("1 drive OK")
-    summary = count if worst == PASS else ", ".join(bad)
+    worst = FAIL if any(x == FAIL for x, _t in found) else WARN if found else PASS
+    if worst != PASS:
+        summary = ", ".join(text for x, text in found if x == worst)
+    elif running:
+        return _test("drives", name, RUNNING, _("self-test running"), details)
+    else:
+        summary = _("{n} drives OK", n=len(disks)) if len(disks) > 1 else _("1 drive OK")
     return _test("drives", name, worst, summary, details)
+
+
+def tested_before(dev):
+    """The laptop went through the tests already (a new boot then skips them)."""
+    r = (dev or {}).get("report") or {}
+    return bool(r.get("checks_done") or r.get("stress"))
 
 
 def battery_voltages(b):
