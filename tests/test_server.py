@@ -69,7 +69,7 @@ def test_present_info_and_tests():
 def test_present_dedicated_gpu_and_failures():
     r = copy.deepcopy(SAMPLE)
     r["gpu"]["adapters"].append({"name": "NVIDIA GeForce GTX 970M", "dedicated": True})
-    r["storage"]["disks"][0]["smart"]["verdict"] = "FAILED"
+    r["storage"]["disks"][0]["smart"]["passed"] = False
     r["bluetooth"] = {"working": False, "adapter_present": False, "detail": "no bluetooth adapter"}
     del r["stress"]
     dev = {"serial": "X", "report": r, "stage": "done", "lost_during": "stress_test"}
@@ -274,7 +274,7 @@ def test_drive_findings():
     s = r["storage"]["disks"][0]["smart"]
     t, det = _drives(r)
     assert t["state"] == present.PASS and det["nvme0n1 wear used"] == "7 %"
-    # SATA SSD of an older client: wear from the vendor attribute
+    # SATA SSD without device statistics: wear from the vendor attribute
     del s["percentage_used"]
     s["wear_attribute"] = {"id": 177, "name": "Wear_Leveling_Count", "normalized": 8}
     t, _d = _drives(r)
@@ -288,10 +288,9 @@ def test_drive_findings():
     assert "60 transfer errors" in t["summary"]
     s.update(error_log_count=2, crc_errors=3)
     assert _drives(r)[0]["state"] == present.PASS
-    # older client: attribute below its threshold
-    s["warnings"] = ["attribute 3 failed (past)"]
+    s["failed_attributes"] = [3]
     assert "SMART attribute 3 below its limit" in _drives(r)[0]["summary"]
-    s["warnings"] = []
+    del s["failed_attributes"]
 
 
 def test_drive_selftest_and_wipe():
@@ -336,7 +335,7 @@ def test_tested_before_and_kept_results(tmp_path):
 
     assert not present.tested_before({"report": {"cpu": {}}})
     assert present.tested_before({"report": {"checks_done": "2026-12-04 10:00:00"}})
-    assert present.tested_before({"report": dict(SAMPLE)})  # older client: stress result
+    assert not present.tested_before({"report": dict(SAMPLE)})  # results, but no finished run
     db = Database(str(tmp_path / "d.sqlite3"))
     db.touch("S1", "host", "10.0.0.5")
     db.update_report("S1", {"stress": {"passed": True}, "wifi": {"working": True}, "checks_done": "x"})

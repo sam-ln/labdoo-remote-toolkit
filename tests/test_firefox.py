@@ -174,7 +174,7 @@ def test_volts_is_the_higher_battery_voltage():
 
     assert present.labdoo_volts(report(14.4, 12.1, 16.6)) == 16.6  # measured while charging
     assert present.labdoo_volts(report(14.4, 12.1, 13.0)) == 14.4  # design is higher
-    assert present.labdoo_volts(report(None, 11.9)) == 11.9  # older client: current voltage
+    assert present.labdoo_volts(report(None, 11.9)) is None  # no highest voltage yet
     assert present.labdoo_volts({"battery": {"batteries": []}}) is None
     assert firefox.form_values({"serial": "X", "report": report(14.4, 12.1, 16.6)})["volts"] == "16.6"
 

@@ -64,7 +64,7 @@ class Client:
         self.stage = (stage, detail, progress)
         if not quiet:
             log.info("stage: %s %s", stage, detail)
-        # eta: estimated seconds left while wiping (older servers ignore it)
+        # eta: estimated seconds left while wiping
         self.send("stage", stage=stage, detail=detail, progress=progress, eta=eta)
 
     def send_report(self, part):

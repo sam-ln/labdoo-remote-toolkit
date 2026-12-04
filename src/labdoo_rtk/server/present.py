@@ -94,15 +94,10 @@ MAX_AGE_YEARS = 12
 
 
 def manufacture_info(r):
-    """(year, basis, sources) from a report, also for reports of older
-    clients (the CPU launch year is worked out here)."""
+    """(year, basis, sources) from a report."""
     y = r.get("manufacture_year") or {}
     sources = dict(y.get("sources") or {})
-    cpu_model = (r.get("cpu") or {}).get("model")
-    cpu_year = age.cpu_launch_year(cpu_model)
-    if cpu_year:
-        sources["cpu"] = cpu_year
-    year, basis, _low = age.estimate(sources, cpu_model)
+    year, basis, _low = age.estimate(sources, (r.get("cpu") or {}).get("model"))
     return year, basis, sources
 
 
@@ -214,7 +209,7 @@ def _num(x):
 
 def wear_used(s):
     """% of the rated endurance used: the standard value (NVMe, SATA device
-    statistics) or, for older reports, 100 minus a vendor's life-left attribute."""
+    statistics) or, for SATA SSDs without it, 100 minus the vendor's life-left attribute."""
     used = _num(s.get("percentage_used"))
     if used is not None:
         return used
@@ -244,7 +239,7 @@ def drive_findings(d, selftest=None, wipe=None):
     cur = after if after.get("available") else before
     if not before.get("available") and not after.get("available"):
         return [(WARN, _("SMART not available"))]
-    if before.get("passed") is False or before.get("verdict") == "FAILED" or after.get("passed") is False:
+    if before.get("passed") is False or after.get("passed") is False:
         out.append((FAIL, _("SMART health check failed")))
     crit = _num(cur.get("critical_warning")) or 0
     if crit & 0x0D:  # spare used up, reliability degraded, read-only
@@ -281,12 +276,7 @@ def drive_findings(d, selftest=None, wipe=None):
         out.append((WARN, _("{n} transfer errors (connector or cable)", n=cur["crc_errors"])))
     if (_num(cur.get("error_log_count")) or 0) >= ERROR_LOG_WARN:
         out.append((WARN, _("{n} errors in the drive's error log", n=cur["error_log_count"])))
-    failed_attrs = list(cur.get("failed_attributes") or [])
-    for w in cur.get("warnings") or []:  # older clients
-        m = re.match(r"attribute (\d+) failed", str(w))
-        if m and int(m.group(1)) not in failed_attrs:
-            failed_attrs.append(int(m.group(1)))
-    for a in failed_attrs:
+    for a in cur.get("failed_attributes") or []:
         out.append((WARN, _("SMART attribute {n} below its limit", n=a)))
 
     used = wear_used(cur)
@@ -395,13 +385,12 @@ def _drives_test(dev, online):
 def tested_before(dev):
     """The laptop went through the tests already (a new boot then skips them)."""
     r = (dev or {}).get("report") or {}
-    return bool(r.get("checks_done") or r.get("stress"))
+    return bool(r.get("checks_done"))
 
 
 def battery_voltages(b):
-    """(design, highest measured) voltage of a battery, None where unknown.
-    Older clients report only the current voltage."""
-    return b.get("voltage_design_v"), b.get("voltage_max_v") or b.get("voltage_now_v")
+    """(design, highest measured) voltage of a battery, None where unknown."""
+    return b.get("voltage_design_v"), b.get("voltage_max_v")
 
 
 def labdoo_volts(report):
@@ -585,7 +574,7 @@ def _stress_test(dev, online):
     else:
         state = PASS
     summary = verdict or s.get("error") or ""
-    # Labdoo's limits, also for older clients that stopped at 95 °C
+    # worded here by Labdoo's limits (the client's verdict is English)
     if isinstance(peak, (int, float)):
         if peak >= STRESS_STOP_C and state != FAIL:
             state = FAIL

@@ -52,6 +52,7 @@ Python 3.9+. Server data: `%APPDATA%\LabdooRTK\`, `~/Library/Application Support
 - Only legally redistributable drivers/firmware in the ISO (Debian `non-free-firmware` firmware-atheros is fine; Broadcom `wl` is built on the laptop via DKMS, never shipped as a module).
 - Labdoo form field names follow the English "Create Dootronic" page; the link stays `https://platform.labdoo.org/de/node/add/laptop`.
 - Server, client and extension tolerate each other's missing or extra fields, so mixed versions keep working.
+- 0.13.0 is the baseline: no code for data or behaviour of versions before it (no re-judging old reports, no old field names). Keep the structure that allows it later: optional fields, defaults for missing values, unknown actions answered, a version note.
 - When the user says "just locally", don't commit or push.
 
 ## Testing notes

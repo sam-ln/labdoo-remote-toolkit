@@ -36,7 +36,7 @@ class ShredRefused(Exception):
 
 
 def options(msg=None):
-    """Shred options from a server command, with defaults for old servers."""
+    """Shred options from a server command, with defaults for missing values."""
     msg = msg or {}
     o = dict(DEFAULTS)
     try:
