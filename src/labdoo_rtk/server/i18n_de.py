@@ -465,7 +465,7 @@ DE = {
     ),
     "Removes the selected laptops from the list (Del key)": "Entfernt die ausgewählten Laptops aus der Liste (Entf-Taste)",
     "Personal notes": "Persönliche Notizen",
-    "Only stored on this computer, not sent to labdoo.org": "Nur auf diesem Computer gespeichert, wird nicht an labdoo.org übertragen",
+    "Personal note, only stored on your computer": "Persönliche Notiz, die nur auf deinem Computer gespeichert wird",
     "Could not save the notes: {error}": "Notizen konnten nicht gespeichert werden: {error}",
     "Quick start": "Schnellstart",
     "User manual": "Handbuch",

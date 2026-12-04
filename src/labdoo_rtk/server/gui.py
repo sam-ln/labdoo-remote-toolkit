@@ -489,7 +489,7 @@ class DetailPanel(QWidget):
         nl.setContentsMargins(0, 0, 0, 0)
         nl.addWidget(QLabel(_("Personal notes")))
         self.notes = QPlainTextEdit()
-        self.notes.setPlaceholderText(_("Only stored on this computer, not sent to labdoo.org"))
+        self.notes.setPlaceholderText(_("Personal note, only stored on your computer"))
         self.notes.textChanged.connect(self._notes_edited)
         nl.addWidget(self.notes)
         self.notes_box.hide()
