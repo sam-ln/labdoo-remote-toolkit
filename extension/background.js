@@ -152,23 +152,36 @@ async function place(session, data, mime, target) {
   if (photo === session) await ask({ cmd: "photo_result", ok: !!r.ok, error: r.error || "" });
 }
 
-browser.tabs.onActivated.addListener(async ({ tabId }) => {
-  if (!photo || !photo.urls) return;
+const NO_FORM = { state: "no_form" };
+
+// what the phone shows for this tab: its form, or waiting for one
+async function followTab(tabId) {
   const i = await browser.tabs.sendMessage(tabId, { cmd: "photo_info" }).catch(() => null);
-  if (i && i.form) await follow(tabId, i.target);
+  await follow(tabId, i && i.form ? i.target : NO_FORM);
+}
+
+browser.tabs.onActivated.addListener(({ tabId }) => {
+  if (photo && photo.urls) followTab(tabId);
 });
 
-// When the tab of the laptop shown on the phone closes, the server moves
-// to the tab Firefox shows next if that has the form, else it stops.
+// When the tab of the laptop shown on the phone closes, the server follows
+// the tab Firefox shows next; without a form there the phone waits. The
+// server runs until Stop, 30 minutes without use, or Firefox closes (the
+// helper ends with the connection).
 browser.tabs.onRemoved.addListener((tabId, { windowId, isWindowClosing }) => {
   if (!photo || photo.tabId !== tabId) return;
   const session = photo;
   setTimeout(async () => {
     if (photo !== session || photo.tabId !== tabId) return;
     const [tab] = isWindowClosing ? [] : await browser.tabs.query({ active: true, windowId }).catch(() => []);
-    const i = tab ? await browser.tabs.sendMessage(tab.id, { cmd: "photo_info" }).catch(() => null) : null;
     if (photo !== session || photo.tabId !== tabId) return;
-    if (i && i.form) await follow(tab.id, i.target);
-    else stopPhoto();
+    if (tab) await followTab(tab.id);
+    else await follow(null, NO_FORM);
   }, 300);
+});
+
+// The tab with the form loads another page: wait until photo.js reports
+// from the new page (if it has the form).
+browser.tabs.onUpdated.addListener((tabId, change) => {
+  if (photo && photo.urls && photo.tabId === tabId && change.status === "loading") follow(tabId, NO_FORM);
 });

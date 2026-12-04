@@ -193,9 +193,9 @@ On Create Dootronic or on a dootronic's edit page (click **Edit** on its page fi
 3. The phone shows the model and serial number of the laptop in the form. Tap **Take photo** or **Choose picture**, check the preview and tap **Use this picture**.
 4. The picture goes into the form's image field, and the phone shows that it arrived. To add another picture, remove the one in the form first.
 
-The phone always shows the laptop in the form you are working on: when you fill the form with another laptop, open the form for the next laptop or switch to another tab with the form, the name on the phone changes within a few seconds. A picture taken while the name was changing is not used; the phone asks you to check the name and try again.
+The phone always shows the laptop in the form you are working on: when you fill the form with another laptop, open the form for the next laptop or switch to another tab with the form, the name on the phone changes within a few seconds. A picture taken while the name was changing is not used; the phone asks you to check the name and try again. When no form is open in Firefox (another tab, the saved dootronic), or the form has a picture already, the phone shows that it is waiting and takes no picture.
 
-The web server runs in the extension's helper program, only for this, and stops when you click **Stop web server**, close the tab (unless Firefox then shows another tab with the form), close Firefox or after 30 minutes without use. The address contains a random code; pictures are only kept in memory until they are in the form. On Windows the firewall may ask once to allow the helper (`labdoo-rtk-firefox-host`) on private networks; allow it, or the phone cannot reach it.
+The web server runs in the extension's helper program, a small program of its own that Firefox starts; the server window does not need to be open (the server only has to be started once after installing or updating it). The web server stops when you click **Stop web server**, close Firefox or after 30 minutes without use. The address contains a random code; pictures are only kept in memory until they are in the form. On Windows the firewall may ask once to allow the helper (`labdoo-rtk-firefox-host`) on private networks; allow it, or the phone cannot reach it.
 
 ### Default values
 

@@ -9,6 +9,8 @@ import struct
 import subprocess
 import sys
 import tempfile
+import urllib.error
+import urllib.request
 
 
 def main(exe):
@@ -40,6 +42,27 @@ def main(exe):
     qr = answers[2]["qr"]
     assert len(qr) == len(answers[2]["urls"]) and all(q.startswith("data:image/svg+xml") for q in qr), qr[:1]
     assert answers[3]["ok"] and answers[3]["re"] == 2
+
+    # Firefox closes: the connection ends, and the helper stops with its web server
+    start = json.dumps({"cmd": "photo_start", "re": 1, "target": {"model": "Test"}}).encode()
+    p = subprocess.Popen([exe, "manifest.json", "labdoo-remote-toolkit@sam-ln"], stdin=subprocess.PIPE,
+                         stdout=subprocess.PIPE, stderr=subprocess.PIPE, env=env)
+    p.stdin.write(struct.pack("=I", len(start)) + start)
+    p.stdin.flush()
+    (n,) = struct.unpack("=I", p.stdout.read(4))
+    url = json.loads(p.stdout.read(n))["urls"][0]
+    url = "http://127.0.0.1:" + url.split(":")[2]  # the page itself, locally
+    urllib.request.install_opener(urllib.request.build_opener(urllib.request.ProxyHandler({})))
+    with urllib.request.urlopen(url, timeout=10) as r:
+        assert r.status == 200
+    p.stdin.close()
+    assert p.wait(timeout=30) == 0, p.stderr.read()
+    try:
+        urllib.request.urlopen(url, timeout=5)
+        raise AssertionError("web server still running after the helper ended")
+    except (urllib.error.URLError, ConnectionError):
+        pass
+    print("helper and web server stopped with the connection")
 
 
 if __name__ == "__main__":

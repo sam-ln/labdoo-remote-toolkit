@@ -302,3 +302,33 @@ def test_photo_image_type():
     assert photo.image_type(JPEG) == "image/jpeg"
     assert photo.image_type(b"\x89PNG\r\n\x1a\nxxxx") == "image/png"
     assert photo.image_type(b"<html>") is None
+
+
+def test_photo_server_waits_without_form():
+    import urllib.error
+    import urllib.request
+
+    from labdoo_rtk.server import photo
+
+    got = []
+    s = photo.PhotoServer(lambda *a: got.append(a), port=0, addresses=["127.0.0.1"])
+    url = s.start({"state": "no_form"})[0]
+    opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+    try:
+        page = opener.open(url, timeout=5).read().decode()
+        assert "Waiting for the computer" in page and '"state": "no_form"' in page
+
+        def post():
+            req = urllib.request.Request(url + "upload", data=JPEG, headers={"Content-Type": "image/jpeg"})
+            try:
+                return opener.open(req, timeout=5).status, None
+            except urllib.error.HTTPError as e:
+                return e.code, json.loads(e.read())["error"]
+
+        assert post() == (409, "No form open on the computer.")
+        s.set_target({"model": "Dell", "state": "no_slot"})
+        assert post() == (409, "The form on the computer has a picture already.")
+        s.set_target({"model": "Dell", "state": "ready"})
+        assert post() == (200, None) and len(got) == 1
+    finally:
+        s.stop()
