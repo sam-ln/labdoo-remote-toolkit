@@ -4,6 +4,7 @@ import csv
 import json
 import os
 import subprocess
+import tempfile
 
 from PySide6.QtCore import (
     QAbstractTableModel,
@@ -790,11 +791,27 @@ class Job(QThread):
             self.finished_with.emit(None, str(exc) or type(exc).__name__)
 
 
+def load_usb_state(path):
+    """Read and delete the settings the USB dialog saved before
+    "Restart as administrator". Returns a dict or None."""
+    try:
+        with open(path, encoding="utf-8") as f:
+            st = json.load(f)
+    except (OSError, ValueError):
+        return None
+    finally:
+        try:
+            os.remove(path)
+        except OSError:
+            pass
+    return st if isinstance(st, dict) else None
+
+
 class UsbDialog(QDialog):
     """Prepare a Labtix USB stick: 1. flash the image, 2. write the client
     configuration into it."""
 
-    def __init__(self, parent, cfg, first_start=False):
+    def __init__(self, parent, cfg, first_start=False, state=None):
         super().__init__(parent)
         self.cfg = cfg
         self.extra_isos = []
@@ -975,7 +992,45 @@ class UsbDialog(QDialog):
         self.btn_close.clicked.connect(self.accept)
         self.adv_toggle.toggled.connect(self._toggle_advanced)
         self.list.currentRowChanged.connect(lambda _: self._update_buttons())
+        self._want = {}
+        if state:
+            self.set_state(state)
         QTimer.singleShot(0, self.refresh_all)
+
+    # -- settings kept over "Restart as administrator"
+
+    def state(self):
+        d, t = self._disk(), self._selected()
+        return {
+            "source": "file" if self.src_file.isChecked() else "release",
+            "iso": self.iso_path.text(),
+            "method": "ventoy" if self.m_ventoy.isChecked() else "direct",
+            "disk": d.path if d else None,
+            "ssid": self.ssid.text(),
+            "psk": self.psk.text(),
+            "host": self.host.currentText(),
+            "port": self.port.value(),
+            "stress": self.stress.value(),
+            "advanced": self.adv_toggle.isChecked(),
+            "extra_isos": list(self.extra_isos),
+            "target": t.path if t else None,
+        }
+
+    def set_state(self, st):
+        (self.src_file if st.get("source") == "file" else self.src_release).setChecked(True)
+        self.iso_path.setText(st.get("iso") or "")
+        for key, widget in (("ssid", self.ssid), ("psk", self.psk)):
+            if isinstance(st.get(key), str):
+                widget.setText(st[key])
+        if st.get("host"):
+            self.host.setCurrentText(str(st["host"]))
+        for key, widget in (("port", self.port), ("stress", self.stress)):
+            if isinstance(st.get(key), int):
+                widget.setValue(st[key])
+        self.adv_toggle.setChecked(bool(st.get("advanced")))
+        self.extra_isos = [p for p in st.get("extra_isos") or [] if isinstance(p, str) and os.path.exists(p)]
+        # the disk list and the stick list are filled later
+        self._want = {k: st.get(k) for k in ("disk", "method", "target")}
 
     # -- helpers
 
@@ -1085,7 +1140,14 @@ class UsbDialog(QDialog):
             self.disk_combo.addItem(d.describe())
         if not self.disks:
             self.disk_combo.addItem(_("no USB stick found - plug one in and press Refresh"))
+        want = self._want.pop("disk", None)
+        for i, d in enumerate(self.disks):
+            if d.path == want:
+                self.disk_combo.setCurrentIndex(i)
         self._disk_changed()
+        method = self._want.pop("method", None)
+        if method:
+            (self.m_ventoy if method == "ventoy" else self.m_direct).setChecked(True)
         self._update_admin()
         self._update_buttons()
 
@@ -1122,13 +1184,17 @@ class UsbDialog(QDialog):
             self.btn_admin.setVisible(stick.IS_WINDOWS)
             return
         if add_only:
-            if QMessageBox.question(
-                self,
-                _("Add to Ventoy stick"),
-                _("Add the Labtix image to this Ventoy stick?\n\n    {disk}\n\nOther ISOs stay.", disk=disk.describe()),
-                QMessageBox.Ok | QMessageBox.Cancel,
-            ) != QMessageBox.Ok:
-                return
+            def done(found, error):
+                if error:
+                    self._message(_("Flashing failed: {error}", error=error), error=True)
+                else:
+                    ok, replace = self._ask_ventoy(disk, found or [])
+                    if ok:
+                        self._start_flash(disk, iso, ventoy, add_only, replace)
+
+            self._run(lambda progress, cancel: flash.ventoy_labtix_isos(disk), done,
+                      _("Reading {disk}", disk=disk.describe()))
+            return
         else:
             text = _("Erase this device?\n\n    {disk}\n\nAll data on it is lost.", disk=disk.describe())
             if disk.ventoy:
@@ -1151,13 +1217,44 @@ class UsbDialog(QDialog):
                 QMessageBox.Ok | QMessageBox.Cancel,
             ) != QMessageBox.Ok:
                 return
+        self._start_flash(disk, iso, ventoy, add_only)
 
+    def _ask_ventoy(self, disk, found):
+        """Ask before adding to a Ventoy stick. Returns (ok, replace):
+        replace is None when there is no Labtix RTK ISO on it yet."""
+        if not found:
+            ok = QMessageBox.question(
+                self,
+                _("Add to Ventoy stick"),
+                _("Add the Labtix image to this Ventoy stick?\n\n    {disk}\n\nOther ISOs stay.", disk=disk.describe()),
+                QMessageBox.Ok | QMessageBox.Cancel,
+            )
+            return ok == QMessageBox.Ok, None
+        box = QMessageBox(
+            QMessageBox.Question,
+            _("Add to Ventoy stick"),
+            _(
+                "This Ventoy stick has a Labtix RTK image already:\n\n{files}\n\n"
+                "Replace it, or keep it and add the new one next to it?",
+                files="\n".join("    " + f for f in found),
+            ),
+            QMessageBox.Cancel,
+            self,
+        )
+        b_replace = box.addButton(_("Replace"), QMessageBox.AcceptRole)
+        b_keep = box.addButton(_("Keep both"), QMessageBox.AcceptRole)
+        box.setDefaultButton(b_replace)
+        box.exec()
+        clicked = box.clickedButton()
+        return clicked in (b_replace, b_keep), clicked is b_replace
+
+    def _start_flash(self, disk, iso, ventoy, add_only, replace=None):
         def work(progress, cancel):
             path = iso
             if path is None:
                 path = flash.download_release_iso(lambda f: progress(_("downloading image"), f), cancel)
             if add_only:
-                return flash.ventoy_flash(None, path, disk, progress, cancel, install=False)
+                return flash.ventoy_flash(None, path, disk, progress, cancel, install=False, replace=replace)
             if ventoy:
                 tool = flash.ventoy_cached() or flash.fetch_ventoy(lambda f: progress(_("downloading Ventoy"), f), cancel)
                 return flash.ventoy_flash(tool, path, disk, progress, cancel)
@@ -1190,6 +1287,8 @@ class UsbDialog(QDialog):
         if error:
             self._message(_("Flashing failed: {error}", error=error), error=True)
             return
+        # a replaced ISO is gone
+        self.extra_isos = [p for p in self.extra_isos if os.path.exists(p)]
         if result and not stick.IS_WINDOWS:
             self.extra_isos.append(result)
         self.refresh_all()
@@ -1245,6 +1344,8 @@ class UsbDialog(QDialog):
                 item.setForeground(QBrush(GREY))
             self.list.addItem(item)
         usable = [i for i, t in enumerate(self.targets) if t.usable]
+        want = self._want.pop("target", None)
+        usable.sort(key=lambda i: self.targets[i].path != want)
         if usable:
             self.list.setCurrentRow(usable[0])
         self._update_admin()
@@ -1265,10 +1366,18 @@ class UsbDialog(QDialog):
         self.refresh()
 
     def restart_admin(self):
-        if stick.relaunch_as_admin():
+        try:
+            fd, path = tempfile.mkstemp(prefix="labdoo-usb-", suffix=".json")
+            with os.fdopen(fd, "w", encoding="utf-8") as f:
+                json.dump(self.state(), f)
+        except OSError:
+            path = None
+        if stick.relaunch_as_admin(["--usb-dialog", path] if path else []):
             QGuiApplication.instance().quit()
-        else:
-            self._message(_("Could not restart as administrator."), error=True)
+            return
+        if path:
+            os.remove(path)
+        self._message(_("Could not restart as administrator."), error=True)
 
     def write_selected(self):
         t = self._selected()
@@ -1435,7 +1544,7 @@ class CommandDialog(QDialog):
 
 
 class MainWindow(QMainWindow):
-    def __init__(self, cfg, db, backend, bridge):
+    def __init__(self, cfg, db, backend, bridge, usb_state=None):
         super().__init__()
         self.cfg = cfg
         self.db = db
@@ -1547,7 +1656,10 @@ class MainWindow(QMainWindow):
         self.current = None
         self.reload()
         self._update_buttons()
-        if getattr(cfg, "show_intro", False):
+        state = load_usb_state(usb_state) if usb_state else None
+        if state is not None:
+            QTimer.singleShot(300, lambda: self.generate_client_config(state=state))
+        elif getattr(cfg, "show_intro", False):
             QTimer.singleShot(300, self.show_intro)
         elif cfg.token_generated:
             QTimer.singleShot(300, lambda: self.generate_client_config(first_start=True))
@@ -2002,8 +2114,8 @@ class MainWindow(QMainWindow):
         self.reload()
         self.show_detail(None)
 
-    def generate_client_config(self, first_start=False):
-        dlg = UsbDialog(self, self.cfg, first_start)
+    def generate_client_config(self, first_start=False, state=None):
+        dlg = UsbDialog(self, self.cfg, first_start, state)
         dlg.exec()
 
     def export_csv(self):

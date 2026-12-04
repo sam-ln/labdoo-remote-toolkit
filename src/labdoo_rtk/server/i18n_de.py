@@ -166,6 +166,13 @@ DE = {
     ),
     "Needs root. Start the server with sudo.": "Braucht Root-Rechte. Den Server mit sudo starten.",
     "Add to Ventoy stick": "Zum Ventoy-Stick hinzufügen",
+    "This Ventoy stick has a Labtix RTK image already:\n\n{files}\n\nReplace it, or keep it and add the new one next to it?": (
+        "Auf diesem Ventoy-Stick ist schon ein Labtix-RTK-Image:\n\n{files}\n\n"
+        "Ersetzen, oder behalten und das neue daneben hinzufügen?"
+    ),
+    "Replace": "Ersetzen",
+    "Keep both": "Beide behalten",
+    "Reading {disk}": "{disk} wird gelesen",
     "Add the Labtix image to this Ventoy stick?\n\n    {disk}\n\nOther ISOs stay.": (
         "Das Labtix-Image zu diesem Ventoy-Stick hinzufügen?\n\n    {disk}\n\nAndere ISOs bleiben erhalten."
     ),

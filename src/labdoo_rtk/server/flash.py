@@ -773,8 +773,40 @@ def ventoy_mount(disk, timeout=60):
     return mp, cleanup
 
 
-def copy_file(src, dest_dir, progress=None, cancel=None):
-    dest = os.path.join(dest_dir, os.path.basename(src))
+def labtix_isos(root, depth=3):
+    """Labtix RTK ISOs on a Ventoy partition, as paths relative to root."""
+    found = []
+    root = os.path.abspath(root)
+    for dirpath, dirs, files in os.walk(root):
+        rel = os.path.relpath(dirpath, root)
+        level = 0 if rel == "." else rel.count(os.sep) + 1
+        dirs[:] = [] if level >= depth else [d for d in dirs if not d.startswith((".", "$")) and d.lower() != "system volume information"]
+        for f in files:
+            if f.lower().endswith(".iso") and "labdoo-rtk" in f.lower():
+                found.append(os.path.normpath(os.path.join(rel, f)))
+    return sorted(found)
+
+
+def ventoy_labtix_isos(disk):
+    """Mount the Ventoy partition and list the Labtix RTK ISOs on it."""
+    root, cleanup = ventoy_mount(disk)
+    try:
+        return labtix_isos(root)
+    finally:
+        cleanup()
+
+
+def _free_name(dest_dir, name):
+    base, ext = os.path.splitext(name)
+    n = 2
+    while os.path.exists(os.path.join(dest_dir, name)):
+        name = f"{base}-{n}{ext}"
+        n += 1
+    return name
+
+
+def copy_file(src, dest_dir, progress=None, cancel=None, name=None):
+    dest = os.path.join(dest_dir, name or os.path.basename(src))
     size = os.path.getsize(src)
     done = 0
     with open(src, "rb") as s, open(dest + ".part", "wb") as d:
@@ -793,20 +825,29 @@ def copy_file(src, dest_dir, progress=None, cancel=None):
     return dest
 
 
-def ventoy_flash(tool, iso, disk, progress=None, cancel=None, usb_check=True, keep_mounted=not IS_WINDOWS, install=True):
+def ventoy_flash(tool, iso, disk, progress=None, cancel=None, usb_check=True, keep_mounted=not IS_WINDOWS, install=True,
+                 replace=None):
     """Install Ventoy (unless install is False: it is there already and
-    the other ISOs stay), then copy the ISO onto it. Returns the path of
-    the copied ISO. On Linux the partition stays mounted so the client
-    config can be written into the ISO right after."""
+    the other ISOs stay), then copy the ISO onto it. replace: True deletes
+    the Labtix RTK ISOs already on it, False keeps them (a new name is
+    used if the file exists), None overwrites a file with the same name.
+    Returns the path of the copied ISO. On Linux the partition stays
+    mounted so the client config can be written into the ISO right after."""
     _check(cancel)
     if install:
         install_ventoy(tool, disk, (lambda f: progress("installing Ventoy", f)) if progress else None, usb_check)
     root, cleanup = ventoy_mount(disk)
     try:
+        name = os.path.basename(iso)
+        if replace:
+            for rel in labtix_isos(root):
+                os.remove(os.path.join(root, rel))
+        elif replace is False:
+            name = _free_name(root, name)
         free = shutil.disk_usage(root).free
         if free < os.path.getsize(iso):
             raise FlashError("not enough space on the Ventoy partition")
-        dest = copy_file(iso, root, (lambda f: progress("copying ISO", f)) if progress else None, cancel)
+        dest = copy_file(iso, root, (lambda f: progress("copying ISO", f)) if progress else None, cancel, name)
     except BaseException:
         cleanup()
         raise
