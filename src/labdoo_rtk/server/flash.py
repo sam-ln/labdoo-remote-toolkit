@@ -573,6 +573,12 @@ def write_image(iso, disk, progress=None, cancel=None, verify=True, prepare=True
 # ------------------------------------------------------------------ Ventoy
 
 
+def can_install_ventoy():
+    """Ventoy2Disk exists for Windows and Linux only. On macOS the image
+    can still be added to a stick that has Ventoy already."""
+    return not IS_MAC
+
+
 def ventoy_platform_suffix():
     return "-windows.zip" if IS_WINDOWS else "-linux.tar.gz"
 

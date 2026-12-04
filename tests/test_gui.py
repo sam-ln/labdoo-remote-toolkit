@@ -138,6 +138,17 @@ def test_usb_dialog(app, monkeypatch, tmp_path):
     assert "erases it" in d.disk_hint.text()
     assert d.list.count() == 1 and d.btn_write.isEnabled()
     assert not d.adv.isVisibleTo(d)
+
+    # without Ventoy (macOS) the method is only offered for a Ventoy stick
+    monkeypatch.setattr(flash, "can_install_ventoy", lambda: False)
+    d.refresh_disks()
+    assert d.method_box.isVisibleTo(d) and d.m_ventoy.isChecked()
+    monkeypatch.setattr(flash, "usb_disks", lambda: [flash.Disk("/dev/sdz", -1, "Stick", 16_000_000_000)])
+    d.refresh_disks()
+    assert not d.method_box.isVisibleTo(d) and d.m_direct.isChecked()
+    monkeypatch.setattr(flash, "can_install_ventoy", lambda: True)
+    d.refresh_disks()
+    assert d.method_box.isVisibleTo(d)
     d.adv_toggle.setChecked(True)
     assert d.adv.isVisibleTo(d)
 

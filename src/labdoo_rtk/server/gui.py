@@ -822,11 +822,15 @@ class UsbDialog(QDialog):
         self.method_group = QButtonGroup(self)
         self.method_group.addButton(self.m_direct)
         self.method_group.addButton(self.m_ventoy)
-        m = QVBoxLayout()
+        self.method_box = QWidget()
+        m = QVBoxLayout(self.method_box)
+        m.setContentsMargins(0, 0, 0, 0)
         m.addWidget(self.m_direct)
         m.addWidget(self.m_ventoy)
-        f1.addRow(self._separator())
-        f1.addRow(_("Method:"), m)
+        self.form1 = f1
+        self.method_sep = self._separator()
+        f1.addRow(self.method_sep)
+        f1.addRow(_("Method:"), self.method_box)
         f1.addRow(self._separator())
         disk_row = QHBoxLayout()
         self.disk_combo = QComboBox()
@@ -1013,10 +1017,21 @@ class UsbDialog(QDialog):
         i = self.disk_combo.currentIndex()
         return self.disks[i] if 0 <= i < len(self.disks) else None
 
+    def _method_shown(self):
+        """Without Ventoy (macOS) the method is only offered for a stick
+        that has Ventoy already; otherwise the image is written directly."""
+        d = self._disk()
+        return flash.can_install_ventoy() or (d is not None and d.ventoy)
+
     def _disk_changed(self):
         d = self._disk()
         if d is not None and d.ventoy:
             self.m_ventoy.setChecked(True)
+        shown = self._method_shown()
+        if not shown:
+            self.m_direct.setChecked(True)
+        self.form1.setRowVisible(self.method_sep, shown)
+        self.form1.setRowVisible(self.method_box, shown)
         self._update_disk_hint()
         self._update_buttons()
 
@@ -1112,7 +1127,7 @@ class UsbDialog(QDialog):
                 self.disk_combo.setCurrentIndex(i)
         self._disk_changed()
         method = self._want.pop("method", None)
-        if method:
+        if method and self._method_shown():
             (self.m_ventoy if method == "ventoy" else self.m_direct).setChecked(True)
         self._update_admin()
         self._update_buttons()
