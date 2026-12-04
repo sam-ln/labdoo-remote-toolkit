@@ -74,3 +74,4 @@ Python 3.9+. Server data: `%APPDATA%\LabdooRTK\`, `~/Library/Application Support
 - 0.9.2: web-ext pinned with a lockfile after an npm 404 broke the build.
 - 0.10.0: Windows client removed; macOS server added (diskutil, `/dev/rdiskN`, `authopen` password prompt, Ventoy install not possible on macOS, adding to an existing Ventoy stick works).
 - 0.10.1: releases published automatically with setup links and commit list.
+- 0.11.0: Labdoo ID and Labdoo status per laptop (columns, editable in the details, "Update Labdoo IDs" from the public dashboard, "Import from Labdoo…", setting "Allow connections to labdoo.org" off by default); the extension stores the new ID back after the filled form is saved.
