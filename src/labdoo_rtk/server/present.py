@@ -7,7 +7,7 @@ import re
 import time
 
 from .. import __version__
-from ..common import batteryeval, fmt
+from ..common import age, batteryeval, fmt
 from ..common import version as versions
 from . import labdoo
 from .i18n import _, language
@@ -73,12 +73,93 @@ def _pairs(items):
     return out
 
 
-def row(label, value, children=None):
+def row(label, value, children=None, warning=None):
     """One line in the information tab. children are (label, value) pairs
     shown when the row is expanded; a third element {"bold": True}
-    highlights the value."""
+    highlights the value. warning: short text shown below the row with a
+    yellow warning sign (Labdoo minimum requirements)."""
     kids = _pairs(children)
-    return {"label": label, "value": None if value in (None, "") else str(value), "children": kids}
+    warnings = [w for w in (warning if isinstance(warning, (list, tuple)) else [warning]) if w]
+    return {"label": label, "value": None if value in (None, "") else str(value), "children": kids, "warnings": warnings}
+
+
+# ---------------------------------------------------------------- Labdoo minimum requirements
+# From the Labdoo FAQ and the Labtix guide: at least 3 GB RAM (4 GB better),
+# at least 120 GB disk, at most 12 years old, sold with Windows 8 or newer,
+# 64-bit and more than one core (the Labdoo system is 64-bit only).
+
+MIN_RAM_MB = 2800  # 3 GB, with what the firmware reserves
+MIN_DISK_BYTES = 120 * 10 ** 9
+MAX_AGE_YEARS = 12
+
+
+def manufacture_info(r):
+    """(year, basis, sources) from a report, also for reports of older
+    clients (the CPU launch year is worked out here)."""
+    y = r.get("manufacture_year") or {}
+    sources = dict(y.get("sources") or {})
+    cpu_model = (r.get("cpu") or {}).get("model")
+    cpu_year = age.cpu_launch_year(cpu_model)
+    if cpu_year:
+        sources["cpu"] = cpu_year
+    year, basis, _low = age.estimate(sources, cpu_model)
+    return year, basis, sources
+
+
+def requirement_warnings(r, now_year=None):
+    """{row key: warning text} for values below Labdoo's minimum."""
+    now_year = now_year or time.localtime().tm_year
+    out = {}
+    cpu = r.get("cpu") or {}
+    if cpu.get("cores") == 1:
+        out["cpu"] = _("Single-core CPU: too old for Labdoo")
+    elif cpu.get("flags_64bit") is False:
+        out["cpu"] = _("32-bit CPU: the Labdoo system needs 64-bit")
+    mb = (r.get("memory") or {}).get("installed_mb")
+    if isinstance(mb, (int, float)) and mb < MIN_RAM_MB:
+        out["ram"] = _("Less than 3 GB: Labdoo needs at least 3 GB, better 4 GB")
+    st = r.get("storage") or {}
+    total = st.get("internal_total_bytes")
+    if st.get("disks") is not None and not internal_disks(r):
+        out["storage"] = _("No internal drive")
+    elif isinstance(total, (int, float)) and total < MIN_DISK_BYTES:
+        out["storage"] = _("Smaller than 120 GB: Labdoo needs at least 120 GB")
+    year, basis, _s = manufacture_info(r)
+    if year and now_year - year > MAX_AGE_YEARS:
+        out["year"] = _("About {n} years old: Labdoo takes laptops up to 12 years", n=now_year - year)
+    if (r.get("manufacture_year") or {}).get("windows_license") == "SLIC":
+        out["windows"] = _("Sold with Windows 7 or older: Labdoo takes laptops sold with Windows 8 or newer")
+    return out
+
+
+BASIS_TEXT = {
+    "panel_edid": "display panel",
+    "battery": "battery",
+    "cpu": "CPU launch, earliest possible",
+    "bios_date": "BIOS date, rough",
+}
+
+
+def year_row(r, warning=None):
+    year, basis, sources = manufacture_info(r)
+    value = None
+    if year:
+        value = _("{year} or later", year=year) if basis == "cpu" else str(year)
+    week = sources.get("panel_week")
+    lic = (r.get("manufacture_year") or {}).get("windows_license")
+    return row(
+        _("Manufacturing year"),
+        value,
+        [
+            (_("Based on"), _(BASIS_TEXT[basis]) if basis in BASIS_TEXT else None),
+            (_("Display panel made"), _join(sources.get("panel_edid"), _("week {n}", n=week) if week else None, sep=", ")),
+            (_("Battery made"), sources.get("battery")),
+            (_("CPU launched"), sources.get("cpu")),
+            (_("BIOS date"), sources.get("bios_date")),
+            (_("Original Windows"), {"MSDM": _("Windows 8 or newer"), "SLIC": _("Windows 7 or older")}.get(lic)),
+        ],
+        warning,
+    )
 
 
 def present_batteries(report):
@@ -194,6 +275,7 @@ def battery_reason(text):
         (r"very low capacity \((.+) Wh\)", "very low capacity ({v} Wh)"),
         (r"does not charge \(no increase in (.+) min on AC\)", "does not charge (no increase in {v} min on AC)"),
         (r"estimated runtime only (.+) min", "estimated runtime only {v} min"),
+        (r"only (.+) % of its original capacity left", "only {v} % of its original capacity left"),
     ):
         m = re.fullmatch(pattern, text)
         if m:
@@ -312,6 +394,12 @@ def _bluetooth_test(dev, online):
     return _test("bluetooth", "Bluetooth", state, bt.get("detail") or "", details)
 
 
+# Labdoo's Labtix guide: up to 75 °C under full load is acceptable, at 80 °C
+# its stress test stops and the cooling needs work
+STRESS_WARN_C = 75
+STRESS_STOP_C = 80
+
+
 def _stress_test(dev, online):
     r = dev.get("report") or {}
     name = _("Stress test")
@@ -335,6 +423,7 @@ def _stress_test(dev, online):
         (_("Worker processes"), s.get("workers")),
     ]
     verdict = s.get("verdict") or ""
+    peak = s.get("max_temp_c")
     if s.get("error") or s.get("passed") is False:
         state = FAIL
     elif verdict.startswith("WARNING"):
@@ -342,8 +431,16 @@ def _stress_test(dev, online):
     else:
         state = PASS
     summary = verdict or s.get("error") or ""
-    if state == PASS and s.get("max_temp_c") is not None:
-        summary = _("OK, max {t} °C", t=f"{s['max_temp_c']:g}")
+    # Labdoo's limits, also for older clients that stopped at 95 °C
+    if isinstance(peak, (int, float)):
+        if peak >= STRESS_STOP_C and state != FAIL:
+            state = FAIL
+            summary = _("{t} °C under load: the cooling needs cleaning or new thermal paste (limit {limit} °C)", t=f"{peak:g}", limit=f"{STRESS_STOP_C:g}")
+        elif peak > STRESS_WARN_C and state == PASS:
+            state = WARN
+            summary = _("{t} °C under load, more than {limit} °C", t=f"{peak:g}", limit=f"{STRESS_WARN_C:g}")
+    if state == PASS and peak is not None:
+        summary = _("OK, max {t} °C", t=f"{peak:g}")
     return _test("stress", name, state, summary, details)
 
 
@@ -356,6 +453,27 @@ def tests(dev, online):
         _bluetooth_test(dev, online),
         _stress_test(dev, online),
     ]
+
+
+def speaker_test(dev, online=False):
+    """Checked by hand: the client plays a sound, the user says whether it
+    was audible. Optional, not counted in the test score."""
+    m = (dev.get("manual") or {}).get("speakers") or {}
+    result = m.get("result")
+    if result == "ok":
+        state, summary = PASS, _("Audible")
+    elif result == "fail":
+        state, summary = FAIL, _("Not audible")
+    else:
+        state, summary = MISSING, _("Optional: play a sound and say whether it was audible")
+    t = _test("speakers", _("Speakers"), state, summary, [(_("Checked on"), fmt_time(m.get("time")))])
+    t["optional"] = True
+    return t
+
+
+def optional_tests(dev, online=False):
+    """Tests that are shown but do not count."""
+    return [speaker_test(dev, online)]
 
 
 def test_counts(results):
@@ -576,7 +694,7 @@ def info_sections(dev, online, progress=None, labdoo_on=False):
     cpu = r.get("cpu") or {}
     mem = r.get("memory") or {}
     gpu = r.get("gpu") or {}
-    year = r.get("manufacture_year") or {}
+    warn = requirement_warnings(r) if r else {}
 
     device = [
         row(_("Serial number"), dev["serial"]),
@@ -591,7 +709,7 @@ def info_sections(dev, online, progress=None, labdoo_on=False):
                 ("BIOS", _join(system.get("bios_version"), system.get("bios_date"))),
             ],
         ),
-        row(_("Manufacturing year"), year.get("estimate")),
+        year_row(r, [warn.get("year"), warn.get("windows")]),
         # IP address and client version only while the laptop is connected
         row(
             _("Status"),
@@ -614,6 +732,7 @@ def info_sections(dev, online, progress=None, labdoo_on=False):
             "CPU",
             cpu_txt,
             [(_("Full name"), cpu.get("model")), (_("Threads"), cpu.get("threads")), ("64-bit", _yn(cpu.get("flags_64bit")))],
+            warn.get("cpu"),
         ),
         row(
             "RAM",
@@ -625,6 +744,7 @@ def info_sections(dev, online, progress=None, labdoo_on=False):
                 )
                 for i, m in enumerate(mem.get("modules") or [])
             ],
+            warn.get("ram"),
         ),
         row("GPU", _gpu_text(gpu)),
     ]
@@ -667,6 +787,7 @@ def info_sections(dev, online, progress=None, labdoo_on=False):
                 _("Storage"),
                 st.get("internal_total") or (_("none") if st.get("disks") is not None else None),
                 [(d.get("name") or _("disk"), _join(d.get("size"), d.get("type"), f"({d['model']})" if d.get("model") else None)) for d in internal_disks(r)],
+                warn.get("storage"),
             )
         )
 
@@ -721,9 +842,11 @@ def as_text(dev, online, labdoo_on=False):
             lines.append(f"{x['label']}: {x['value']}")
             for k, v, *_bold in x["children"]:
                 lines.append(f"  {k}: {v}")
+            for w in x.get("warnings") or []:
+                lines.append(f"  ! {w}")
         lines.append("")
     lines.append("[" + _("Tests") + "]")
-    for t in tests(dev, online):
+    for t in tests(dev, online) + optional_tests(dev, online):
         lines.append(f"{t['name']}: {_(STATE_MARK[t['state']])} - {t['summary']}")
         for k, v, *_bold in t["details"]:
             lines.append(f"  {k}: {v}")
@@ -760,6 +883,7 @@ CSV_COLUMNS = [
     "wifi",
     "bluetooth",
     "stress",
+    "speakers",
     "wiped",
     "date_added",
     "labdoo_id",
@@ -786,7 +910,7 @@ def csv_row(dev):
         "serial": dev["serial"],
         "model": model(dev),
         "vendor": system.get("vendor"),
-        "year": (r.get("manufacture_year") or {}).get("estimate"),
+        "year": manufacture_info(r)[0],
         "cpu": cpu.get("model"),
         "cpu_ghz": cpu.get("max_ghz"),
         "cores": cpu.get("cores"),
@@ -804,6 +928,7 @@ def csv_row(dev):
         "wifi": t("wifi"),
         "bluetooth": t("bluetooth"),
         "stress": t("stress"),
+        "speakers": {"ok": "OK", "fail": _("FAILED")}.get(((dev.get("manual") or {}).get("speakers") or {}).get("result"), ""),
         "wiped": (("OK" if shred.get("ok") else _("STOPPED") if shred.get("stopped") else _("FAILED")) + " " + (shred.get("finished_at") or "")) if shred else None,
         "date_added": fmt_time(dev.get("first_seen")),
         "labdoo_id": dev.get("labdoo_id") or "",

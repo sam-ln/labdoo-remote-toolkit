@@ -35,7 +35,8 @@ CREATE INDEX IF NOT EXISTS commands_serial ON commands(serial, ts);
 # Added later; older databases get them on start.
 # labdoo_model: model of a laptop imported from labdoo.org (no report yet)
 # notes: the user's personal notes, only stored here (never sent anywhere)
-EXTRA_COLUMNS = ("labdoo_id TEXT", "labdoo_status TEXT", "labdoo_model TEXT", "notes TEXT")
+# manual: results of checks done by hand, JSON ({"speakers": {"result": "ok", "time": ...}})
+EXTRA_COLUMNS = ("labdoo_id TEXT", "labdoo_status TEXT", "labdoo_model TEXT", "notes TEXT", "manual TEXT")
 
 
 def merge(dst, src):
@@ -75,6 +76,10 @@ class Database:
             d["report"] = json.loads(d["report"] or "{}")
         except ValueError:
             d["report"] = {}
+        try:
+            d["manual"] = json.loads(d.get("manual") or "{}")
+        except ValueError:
+            d["manual"] = {}
         return d
 
     # devices
@@ -137,6 +142,23 @@ class Database:
                     "UPDATE devices SET labdoo_id=COALESCE(?, labdoo_id), labdoo_status=COALESCE(?, labdoo_status) WHERE serial=?",
                     (labdoo_id, status, serial),
                 )
+            self.conn.commit()
+
+    def set_manual(self, serial, key, value):
+        """Store (or with value None remove) the result of a check done by hand."""
+        with self.lock:
+            row = self.conn.execute("SELECT manual FROM devices WHERE serial=?", (serial,)).fetchone()
+            if row is None:
+                return
+            try:
+                manual = json.loads(row["manual"] or "{}")
+            except ValueError:
+                manual = {}
+            if value is None:
+                manual.pop(key, None)
+            else:
+                manual[key] = value
+            self.conn.execute("UPDATE devices SET manual=? WHERE serial=?", (json.dumps(manual) if manual else None, serial))
             self.conn.commit()
 
     def set_notes(self, serial, text):

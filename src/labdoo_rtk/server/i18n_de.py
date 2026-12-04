@@ -472,6 +472,48 @@ DE = {
     "Could not save the notes: {error}": "Notizen konnten nicht gespeichert werden: {error}",
     "Quick start": "Schnellstart",
     "User manual": "Handbuch",
+    # Labdoo minimum requirements, manufacturing year
+    "32-bit CPU: the Labdoo system needs 64-bit": "32-Bit-CPU: Das Labdoo-System braucht 64 Bit",
+    "About {n} years old: Labdoo takes laptops up to 12 years": "Etwa {n} Jahre alt: Labdoo nimmt Laptops bis 12 Jahre",
+    "Less than 3 GB: Labdoo needs at least 3 GB, better 4 GB": "Weniger als 3 GB: Labdoo braucht mindestens 3 GB, besser 4 GB",
+    "No internal drive": "Kein internes Laufwerk",
+    "Single-core CPU: too old for Labdoo": "Single-Core-CPU: zu alt für Labdoo",
+    "Smaller than 120 GB: Labdoo needs at least 120 GB": "Kleiner als 120 GB: Labdoo braucht mindestens 120 GB",
+    "Sold with Windows 7 or older: Labdoo takes laptops sold with Windows 8 or newer": (
+        "Mit Windows 7 oder älter verkauft: Labdoo nimmt Laptops, die mit Windows 8 oder neuer verkauft wurden"
+    ),
+    "Below Labdoo's minimum requirements": "Unter den Mindestanforderungen von Labdoo",
+    "Based on": "Grundlage",
+    "BIOS date": "BIOS-Datum",
+    "Battery made": "Akku hergestellt",
+    "CPU launched": "CPU erschienen",
+    "Display panel made": "Display hergestellt",
+    "week {n}": "Woche {n}",
+    "{year} or later": "{year} oder später",
+    "Original Windows": "Windows ab Werk",
+    "Windows 8 or newer": "Windows 8 oder neuer",
+    "Windows 7 or older": "Windows 7 oder älter",
+    "display panel": "Display",
+    "battery": "Akku",
+    "CPU launch, earliest possible": "Erscheinen der CPU, frühestens",
+    "BIOS date, rough": "BIOS-Datum, grob",
+    # stress test, battery
+    "{t} °C under load, more than {limit} °C": "{t} °C unter Last, mehr als {limit} °C",
+    "{t} °C under load: the cooling needs cleaning or new thermal paste (limit {limit} °C)": (
+        "{t} °C unter Last: Kühlung reinigen oder Wärmeleitpaste erneuern (Grenze {limit} °C)"
+    ),
+    "only {v} % of its original capacity left": "nur noch {v} % der ursprünglichen Kapazität",
+    # speaker test
+    "Speakers": "Lautsprecher",
+    "Play sound": "Ton abspielen",
+    "Plays a short sound at 35 % volume, first on the left, then on the right speaker": (
+        "Spielt einen kurzen Ton mit 35 % Lautstärke, erst auf dem linken, dann auf dem rechten Lautsprecher"
+    ),
+    "Audible": "Hörbar",
+    "Not audible": "Nicht hörbar",
+    "Optional: play a sound and say whether it was audible": "Optional: Ton abspielen und angeben, ob er hörbar war",
+    "Checked on": "Geprüft am",
+    "{serial} plays a sound: first left, then right.": "{serial} spielt einen Ton: erst links, dann rechts.",
     "Print labels": "Etiketten drucken",
     "Print labels…": "Etiketten drucken…",
     "Print labels of {n}": "Etiketten von {n} drucken",

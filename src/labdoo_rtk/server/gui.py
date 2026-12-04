@@ -8,6 +8,7 @@ import re
 import subprocess
 import sys
 import tempfile
+import time
 
 from PySide6.QtCore import (
     QAbstractTableModel,
@@ -431,6 +432,8 @@ class DetailPanel(QWidget):
     copied = Signal(str)
     tag_requested = Signal(str)  # serial
     notes_changed = Signal(str, str)  # serial, text
+    play_sound = Signal(str)  # serial
+    speaker_result = Signal(str, str)  # serial, "ok" or "fail"
 
     def __init__(self):
         super().__init__()
@@ -552,6 +555,48 @@ class DetailPanel(QWidget):
         self.notes_serial = serial
         self.notes_box.setVisible(dev is not None)
 
+    def _speaker_buttons(self, dev, online):
+        """Play sound, then say whether it was audible."""
+        serial = dev["serial"]
+        result = ((dev.get("manual") or {}).get("speakers") or {}).get("result")
+        w = QWidget()
+        lay = QHBoxLayout(w)
+        lay.setContentsMargins(22, 0, 4, 4)
+        self.btn_play_sound = QPushButton(_("Play sound"))
+        self.btn_play_sound.setToolTip(_("Plays a short sound at 35 % volume, first on the left, then on the right speaker"))
+        self.btn_play_sound.setEnabled(online)
+        self.btn_play_sound.clicked.connect(lambda: self.play_sound.emit(serial))
+        self.btn_audible = QPushButton(_("Audible"))
+        self.btn_not_audible = QPushButton(_("Not audible"))
+        for b, value in ((self.btn_audible, "ok"), (self.btn_not_audible, "fail")):
+            b.setCheckable(True)
+            b.setChecked(result == value)
+            b.clicked.connect(lambda _c=False, v=value: self.speaker_result.emit(serial, v))
+        lay.addWidget(self.btn_play_sound)
+        lay.addWidget(self.btn_audible)
+        lay.addWidget(self.btn_not_audible)
+        lay.addStretch(1)
+        return w
+
+    @staticmethod
+    def _warning_line(text):
+        """Yellow warning sign and a short text below a row (Labdoo minimum
+        requirements)."""
+        w = QWidget()
+        lay = QHBoxLayout(w)
+        lay.setContentsMargins(22, 0, 4, 4)
+        lay.setSpacing(6)
+        sign = QLabel("\u26a0")
+        sign.setStyleSheet(f"color: {YELLOW.name()}; font-weight: bold;")
+        lay.addWidget(sign, 0, Qt.AlignTop)
+        label = QLabel(text)
+        label.setWordWrap(True)
+        label.setStyleSheet("color: #8a6d00;")
+        lay.addWidget(label, 1)
+        w.setObjectName("requirement_warning")
+        w.setToolTip(_("Below Labdoo's minimum requirements"))
+        return w
+
     def _labdoo_open(self):
         lid = (self.dev or {}).get("labdoo_id")
         if lid:
@@ -623,6 +668,7 @@ class DetailPanel(QWidget):
                 dev.get("ip"),
                 online,
                 self.labdoo_on and [dev.get("labdoo_id"), dev.get("labdoo_status")],
+                dev.get("manual"),
             ],
             sort_keys=True,
             default=str,
@@ -649,6 +695,8 @@ class DetailPanel(QWidget):
                 er = ExpandableRow(key, head, kids, key in self.expanded)
                 er.toggled.connect(self._on_toggle)
                 bl.addWidget(er)
+                for w in r.get("warnings") or []:
+                    bl.addWidget(self._warning_line(w))
             self.info_layout.insertWidget(pos, box)
             pos += 1
 
@@ -664,7 +712,7 @@ class DetailPanel(QWidget):
         head.setFont(f)
         self.tests_layout.insertWidget(0, head)
         pos = 1
-        for t in results:
+        for t in results + present.optional_tests(dev, online):
             key = f"test:{t['key']}"
             color = STATE_COLOR[t["state"]]
             line = self._line(
@@ -683,6 +731,8 @@ class DetailPanel(QWidget):
             fl = QVBoxLayout(frame)
             fl.setContentsMargins(2, 2, 2, 2)
             fl.addWidget(er)
+            if t["key"] == "speakers":
+                fl.addWidget(self._speaker_buttons(dev, online))
             self.tests_layout.insertWidget(pos, frame)
             pos += 1
         incidents = (dev.get("report") or {}).get("incidents") or []
@@ -1402,7 +1452,7 @@ class UsbDialog(QDialog):
         fa.addRow(_("Server port:"), self.port)
         self.stress = QSpinBox()
         self.stress.setRange(0, 3600)
-        self.stress.setValue(int(defaults.get("stress_seconds", 180)))
+        self.stress.setValue(int(defaults.get("stress_seconds", 60)))
         self.stress.setSuffix(" s")
         self.stress.setToolTip(_("0 disables the stress test"))
         fa.addRow(_("Stress test:"), self.stress)
@@ -2104,6 +2154,8 @@ class MainWindow(QMainWindow):
         self.detail.copied.connect(lambda t: self.statusBar().showMessage(_("Copied: {text}", text=t[:80]), 2500))
         self.detail.tag_requested.connect(self.tag_on_labdoo)
         self.detail.notes_changed.connect(self.save_notes)
+        self.detail.play_sound.connect(self.play_sound)
+        self.detail.speaker_result.connect(self.set_speaker_result)
 
         split = QSplitter()
         split.addWidget(left)
@@ -2708,6 +2760,17 @@ class MainWindow(QMainWindow):
             self.set_confirm_delete(False)
             self.statusBar().showMessage(_("You can turn the question back on in Settings → Ask before deleting records."), 10000)
         return True
+
+    def play_sound(self, serial):
+        if not self.backend.is_online(serial):
+            return
+        self._send([serial], "play_sound")
+        self.statusBar().showMessage(_("{serial} plays a sound: first left, then right.", serial=serial), 8000)
+
+    def set_speaker_result(self, serial, result):
+        self.db.set_manual(serial, "speakers", {"result": result, "time": time.time()})
+        if serial == self.current:
+            self.show_detail(serial, keep_log=True)
 
     def save_notes(self, serial, text):
         try:

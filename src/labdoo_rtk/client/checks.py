@@ -51,7 +51,11 @@ def run_all(cfg, serial_info, wifi_iface, set_stage, send_report):
                 model.get("product_version"),
             ),
             "manufacture_year": _safe(
-                "manufacture_year", system.manufacture_year, model.get("bios_date"), bat_year
+                "manufacture_year",
+                system.manufacture_year,
+                model.get("bios_date"),
+                bat_year,
+                cpu.get("model") if isinstance(cpu, dict) else None,
             ),
             "os": _safe("os", system.os_info),
             "network": _safe("network", system.network_identity),

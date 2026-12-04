@@ -29,5 +29,5 @@ SAMPLE = {
          "transport": "usb", "is_boot_device": True, "shred_target": False, "smart": {"verdict": "skipped (boot device)"}}]},
     "wifi": {"working": True, "adapter_present": True, "detail": "connected via wlan0", "interfaces": [{"interface": "wlan0", "driver": "iwlwifi"}]},
     "bluetooth": {"working": True, "adapter_present": True, "detail": "powered, 3 devices seen"},
-    "stress": {"passed": True, "duration_s": 180, "idle_temp_c": 41.0, "max_temp_c": 83.0, "avg_freq_mhz": 2690, "throttle_events": 0, "warnings": [], "verdict": "OK"},
+    "stress": {"passed": True, "duration_s": 60, "idle_temp_c": 41.0, "max_temp_c": 68.0, "avg_freq_mhz": 2690, "throttle_events": 0, "warnings": [], "verdict": "OK"},
 }

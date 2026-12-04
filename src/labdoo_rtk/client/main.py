@@ -19,7 +19,7 @@ import time
 from .. import __version__
 from ..common import discovery, fmt, protocol
 from ..common import version as versions
-from . import checks, config, shred, wifi
+from . import checks, config, shred, sound, wifi
 from .collectors import battery, system
 from .util import IS_LINUX, clean_env, info_once
 
@@ -138,6 +138,7 @@ class Client:
             "reboot": lambda m: self._cmd_power(m, reboot=True),
             "recheck": self._cmd_recheck,
             "stop_shred": self._cmd_stop_shred,
+            "play_sound": self._cmd_play_sound,
         }.get(action)
         if target is None:
             self.send("cmd_done", id=cid, rc=None, error=f"unknown action {action}")
@@ -290,6 +291,15 @@ class Client:
         time.sleep(2)
         if not shred.power_off(reboot=reboot):
             self.send("cmd_output", id=msg["id"], text="power off command failed")
+
+    def _cmd_play_sound(self, msg):
+        cid = msg["id"]
+        out = self._out(cid)
+        log.info("speaker test: a chime on the left, then on the right speaker")
+        ok, err = sound.speaker_test(lambda t: out(t + "\n"))
+        if not ok:
+            log.warning("speaker test: %s", err)
+        self.send("cmd_done", id=cid, rc=0 if ok else 1, error=err)
 
     def _cmd_recheck(self, msg):
         if self.start_checks():

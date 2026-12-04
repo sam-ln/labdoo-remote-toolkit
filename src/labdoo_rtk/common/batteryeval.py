@@ -5,9 +5,12 @@ falls on battery. Until then it is "unverified". Values that look brand
 new (100 % health, 0 cycles) are not held against it.
 """
 
+import re
+
 LOW_WH = 10.0  # a laptop battery holding less than this is close to dead
 CHARGE_WATCH_MIN = 5  # minutes on AC without the charge rising
 MIN_RUNTIME_H = 0.5  # estimated runtime below this fails
+MIN_HEALTH = 20  # % of the design capacity; Labdoo: below, the battery should be replaced
 
 
 def _changed(trend):
@@ -24,12 +27,19 @@ def seen_working(b):
 def evaluate(b):
     """Return (verdict, reasons). verdict is "ok", "unverified" or
     "defect"; reasons is a list of short texts."""
-    defect = list(b.get("defect_reasons") or []) if b.get("reported_defect") else []
+    # older clients failed batteries under 30 % health; the limit is MIN_HEALTH here
+    defect = [
+        r for r in (b.get("defect_reasons") or []) if not re.fullmatch(r"only .+% of design capacity left", r)
+    ] if b.get("reported_defect") else []
     notes = []
 
     wh = b.get("full_wh")
     if wh is not None and 0 < wh < LOW_WH:
         defect.append(f"very low capacity ({wh:g} Wh)")
+
+    health = b.get("health_percent")
+    if isinstance(health, (int, float)) and 0 < health < MIN_HEALTH:
+        defect.append(f"only {health:g} % of its original capacity left")
 
     runtime = b.get("runtime_estimate_h")
     if isinstance(runtime, (int, float)) and runtime < MIN_RUNTIME_H:

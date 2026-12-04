@@ -137,7 +137,7 @@ def _judge(info):
     if not info.get("full_mah"):
         reasons.append("full charge capacity is 0 / not reported")
     hp = info.get("health_percent")
-    if hp is not None and hp < 30:
+    if hp is not None and hp < 20:  # Labdoo: replace the battery
         reasons.append(f"only {hp}% of design capacity left")
     if status == "unknown" and level == "unknown" and not info.get("charge_percent"):
         reasons.append("status unknown, no charge reported")

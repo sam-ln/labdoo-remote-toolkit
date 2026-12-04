@@ -567,3 +567,27 @@ def test_help_links(app, tmp_path, monkeypatch):
     acts["Quick start"].trigger()
     acts["User manual"].trigger()
     assert opened == [gui.QUICK_START_URL, gui.MANUAL_URL]
+
+
+def test_speaker_buttons_and_requirement_warning(app, tmp_path, monkeypatch):
+    db = Database(str(tmp_path / "d.sqlite3"))
+    db.touch("PF0ABCDE", "h", "10.0.0.5")
+    r = copy.deepcopy(SAMPLE)
+    r["memory"]["installed_mb"] = 2048
+    db.update_report("PF0ABCDE", r)
+    monkeypatch.setattr(gui.MainWindow, "_startup_labdoo", lambda self: None)
+    backend = FakeBackend()
+    w = gui.MainWindow(Cfg(), db, backend, gui.Bridge())
+    w.select_serial("PF0ABCDE")
+    # yellow warning under RAM
+    warns = [x for x in w.detail.findChildren(QtWidgets.QWidget, "requirement_warning")]
+    assert len(warns) == 1 and "3 GB" in warns[0].findChildren(QtWidgets.QLabel)[1].text()
+    # speakers: play, then audible
+    assert w.detail.btn_play_sound.isEnabled()
+    w.detail.btn_play_sound.click()
+    assert backend.sent[-1][:2] == ("PF0ABCDE", "play_sound")
+    w.detail.btn_audible.click()
+    assert db.get("PF0ABCDE")["manual"]["speakers"]["result"] == "ok"
+    assert w.detail.btn_audible.isChecked() and not w.detail.btn_not_audible.isChecked()
+    w.detail.btn_not_audible.click()
+    assert db.get("PF0ABCDE")["manual"]["speakers"]["result"] == "fail"

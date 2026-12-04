@@ -102,6 +102,15 @@ Select several laptops with Ctrl or Shift to send a command to all of them.
 
 The Information tab shows the device and its hardware. Rows with an arrow open on click: the model's product number and BIOS, CPU name and threads, each RAM module, battery details, each drive, and, while the laptop is connected, its IP address and client version under **Status**. Hover any value and click **Copy** to copy it; **Copy all** copies everything as text, **Copy JSON** the raw data.
 
+**Labdoo's minimum requirements** are checked per value. If one is not met, a yellow ⚠ with the reason appears below it; there is no overall verdict, you decide.
+
+- **CPU:** at least two cores and 64-bit (the Labdoo system is 64-bit only).
+- **RAM:** at least 3 GB, better 4 GB.
+- **Storage:** at least 120 GB internal.
+- **Manufacturing year:** at most 12 years old, and sold with Windows 8 or newer. Laptops sold with Windows 8 or later carry the Windows key in the firmware; a Windows 7 key there means the laptop is older.
+
+The **manufacturing year** comes from the production date of the built-in display panel. A panel date before the CPU came out is impossible and is skipped; then the battery's production date is used, if the battery reports one. Without either, the year the CPU came out is shown as "2016 or later", and only as a last resort the BIOS date (BIOS updates make it newer). Open the row to see all dates.
+
 **Personal notes** below the tabs are for your own notes on the laptop. They are saved automatically, only on this computer, and are never sent to labdoo.org or put into the Labdoo form. The CSV export includes them.
 
 Under **Battery** you find the battery's **design voltage** and the **highest voltage measured** since the laptop started (it rises while the battery charges). The higher of the two is shown in bold and goes into the Labdoo form.
@@ -113,10 +122,11 @@ Under **Battery** you find the battery's **design voltage** and the **highest vo
 Each test has a check mark, a red X, or a dash when it does not apply. Click a test for its details.
 
 - **Drives:** the SMART health of every internal drive (power-on hours, reallocated sectors, wear on SSDs). The boot stick is left out.
-- **Battery:** passes only once its charge is seen rising on AC or falling on battery. Until then it shows a yellow **?**; a full battery needs the charger unplugged for a few minutes. It fails when the laptop reports it as defect, below 10 Wh capacity, under 30 minutes estimated runtime, or with no charge increase after 5 minutes on AC. Unplugging also gives a measured runtime instead of an estimate.
+- **Battery:** passes only once its charge is seen rising on AC or falling on battery. Until then it shows a yellow **?**; a full battery needs the charger unplugged for a few minutes. It fails when the laptop reports it as defect, below 20 % of its original capacity (Labdoo's limit for replacing it), below 10 Wh capacity, under 30 minutes estimated runtime, or with no charge increase after 5 minutes on AC. Unplugging also gives a measured runtime instead of an estimate.
 - **Wi-Fi:** the laptop connected or found networks.
 - **Bluetooth:** the adapter switches on (the details show how many devices nearby it saw). Does not count when the laptop has no Bluetooth; fails when hardware is there but has no driver or is switched off.
-- **Stress test:** 3 minutes of full CPU load; fails when the CPU overheats.
+- **Stress test:** 1 minute of full CPU load, as in Labdoo's Labtix. Up to 75 °C is fine, above that it shows a warning; at 80 °C the test stops and fails: clean the fan or renew the thermal paste.
+- **Speakers** (optional, does not count): click **Play sound**. The laptop plays a short chime at 35 % volume, first on the left, then on the right speaker. Then click **Audible** or **Not audible**.
 
 ## Wipe the drives
 
