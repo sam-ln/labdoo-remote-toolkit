@@ -595,6 +595,9 @@ DE = {
     "The picture is too large": "Das Bild ist zu groß",
     "The web server on the computer has stopped.": "Der Webserver auf dem Computer wurde beendet.",
     "Use this picture": "Dieses Bild verwenden",
+    "Labtix by Labdoo volunteers (installers by thomsen, sanitize scripts by Javier Prieto Sabugo), based on antiX Linux by anticapitalista and the antiX team.": (
+        "Labtix von Labdoo-Helfern (Installer von thomsen, Sanitize-Skripte von Javier Prieto Sabugo), basiert auf antiX Linux von anticapitalista und dem antiX-Team."
+    ),
     "The laptop on the computer has changed. Check the name above and try again.": "Der Laptop auf dem Computer hat sich geändert. Namen oben prüfen und noch einmal versuchen.",
     "The laptop on the computer has changed. Check the name above before you use the picture.": "Der Laptop auf dem Computer hat sich geändert. Vor dem Verwenden des Bildes den Namen oben prüfen.",
     "Upload failed: {error}": "Hochladen fehlgeschlagen: {error}",

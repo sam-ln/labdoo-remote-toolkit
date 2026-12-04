@@ -45,6 +45,11 @@ Fills the "Create Dootronic" form on platform.labdoo.org with a laptop's data fr
 
 The server and the extension are in English and German.
 
+## Credits
+
+- [Labtix](https://platform.labdoo.org/node/135938), the system on the USB stick, is made by Labdoo volunteers: the Labdoo installers in Labtix 3 by thomsen, the sanitize and content scripts by Javier Prieto Sabugo (Labdoo Hub München).
+- Labtix is based on [antiX Linux](https://antixlinux.com) by anticapitalista and the antiX team, which is based on Debian.
+
 ## License
 
 MIT (`LICENSE`). The icon is based on the Labdoo logo, © Labdoo.org, [CC BY-SA 3.0](https://creativecommons.org/licenses/by-sa/3.0/), with the globe removed and redrawn; the icon files are CC BY-SA 3.0 as well. "Labdoo" is a trademark of Labdoo, Inc.
