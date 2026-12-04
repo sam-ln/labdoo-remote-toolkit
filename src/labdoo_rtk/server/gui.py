@@ -185,7 +185,7 @@ class DeviceModel(QAbstractTableModel):
             return self.icons[row["online"]]
         if role == Qt.ForegroundRole:
             # imported from labdoo.org, never connected
-            if not row["connected"] or (key == "labdoo_id" and not row["labdoo_id_sort"]):
+            if not row["connected"] or (key == "labdoo_id" and not row["tagged"]):
                 return QBrush(GREY)
             if key == "status":
                 if not row["online"] and row["state"] != present.FAIL:

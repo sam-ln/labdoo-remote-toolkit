@@ -450,7 +450,9 @@ def labdoo_values(dev):
     lid = dev.get("labdoo_id")
     return {
         "labdoo_id": labdoo.short_id(lid) if lid else _("untagged"),
-        "labdoo_id_sort": int(lid) if lid else 0,
+        "tagged": bool(lid),
+        # untagged sorts after the highest ID
+        "labdoo_id_sort": int(lid) if lid else 10 ** labdoo.ID_DIGITS,
         "labdoo_status": dev.get("labdoo_status") or "",
         "connected": bool(dev.get("last_seen") or dev.get("report")),
     }

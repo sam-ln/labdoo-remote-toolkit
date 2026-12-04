@@ -255,6 +255,10 @@ def test_labdoo_column_and_details(app, tmp_path, monkeypatch):
     assert m.data(imported, gui.Qt.ForegroundRole).color() == gui.GREY
     assert m.data(m.index(rows["C02NK77BG086"], col["labdoo_status"])) == "S1"
     assert m.data(m.index(rows["PF0ABCDE"], col["labdoo_id"])) == "untagged"
+    # untagged sorts after the highest ID
+    w.table.sortByColumn(col["labdoo_id"], gui.Qt.AscendingOrder)
+    order = [w.proxy.index(r, col["labdoo_id"]).data() for r in range(w.proxy.rowCount())]
+    assert order == ["67212", "untagged"]
 
     # off: columns, buttons and the Labdoo section are hidden
     assert w.table.isColumnHidden(col["labdoo_id"]) and w.table.isColumnHidden(col["labdoo_status"])
