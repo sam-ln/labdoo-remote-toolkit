@@ -547,3 +547,16 @@ def test_personal_notes(app, tmp_path, monkeypatch):
     notes.setPlainText("")
     w.close()  # saves pending notes
     assert db.get("A1")["notes"] is None
+
+
+def test_help_links(app, tmp_path, monkeypatch):
+    db = Database(str(tmp_path / "d.sqlite3"))
+    monkeypatch.setattr(gui.MainWindow, "_startup_labdoo", lambda self: None)
+    w = gui.MainWindow(Cfg(), db, FakeBackend(), gui.Bridge())
+    opened = []
+    monkeypatch.setattr(gui.QDesktopServices, "openUrl", lambda u: opened.append(u.toString()))
+    help_menu = [m for m in w.menuBar().actions() if m.text() == "&Help"][0].menu()
+    acts = {a.text(): a for a in help_menu.actions()}
+    acts["Quick start"].trigger()
+    acts["User manual"].trigger()
+    assert opened == [gui.QUICK_START_URL, gui.MANUAL_URL]

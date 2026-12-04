@@ -227,6 +227,8 @@ class DeviceModel(QAbstractTableModel):
 
 
 DOOTRONIC_URL = "https://platform.labdoo.org/de/node/add/laptop"
+QUICK_START_URL = "https://github.com/sam-ln/labdoo-remote-toolkit#quick-start"
+MANUAL_URL = "https://github.com/sam-ln/labdoo-remote-toolkit/blob/main/docs/MANUAL.md"
 
 
 def extension_url(version=__version__):
@@ -2216,6 +2218,10 @@ class MainWindow(QMainWindow):
         a = QAction(_("Introduction"), self)
         a.triggered.connect(self.show_intro)
         h.addAction(a)
+        for text, url in ((_("Quick start"), QUICK_START_URL), (_("User manual"), MANUAL_URL)):
+            a = QAction(text, self)
+            a.triggered.connect(lambda _checked=False, u=url: QDesktopServices.openUrl(QUrl(u)))
+            h.addAction(a)
         a = QAction(_("Get browser extension…"), self)
         a.triggered.connect(self.get_extension)
         h.addAction(a)

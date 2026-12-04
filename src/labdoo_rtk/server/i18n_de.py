@@ -467,6 +467,8 @@ DE = {
     "Personal notes": "Persönliche Notizen",
     "Only stored on this computer, not sent to labdoo.org": "Nur auf diesem Computer gespeichert, wird nicht an labdoo.org übertragen",
     "Could not save the notes: {error}": "Notizen konnten nicht gespeichert werden: {error}",
+    "Quick start": "Schnellstart",
+    "User manual": "Handbuch",
     "Print labels": "Etiketten drucken",
     "Print labels…": "Etiketten drucken…",
     "Print labels of {n}": "Etiketten von {n} drucken",
