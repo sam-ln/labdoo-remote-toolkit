@@ -161,3 +161,26 @@ def test_fetch_user():
     assert labdoo.fetch_user("1", get=lambda url, timeout=0: dashboard([])) == []
     with pytest.raises(ValueError):
         labdoo.fetch_user("7575&x=1", get=get)
+
+
+def test_get_errors(monkeypatch):
+    import socket
+    import urllib.error
+
+    def fail(exc):
+        def urlopen(*a, **k):
+            raise exc
+        monkeypatch.setattr(labdoo.urllib.request, "urlopen", urlopen)
+        with pytest.raises(labdoo.LabdooError) as info:
+            labdoo._get("https://platform.labdoo.org/x")
+        return info.value
+
+    assert fail(urllib.error.URLError(socket.gaierror(-2, "Name or service not known"))).kind == "offline"
+    assert fail(urllib.error.URLError(TimeoutError("timed out"))).kind == "timeout"
+    assert fail(TimeoutError("timed out")).kind == "timeout"
+    assert fail(ConnectionResetError(104, "reset")).kind == "broken"
+    e = fail(urllib.error.HTTPError("u", 503, "Service Unavailable", {}, None))
+    assert (e.kind, e.code) == ("http", 503)
+    with pytest.raises(labdoo.LabdooError) as info:
+        labdoo.parse_dashboard("<html>maintenance</html>")
+    assert info.value.kind == "page"

@@ -85,6 +85,8 @@ from . import config as server_config
 from . import i18n
 from .i18n import _
 
+log = logging.getLogger(__name__)
+
 COLUMNS = [
     ("labdoo_id", "Labdoo ID"),
     ("labdoo_status", "Labdoo status"),
@@ -766,6 +768,7 @@ class Job(QThread):
         super().__init__()
         self.fn = fn
         self.cancelled = False
+        self.exc = None  # the exception, if fn failed
 
     def run(self):
         try:
@@ -774,7 +777,27 @@ class Job(QThread):
         except flash.Cancelled:
             self.finished_with.emit(None, _("Cancelled."))
         except Exception as exc:
+            self.exc = exc
             self.finished_with.emit(None, str(exc) or type(exc).__name__)
+
+
+def labdoo_error_text(exc, error=""):
+    """What went wrong loading from labdoo.org, in plain words."""
+    log.warning("loading from labdoo.org failed: %s", error or exc)
+    kind = getattr(exc, "kind", None)
+    if kind == "offline":
+        reason = _("No connection to labdoo.org. Check the internet connection and try again.")
+    elif kind == "timeout":
+        reason = _("labdoo.org did not answer in time. Try again later.")
+    elif kind == "broken":
+        reason = _("The connection to labdoo.org broke off. Try again.")
+    elif kind == "http":
+        reason = _("labdoo.org answered with error {code}. The site may be down; try again later.", code=exc.code)
+    elif kind == "page":
+        reason = _("labdoo.org sent a page this version cannot read. The site may have changed; please report it.")
+    else:
+        reason = error or str(exc)
+    return _("Could not load the data from labdoo.org.") + "\n" + reason
 
 
 class LabdooImportDialog(QDialog):
@@ -933,11 +956,11 @@ class LabdooImportDialog(QDialog):
 
     def _job_done(self, done, result, error):
         self.job.wait()
-        self.job = None
+        exc, self.job = self.job.exc, None
         QGuiApplication.restoreOverrideCursor()
         self.status.setText("")
         self._update_buttons()
-        done(result, error)
+        done(result, labdoo_error_text(exc, error) if error else "")
 
     def _error(self, text):
         self.status.setStyleSheet("color: #c62828;")
@@ -2050,7 +2073,7 @@ class MainWindow(QMainWindow):
         try:
             firefox.request_fill(self.cfg.db_path, serial)
         except OSError as exc:
-            logging.warning("could not store the fill request: %s", exc)
+            log.warning("could not store the fill request: %s", exc)
         self._open_in_firefox(DOOTRONIC_URL)
         self.statusBar().showMessage(
             _("Opened Create Dootronic. With the Firefox extension the form is filled in with {serial}, also after logging in.", serial=serial),
@@ -2100,7 +2123,9 @@ class MainWindow(QMainWindow):
 
     def _labdoo_finished(self, done, result, error):
         self.labdoo_job.wait()
-        self.labdoo_job = None
+        exc, self.labdoo_job = self.labdoo_job.exc, None
+        if error:
+            error = labdoo_error_text(exc, error)
         QGuiApplication.restoreOverrideCursor()
         for b in (self.btn_labdoo_update, self.btn_labdoo_import):
             b.setEnabled(True)

@@ -438,6 +438,18 @@ DE = {
     "No serial number on labdoo.org: {ids}": "Keine Seriennummer auf labdoo.org: {ids}",
     "Not found: {ids}": "Nicht gefunden: {ids}",
     "Nothing imported.": "Nichts importiert.",
+    "Could not load the data from labdoo.org.": "Die Daten von labdoo.org konnten nicht geladen werden.",
+    "No connection to labdoo.org. Check the internet connection and try again.": (
+        "Keine Verbindung zu labdoo.org. Internetverbindung prüfen und erneut versuchen."
+    ),
+    "labdoo.org did not answer in time. Try again later.": "labdoo.org hat nicht rechtzeitig geantwortet. Später erneut versuchen.",
+    "The connection to labdoo.org broke off. Try again.": "Die Verbindung zu labdoo.org ist abgebrochen. Erneut versuchen.",
+    "labdoo.org answered with error {code}. The site may be down; try again later.": (
+        "labdoo.org hat mit Fehler {code} geantwortet. Die Seite ist eventuell nicht erreichbar; später erneut versuchen."
+    ),
+    "labdoo.org sent a page this version cannot read. The site may have changed; please report it.": (
+        "labdoo.org hat eine Seite geschickt, die diese Version nicht lesen kann. Die Seite hat sich eventuell geändert; bitte melden."
+    ),
     "Import from Labdoo…": "Von Labdoo importieren…",
     "Add a laptop from labdoo.org by its Labdoo ID": "Laptop anhand seiner Labdoo-ID von labdoo.org hinzufügen",
     "Loading the list of dootronics from labdoo.org …": "Liste der Dootronics wird von labdoo.org geladen …",

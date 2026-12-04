@@ -362,3 +362,13 @@ def test_labdoo_import_dialog(app, tmp_path, monkeypatch):
     d.do_import()
     run(d)
     assert [e["serial"] for e in d.entries] == ["NEW1"] and d.missing == ["000000778"]
+
+
+def test_labdoo_error_text():
+    from labdoo_rtk.server import labdoo
+
+    t = gui.labdoo_error_text(labdoo.LabdooError("cannot reach labdoo.org: x", "offline"), "cannot reach labdoo.org: x")
+    assert t.startswith("Could not load the data from labdoo.org.") and "internet connection" in t
+    assert "error 503" in gui.labdoo_error_text(labdoo.LabdooError("x", "http", 503))
+    assert "broke off" in gui.labdoo_error_text(labdoo.LabdooError("x", "broken"))
+    assert gui.labdoo_error_text(ValueError("odd"), "odd").endswith("\nodd")

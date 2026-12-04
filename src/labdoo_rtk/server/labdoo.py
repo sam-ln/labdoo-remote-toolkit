@@ -8,6 +8,7 @@ from the cached list. A single dootronic is read from its own page.
 
 import gzip
 import html
+import http.client
 import json
 import logging
 import os
@@ -50,7 +51,14 @@ PLACEHOLDERS = re.compile(
 
 
 class LabdooError(Exception):
-    pass
+    """Loading from labdoo.org failed. kind: "offline" (no connection),
+    "timeout", "broken" (connection broke off), "http" (error status, in
+    code) or "page" (a page this version cannot read)."""
+
+    def __init__(self, message, kind="page", code=None):
+        super().__init__(message)
+        self.kind = kind
+        self.code = code
 
 
 # ---------------------------------------------------------------- IDs
@@ -142,9 +150,14 @@ def _get(url_, timeout=120):
     except urllib.error.HTTPError as exc:
         if exc.code == 404:
             return None
-        raise LabdooError(f"labdoo.org answered {exc.code}") from exc
-    except (urllib.error.URLError, OSError) as exc:
-        raise LabdooError(f"cannot reach labdoo.org: {getattr(exc, 'reason', exc)}") from exc
+        raise LabdooError(f"labdoo.org answered {exc.code}", "http", exc.code) from exc
+    except urllib.error.URLError as exc:
+        kind = "timeout" if isinstance(exc.reason, TimeoutError) else "offline"
+        raise LabdooError(f"cannot reach labdoo.org: {exc.reason}", kind) from exc
+    except TimeoutError as exc:
+        raise LabdooError("labdoo.org did not answer in time", "timeout") from exc
+    except (http.client.HTTPException, OSError) as exc:
+        raise LabdooError(f"connection to labdoo.org broke off: {exc}", "broken") from exc
     return data.decode("utf-8", "replace")
 
 
