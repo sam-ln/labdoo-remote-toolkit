@@ -164,6 +164,8 @@ In the server, click **Help → Get browser extension…**. Firefox opens the do
 4. Wait until the summary says "form filled". Fields marked red need a look.
 5. Add a photo, check the values and save the form on the website.
 
+Or start from the server: select the laptop and click **Tag on labdoo.org** in the details. Firefox opens Create Dootronic, and the extension fills the form with that laptop and your default values. If the site asks you to log in first, the form is filled once it opens after the login. The request is used once and expires after an hour.
+
 ![Extension popup after filling the form](extension.png)
 
 From the laptop it fills: Model, Serial number, Device type, CPU speed, Number of cores, Memory, Hard drive, Battery duration, Volts (the higher of the battery's design and highest measured voltage) and Amp hours. A defect battery is entered as 0 minutes and 0 mAh. For a wiped laptop, Current operating system is set to `none` and "Data has been securely wiped." is added to the Technical notes.
@@ -182,7 +184,7 @@ The language of the extension can be chosen at the top of this page.
 
 Turn on **Settings → Load information from labdoo.org** (off by default). The server then loads the Labdoo data right away, and the list shows each laptop's **Labdoo ID** (without the leading zeros) and its **Labdoo status** (S0, S1, …). A laptop without an ID shows "untagged". When the setting is off, the server never connects to labdoo.org, and the Labdoo columns, buttons and details are hidden.
 
-- **In the details**, the Information tab has a Labdoo section with the ID (all 9 digits, e.g. `000067212`) and the full status name. **View on Labdoo website** opens the laptop's page. Double-clicking a laptop in the list does the same.
+- **In the details**, the Information tab has a Labdoo section with the ID (all 9 digits, e.g. `000067212`) and the full status name. **View on Labdoo website** opens the laptop's page. Double-clicking a laptop in the list does the same. A laptop without an ID shows **Tag on labdoo.org** instead (see [Firefox extension](#use)).
 - **Update Labdoo data** loads the list of all dootronics from platform.labdoo.org (about 6 MB) and fills in the ID and status of every laptop whose serial number is on it. When a serial number belongs to several dootronics (entered twice), nothing is guessed: the message lists them, and you set the right one with **Import from Labdoo…**. The list is kept, so a laptop that connects later gets its ID right away.
 - **Import from Labdoo…** adds a laptop by its Labdoo ID, with only its serial number, model and status. It stays grey until the laptop itself connects. If the laptop is already in the list, it gets this ID.
 - **Firefox extension:** after you fill the form with the extension and save it on the website, the new Labdoo ID is stored with the laptop in the server.

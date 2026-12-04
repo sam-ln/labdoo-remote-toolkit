@@ -271,6 +271,15 @@ def test_labdoo_column_and_details(app, tmp_path, monkeypatch):
     w._open_on_labdoo(w.table.currentIndex())
     assert opened == []
 
+    # "Tag on labdoo.org" is offered while the Labdoo data is hidden
+    assert w.detail.labdoo_tag.isVisibleTo(w.detail)
+    requests = []
+    monkeypatch.setattr(gui.firefox, "request_fill", lambda db_path, serial: requests.append(serial))
+    monkeypatch.setattr(gui, "find_firefox", lambda: None)
+    w.detail.labdoo_tag.click()
+    assert requests == ["C02NK77BG086"] and opened == [gui.DOOTRONIC_URL]
+    opened.clear()
+
     # turning it on shows them and loads the list
     loads = []
     monkeypatch.setattr(w, "update_labdoo", lambda: loads.append(1))
@@ -279,6 +288,7 @@ def test_labdoo_column_and_details(app, tmp_path, monkeypatch):
     assert not w.table.isColumnHidden(col["labdoo_id"]) and w.btn_labdoo_update.isVisibleTo(w)
     titles = [b.title() for b in w.detail.findChildren(QtWidgets.QGroupBox) if not b.isHidden()]
     assert "Labdoo" in titles and w.detail.labdoo_view.isVisibleTo(w.detail)
+    assert not w.detail.labdoo_tag.isVisibleTo(w.detail)  # it has an ID
     text = gui.present.as_text(db.get("C02NK77BG086"), False, True)
     assert "Labdoo ID: 000067212" in text and "[S1]" in text
     w._open_on_labdoo(w.table.currentIndex())

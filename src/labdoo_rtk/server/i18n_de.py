@@ -395,6 +395,13 @@ DE = {
     "View on Labdoo website": "Auf der Labdoo-Website ansehen",
     "A Labdoo ID is a number with up to 9 digits.": "Eine Labdoo-ID ist eine Zahl mit bis zu 9 Ziffern.",
     "Update Labdoo data": "Labdoo-Daten aktualisieren",
+    "Tag on labdoo.org": "Auf labdoo.org taggen",
+    "Opens Create Dootronic on labdoo.org; with the Firefox extension the form is filled in with this laptop": (
+        "Öffnet „Dootronic erstellen“ auf labdoo.org; mit der Firefox-Erweiterung wird das Formular mit diesem Laptop ausgefüllt"
+    ),
+    "Opened Create Dootronic. With the Firefox extension the form is filled in with {serial}, also after logging in.": (
+        "„Dootronic erstellen“ geöffnet. Mit der Firefox-Erweiterung wird das Formular mit {serial} ausgefüllt, auch nach dem Anmelden."
+    ),
     "Load information from labdoo.org": "Informationen von labdoo.org laden",
     'Several dootronics have the same serial number. Use "Import from Labdoo…" with the right ID:': (
         'Mehrere Dootronics haben dieselbe Seriennummer. "Von Labdoo importieren…" mit der richtigen ID verwenden:'

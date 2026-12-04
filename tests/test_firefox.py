@@ -82,6 +82,19 @@ def test_host_protocol(tmp_path):
     assert firefox.handle({"cmd": "list"}, str(tmp_path / "missing.sqlite3"))["ok"] is False
 
 
+def test_fill_request(tmp_path):
+    db = _db(tmp_path)
+    assert firefox.handle({"cmd": "take_fill"}, db.path) == {"ok": True, "device": None}
+    firefox.request_fill(db.path, "PF0ABCDE")
+    r = firefox.handle({"cmd": "take_fill"}, db.path)
+    assert r["ok"] and r["device"]["serial"] == "PF0ABCDE" and r["device"]["fields"]
+    # handed over once only
+    assert firefox.handle({"cmd": "take_fill"}, db.path)["device"] is None
+    # too old
+    firefox.request_fill(db.path, "PF0ABCDE", now=0)
+    assert firefox.take_fill_request(db.path, now=firefox.FILL_REQUEST_MAX_AGE + 1) is None
+
+
 def test_host_subprocess_reads_while_server_has_db_open(tmp_path):
     db = _db(tmp_path)  # connection stays open, like the running server
     settings = tmp_path / "native-host.json"

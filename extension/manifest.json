@@ -39,6 +39,11 @@
       "matches": ["*://platform.labdoo.org/*"],
       "js": ["i18n.js", "saved.js"],
       "run_at": "document_idle"
+    },
+    {
+      "matches": ["*://platform.labdoo.org/node/add/laptop*", "*://platform.labdoo.org/*/node/add/laptop*"],
+      "js": ["i18n.js", "fields.js", "fill.js", "autofill.js"],
+      "run_at": "document_idle"
     }
   ],
   "options_ui": {

@@ -2,6 +2,7 @@
 
 import csv
 import json
+import logging
 import os
 import subprocess
 import tempfile
@@ -74,7 +75,7 @@ from .. import __version__
 from ..common import fmt
 from ..common import version as versions
 from ..common.discovery import local_ipv4_addresses
-from . import clientconfig, flash, labdoo, present, stick
+from . import clientconfig, firefox, flash, labdoo, present, stick
 from . import config as server_config
 from . import i18n
 from .i18n import _
@@ -401,6 +402,7 @@ class ExpandableRow(QWidget):
 
 class DetailPanel(QWidget):
     copied = Signal(str)
+    tag_requested = Signal(str)  # serial
 
     def __init__(self):
         super().__init__()
@@ -420,9 +422,16 @@ class DetailPanel(QWidget):
         self.labdoo_view = QPushButton(_("View on Labdoo website"))
         self.labdoo_view.hide()
         self.labdoo_view.clicked.connect(self._labdoo_open)
+        self.labdoo_tag = QPushButton(_("Tag on labdoo.org"))
+        self.labdoo_tag.setToolTip(
+            _("Opens Create Dootronic on labdoo.org; with the Firefox extension the form is filled in with this laptop")
+        )
+        self.labdoo_tag.hide()
+        self.labdoo_tag.clicked.connect(lambda: self.dev and self.tag_requested.emit(self.dev["serial"]))
         btns.addWidget(self.copy_all)
         btns.addWidget(self.copy_json)
         btns.addWidget(self.labdoo_view)
+        btns.addWidget(self.labdoo_tag)
         btns.addStretch(1)
         outer.addLayout(btns)
 
@@ -518,7 +527,9 @@ class DetailPanel(QWidget):
     def show_device(self, dev, online, progress=None, eta=None):
         self.dev = dev
         self.online = online
-        self.labdoo_view.setVisible(bool(self.labdoo_on and dev and dev.get("labdoo_id")))
+        tagged = bool(self.labdoo_on and dev and dev.get("labdoo_id"))
+        self.labdoo_view.setVisible(tagged)
+        self.labdoo_tag.setVisible(bool(dev) and not tagged)
         if dev is None:
             self.signature = None
             self._clear(self.info_layout)
@@ -1603,6 +1614,7 @@ class MainWindow(QMainWindow):
 
         self.detail = DetailPanel()
         self.detail.copied.connect(lambda t: self.statusBar().showMessage(_("Copied: {text}", text=t[:80]), 2500))
+        self.detail.tag_requested.connect(self.tag_on_labdoo)
 
         split = QSplitter()
         split.addWidget(left)
@@ -1723,21 +1735,41 @@ class MainWindow(QMainWindow):
         self.cfg.language = code
         QMessageBox.information(self, _("Language"), _("The language changes after a restart of the server."))
 
-    def get_extension(self):
-        """Open the Firefox extension of this server's release in Firefox,
-        which then offers to install it."""
-        url = extension_url()
+    @staticmethod
+    def _open_in_firefox(url):
+        """Open url in Firefox (the extension lives there), else in the
+        default browser. Returns True if Firefox was used."""
         ff = find_firefox()
         if ff:
             try:
                 # a second Firefox process on macOS only says "already running"
                 subprocess.Popen(["open", "-a", ff, url] if ff.endswith(".app") else [ff, url])
-                self.statusBar().showMessage(_("Opened the extension download in Firefox. Open the file there to install it."), 10000)
-                return
+                return True
             except OSError:
                 pass
         QDesktopServices.openUrl(QUrl(url))
-        self.statusBar().showMessage(_("Download the extension and open it in Firefox to install it."), 10000)
+        return False
+
+    def get_extension(self):
+        """Open the Firefox extension of this server's release in Firefox,
+        which then offers to install it."""
+        if self._open_in_firefox(extension_url()):
+            self.statusBar().showMessage(_("Opened the extension download in Firefox. Open the file there to install it."), 10000)
+        else:
+            self.statusBar().showMessage(_("Download the extension and open it in Firefox to install it."), 10000)
+
+    def tag_on_labdoo(self, serial):
+        """Open Create Dootronic; the extension fills the form with this
+        laptop when the page opens (after logging in, if needed)."""
+        try:
+            firefox.request_fill(self.cfg.db_path, serial)
+        except OSError as exc:
+            logging.warning("could not store the fill request: %s", exc)
+        self._open_in_firefox(DOOTRONIC_URL)
+        self.statusBar().showMessage(
+            _("Opened Create Dootronic. With the Firefox extension the form is filled in with {serial}, also after logging in.", serial=serial),
+            15000,
+        )
 
     # ---------------------------------------------------------- Labdoo
 
