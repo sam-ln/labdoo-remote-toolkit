@@ -13,6 +13,9 @@ import time
 
 from PySide6.QtCore import (
     QAbstractTableModel,
+    QPoint,
+    QRect,
+    QSize,
     QItemSelection,
     QItemSelectionModel,
     QModelIndex,
@@ -44,6 +47,7 @@ from PySide6.QtWidgets import (
     QApplication,
     QButtonGroup,
     QCheckBox,
+    QColorDialog,
     QComboBox,
     QDialog,
     QDialogButtonBox,
@@ -54,6 +58,7 @@ from PySide6.QtWidgets import (
     QHBoxLayout,
     QHeaderView,
     QLabel,
+    QLayout,
     QLineEdit,
     QListWidget,
     QListWidgetItem,
@@ -95,9 +100,11 @@ COLUMNS = [
     ("labdoo_status", "Labdoo status"),
     ("model", "Model"),
     ("serial", "Serial"),
+    ("markers", "Markers"),
     ("status", "Status"),
 ]
-COLUMN_WIDTHS = {"labdoo_id": 75, "labdoo_status": 85, "model": 190, "serial": 125}
+COLUMN_WIDTHS = {"labdoo_id": 75, "labdoo_status": 85, "model": 190, "serial": 125, "markers": 70}
+MARKERS_COL = [k for k, _l in COLUMNS].index("markers")
 STATUS_COL = [k for k, _l in COLUMNS].index("status")
 
 GREEN = QColor("#2e7d32")
@@ -139,6 +146,376 @@ def dot_icon(color, size=10):
     return QIcon(pm)
 
 
+# ---------------------------------------------------------------- markers
+
+# The user's own markers for laptops ("Waiting for pickup", ...), only in the
+# local database. Called markers, not tags: "tag" means registering a
+# dootronic on labdoo.org.
+MARKER_COLORS = [
+    "#f4a6a6",  # rose
+    "#f9c48d",  # apricot
+    "#f7e07e",  # butter
+    "#b9e4a0",  # mint
+    "#9fdcc8",  # aqua
+    "#a7c7f2",  # sky
+    "#c3b4f0",  # lavender
+    "#f2b3dc",  # pink
+    "#d9c3a5",  # sand
+    "#c9ced6",  # grey
+]
+
+
+def example_markers():
+    """Created once in a new database, in the language of that moment."""
+    return [
+        (_("Waiting for pickup"), MARKER_COLORS[1]),
+        (_("Needs power adapter"), MARKER_COLORS[5]),
+        (_("Needs replacement battery"), MARKER_COLORS[0]),
+    ]
+
+
+def marker_dot(painter, x, y, size, color):
+    """A pastel dot with a darker ring, so it shows on white rows too."""
+    c = QColor(color)
+    painter.save()
+    painter.setRenderHint(QPainter.Antialiasing)
+    painter.setBrush(c)
+    painter.setPen(c.darker(150))
+    painter.drawEllipse(QRect(x, y, size - 1, size - 1))
+    painter.restore()
+
+
+def check_icon(size=12):
+    """The tick on a set marker (its dot would vanish in the chip colour)."""
+    pm = QPixmap(size, size)
+    pm.fill(Qt.transparent)
+    p = QPainter(pm)
+    p.setRenderHint(QPainter.Antialiasing)
+    pen = p.pen()
+    pen.setColor(QColor("#222222"))
+    pen.setWidthF(size / 6)
+    pen.setCapStyle(Qt.RoundCap)
+    pen.setJoinStyle(Qt.RoundJoin)
+    p.setPen(pen)
+    p.drawPolyline([QPoint(int(size * 0.15), int(size * 0.55)), QPoint(int(size * 0.42), int(size * 0.8)), QPoint(int(size * 0.88), int(size * 0.22))])
+    p.end()
+    return QIcon(pm)
+
+
+def marker_icon(color, size=12):
+    pm = QPixmap(size, size)
+    pm.fill(Qt.transparent)
+    p = QPainter(pm)
+    marker_dot(p, 0, 0, size, color)
+    p.end()
+    return QIcon(pm)
+
+
+class MarkerDelegate(QStyledItemDelegate):
+    """The markers column: one coloured dot per marker."""
+
+    SIZE = 11
+    GAP = 3
+
+    def __init__(self, view, proxy, model):
+        super().__init__(view)
+        self.proxy = proxy
+        self.model = model
+
+    def paint(self, painter, option, index):
+        super().paint(painter, option, index)
+        row = self.model.row_for(self.proxy.mapToSource(index).row())
+        if not row:
+            return
+        r = option.rect
+        x = r.x() + 5
+        y = r.y() + (r.height() - self.SIZE) // 2
+        painter.save()
+        painter.setClipRect(r)
+        for i in row["markers"]:
+            marker_dot(painter, x, y, self.SIZE, self.model.markers[i]["color"])
+            x += self.SIZE + self.GAP
+        painter.restore()
+
+
+class DeviceProxy(QSortFilterProxyModel):
+    """Filters by text (any column and the marker names) and by marker."""
+
+    ALL = None
+    NONE = -1  # laptops without a marker
+
+    def __init__(self):
+        super().__init__()
+        self.text = ""
+        self.marker = self.ALL
+
+    def _refilter(self, change):
+        # Qt 6.10 replaced invalidateFilter() by begin/endFilterChange()
+        if hasattr(self, "beginFilterChange"):
+            self.beginFilterChange()
+            change()
+            self.endFilterChange()
+        else:
+            change()
+            self.invalidateFilter()
+
+    def set_text(self, text):
+        self._refilter(lambda: setattr(self, "text", text.strip().lower()))
+
+    def set_marker(self, marker):
+        self._refilter(lambda: setattr(self, "marker", marker))
+
+    def filterAcceptsRow(self, source_row, source_parent):
+        model = self.sourceModel()
+        row = model.row_for(source_row)
+        if row is None:
+            return False
+        if self.marker == self.NONE and row["markers"]:
+            return False
+        if self.marker not in (self.ALL, self.NONE) and self.marker not in row["markers"]:
+            return False
+        if not self.text:
+            return True
+        texts = [model.data(model.index(source_row, c), Qt.DisplayRole) for c in range(model.columnCount())]
+        texts += model.marker_names(source_row)
+        return any(self.text in str(t).lower() for t in texts if t)
+
+
+class FlowLayout(QLayout):
+    """Lays the widgets out in rows, wrapping like text."""
+
+    def __init__(self, parent=None, spacing=6):
+        super().__init__(parent)
+        self.items = []
+        self.setSpacing(spacing)
+        self.setContentsMargins(0, 0, 0, 0)
+
+    def addItem(self, item):
+        self.items.append(item)
+
+    def count(self):
+        return len(self.items)
+
+    def itemAt(self, i):
+        return self.items[i] if 0 <= i < len(self.items) else None
+
+    def takeAt(self, i):
+        return self.items.pop(i) if 0 <= i < len(self.items) else None
+
+    def hasHeightForWidth(self):
+        return True
+
+    def heightForWidth(self, width):
+        return self._layout(QRect(0, 0, width, 0), True)
+
+    def setGeometry(self, rect):
+        super().setGeometry(rect)
+        self._layout(rect, False)
+
+    def sizeHint(self):
+        return self.minimumSize()
+
+    def minimumSize(self):
+        size = QSize()
+        for item in self.items:
+            size = size.expandedTo(item.minimumSize())
+        m = self.contentsMargins()
+        return size + QSize(m.left() + m.right(), m.top() + m.bottom())
+
+    def _layout(self, rect, test):
+        x, y, line = rect.x(), rect.y(), 0
+        sp = self.spacing()
+        for item in self.items:
+            hint = item.sizeHint()
+            if x + hint.width() > rect.right() + 1 and line > 0:
+                x = rect.x()
+                y += line + sp
+                line = 0
+            if not test:
+                item.setGeometry(QRect(QPoint(x, y), hint))
+            x += hint.width() + sp
+            line = max(line, hint.height())
+        return y + line - rect.y()
+
+
+def marker_chip_style(color):
+    c = QColor(color)
+    return (
+        "QToolButton { border: 1px solid palette(mid); border-radius: 11px; padding: 3px 10px; }"
+        f"QToolButton:checked {{ background: {c.name()}; border-color: {c.darker(150).name()}; color: #222; }}"
+    )
+
+
+class MarkerEditDialog(QDialog):
+    """Name and colour of a marker: one of the pastel colours or any other."""
+
+    def __init__(self, parent, existing_names, name="", color=None, title=None):
+        super().__init__(parent)
+        self.setWindowTitle(title or _("New marker"))
+        self.existing = {n.strip().lower() for n in existing_names}
+        self.color = color or MARKER_COLORS[0]
+        lay = QVBoxLayout(self)
+        form = QFormLayout()
+        self.name = QLineEdit(name)
+        self.name.setPlaceholderText(_("e.g. Waiting for pickup"))
+        self.name.setMaxLength(60)
+        form.addRow(_("Name:"), self.name)
+        swatches = QWidget()
+        sl = QHBoxLayout(swatches)
+        sl.setContentsMargins(0, 0, 0, 0)
+        sl.setSpacing(4)
+        self.group = QButtonGroup(self)
+        self.group.setExclusive(True)
+        for c in MARKER_COLORS:
+            b = QToolButton()
+            b.setCheckable(True)
+            b.setFixedSize(26, 26)
+            b.setStyleSheet(
+                f"QToolButton {{ background: {c}; border: 1px solid {QColor(c).darker(150).name()}; border-radius: 13px; }}"
+                "QToolButton:checked { border: 3px solid palette(text); }"
+            )
+            b.setToolTip(c)
+            b.clicked.connect(lambda _checked=False, col=c: self._set_color(col))
+            self.group.addButton(b)
+            sl.addWidget(b)
+        self.custom = QToolButton()
+        self.custom.setText(_("Other…"))
+        self.custom.setCheckable(True)
+        self.custom.clicked.connect(self._pick)
+        self.group.addButton(self.custom)
+        sl.addWidget(self.custom)
+        sl.addStretch(1)
+        form.addRow(_("Colour:"), swatches)
+        lay.addLayout(form)
+        self.error = QLabel()
+        self.error.setStyleSheet("color: #c62828")
+        lay.addWidget(self.error)
+        self.buttons = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel)
+        self.buttons.button(QDialogButtonBox.Cancel).setText(_("Cancel"))
+        self.buttons.accepted.connect(self.accept)
+        self.buttons.rejected.connect(self.reject)
+        lay.addWidget(self.buttons)
+        self.name.textChanged.connect(self._check)
+        self._set_color(self.color)
+        self._check()
+
+    def _set_color(self, color):
+        self.color = QColor(color).name()
+        for b, c in zip(self.group.buttons(), MARKER_COLORS):
+            if c == self.color:
+                b.setChecked(True)
+                break
+        else:
+            self.custom.setChecked(True)
+        self.custom.setIcon(marker_icon(self.color, 14) if self.color not in MARKER_COLORS else QIcon())
+
+    def _pick(self):
+        c = QColorDialog.getColor(QColor(self.color), self, _("Marker colour"))
+        self._set_color(c.name() if c.isValid() else self.color)
+
+    def _check(self):
+        name = self.value()[0]
+        taken = name.lower() in self.existing
+        self.error.setText(_("A marker with this name exists already.") if taken else "")
+        self.buttons.button(QDialogButtonBox.Ok).setEnabled(bool(name) and not taken)
+
+    def value(self):
+        return self.name.text().strip(), self.color
+
+
+class MarkersDialog(QDialog):
+    """Create, edit and delete markers."""
+
+    def __init__(self, parent, db, changed):
+        super().__init__(parent)
+        self.db = db
+        self.changed = changed  # called after every change
+        self.setWindowTitle(_("Manage markers"))
+        self.resize(420, 360)
+        lay = QVBoxLayout(self)
+        hint = QLabel(_("Your own markers for laptops, e.g. what is still missing. They are only stored on this computer."))
+        hint.setWordWrap(True)
+        lay.addWidget(hint)
+        self.list = QListWidget()
+        self.list.itemDoubleClicked.connect(lambda _item: self.edit())
+        self.list.currentRowChanged.connect(self._update_buttons)
+        lay.addWidget(self.list, 1)
+        row = QHBoxLayout()
+        self.btn_new = QPushButton(_("New…"))
+        self.btn_edit = QPushButton(_("Edit…"))
+        self.btn_delete = QPushButton(_("Delete"))
+        self.btn_new.clicked.connect(self.new)
+        self.btn_edit.clicked.connect(self.edit)
+        self.btn_delete.clicked.connect(self.delete)
+        for b in (self.btn_new, self.btn_edit, self.btn_delete):
+            row.addWidget(b)
+        row.addStretch(1)
+        close = QPushButton(_("Close"))
+        close.clicked.connect(self.accept)
+        row.addWidget(close)
+        lay.addLayout(row)
+        self.refresh()
+
+    def refresh(self, select=None):
+        self.markers = self.db.markers()
+        self.list.clear()
+        for m in self.markers:
+            item = QListWidgetItem(marker_icon(m["color"], 14), m["name"])
+            item.setData(Qt.UserRole, m["id"])
+            self.list.addItem(item)
+            if m["id"] == select:
+                self.list.setCurrentItem(item)
+        self._update_buttons()
+
+    def _current(self):
+        item = self.list.currentItem()
+        mid = item.data(Qt.UserRole) if item else None
+        return next((m for m in self.markers if m["id"] == mid), None)
+
+    def _update_buttons(self, *_):
+        on = self._current() is not None
+        self.btn_edit.setEnabled(on)
+        self.btn_delete.setEnabled(on)
+
+    def new(self):
+        dlg = MarkerEditDialog(self, [m["name"] for m in self.markers], color=next_marker_color(self.markers))
+        if dlg.exec() == QDialog.Accepted:
+            mid = self.db.add_marker(*dlg.value())
+            self.refresh(mid)
+            self.changed()
+
+    def edit(self):
+        m = self._current()
+        if not m:
+            return
+        others = [x["name"] for x in self.markers if x["id"] != m["id"]]
+        dlg = MarkerEditDialog(self, others, m["name"], m["color"], title=_("Edit marker"))
+        if dlg.exec() == QDialog.Accepted:
+            self.db.update_marker(m["id"], *dlg.value())
+            self.refresh(m["id"])
+            self.changed()
+
+    def delete(self):
+        m = self._current()
+        if not m:
+            return
+        n = self.db.marker_count(m["id"])
+        text = _("Delete the marker “{name}”?", name=m["name"])
+        if n:
+            text += "\n\n" + _("It is removed from {n} laptop(s).", n=n)
+        if QMessageBox.question(self, _("Delete marker"), text, QMessageBox.Yes | QMessageBox.No, QMessageBox.No) != QMessageBox.Yes:
+            return
+        self.db.delete_marker(m["id"])
+        self.refresh()
+        self.changed()
+
+
+def next_marker_color(markers):
+    """The first pastel colour not used yet."""
+    used = {m["color"] for m in markers}
+    return next((c for c in MARKER_COLORS if c not in used), MARKER_COLORS[len(markers) % len(MARKER_COLORS)])
+
+
 class Bridge(QObject):
     """Carries backend events (from its thread) into the GUI thread."""
 
@@ -157,10 +534,12 @@ class DeviceModel(QAbstractTableModel):
         self.db = db
         self.backend = backend
         self.rows = []
+        self.markers = {}  # id -> {"id", "name", "color"}
         self.icons = {True: dot_icon(GREEN), False: dot_icon(GREY)}
 
     def reload(self):
         self.beginResetModel()
+        self.markers = {m["id"]: m for m in self.db.markers()}
         online = self.backend.online()
         self.rows = []
         for d in self.db.all():
@@ -168,6 +547,7 @@ class DeviceModel(QAbstractTableModel):
                 d, d["serial"] in online, self.backend.progress.get(d["serial"]), getattr(self.backend, "eta", {}).get(d["serial"])
             )
             s["problems"] = present.problems(d)
+            s["markers"] = [i for i in d.get("markers") or [] if i in self.markers]
             self.rows.append(s)
         self.endResetModel()
 
@@ -187,6 +567,13 @@ class DeviceModel(QAbstractTableModel):
             return None
         row = self.rows[index.row()]
         key = COLUMNS[index.column()][0]
+        if key == "markers":
+            names = [self.markers[i]["name"] for i in row["markers"]]
+            if role == Qt.UserRole:
+                return "; ".join(names) or "\uffff"  # laptops without markers last
+            if role == Qt.ToolTipRole:
+                return "\n".join(names) or None
+            return None  # drawn by MarkerDelegate
         if role == Qt.DisplayRole:
             return row[key]
         if role == Qt.UserRole:
@@ -222,6 +609,9 @@ class DeviceModel(QAbstractTableModel):
 
     def serial_at(self, row):
         return self.rows[row]["serial"] if 0 <= row < len(self.rows) else None
+
+    def marker_names(self, row):
+        return [self.markers[i]["name"] for i in self.rows[row]["markers"]]
 
     def row_for(self, row):
         return self.rows[row] if 0 <= row < len(self.rows) else None
@@ -434,6 +824,8 @@ class DetailPanel(QWidget):
     notes_changed = Signal(str, str)  # serial, text
     play_sound = Signal(str)  # serial
     speaker_result = Signal(str, str)  # serial, "ok" or "fail"
+    markers_set = Signal(str, list)  # serial, marker ids
+    new_marker = Signal(str)  # serial: create a marker and set it on this laptop
 
     def __init__(self):
         super().__init__()
@@ -465,6 +857,14 @@ class DetailPanel(QWidget):
         btns.addWidget(self.labdoo_tag)
         btns.addStretch(1)
         outer.addLayout(btns)
+
+        # the user's own markers: click to set or remove
+        self.marker_box = QWidget()
+        self.marker_flow = FlowLayout(self.marker_box, spacing=5)
+        self.marker_box.hide()
+        outer.addWidget(self.marker_box)
+        self.marker_defs = []
+        self.marker_sig = None
 
         self.wipe_box = QWidget()
         wl = QVBoxLayout(self.wipe_box)
@@ -641,9 +1041,58 @@ class DetailPanel(QWidget):
         w.copied.connect(self.copied)
         return w
 
+    def set_marker_defs(self, markers):
+        self.marker_defs = markers
+        self._show_markers(self.dev)
+
+    def _show_markers(self, dev):
+        if dev is None:
+            self.marker_box.hide()
+            self.marker_sig = None
+            return
+        sig = json.dumps([dev["serial"], dev.get("markers"), self.marker_defs])
+        self.marker_box.show()
+        if sig == self.marker_sig:
+            return
+        self.marker_sig = sig
+        while self.marker_flow.count():
+            w = self.marker_flow.takeAt(0).widget()
+            if w:
+                w.deleteLater()
+        have = set(dev.get("markers") or [])
+        serial = dev["serial"]
+        self.marker_buttons = []
+        for m in self.marker_defs:
+            b = QToolButton()
+            b.setText(m["name"])
+            b.setToolButtonStyle(Qt.ToolButtonTextBesideIcon)
+            b.setCheckable(True)
+            b.setChecked(m["id"] in have)
+            dot, tick = marker_icon(m["color"], 12), check_icon(12)
+            b.setIcon(tick if b.isChecked() else dot)
+            b.toggled.connect(lambda on, b=b, dot=dot, tick=tick: b.setIcon(tick if on else dot))
+            b.setStyleSheet(marker_chip_style(m["color"]))
+            b.setToolTip(_("Click to set or remove this marker"))
+            b.setProperty("marker_id", m["id"])
+            b.toggled.connect(lambda _on, s=serial: self._markers_toggled(s))
+            self.marker_flow.addWidget(b)
+            self.marker_buttons.append(b)
+        add = QToolButton()
+        add.setText(_("New marker…"))
+        add.setAutoRaise(True)
+        add.setToolTip(_("Create a marker and set it on this laptop. Edit all markers under Markers → Manage markers…"))
+        add.clicked.connect(lambda: self.new_marker.emit(serial))
+        self.marker_flow.addWidget(add)
+        self.marker_box.updateGeometry()
+
+    def _markers_toggled(self, serial):
+        ids = [b.property("marker_id") for b in self.marker_buttons if b.isChecked()]
+        self.markers_set.emit(serial, ids)
+
     def show_device(self, dev, online, progress=None, eta=None):
         self.dev = dev
         self.online = online
+        self._show_markers(dev)
         # tagged: view its page (only with Labdoo data on); not yet: tag it
         tagged = bool(dev and dev.get("labdoo_id"))
         self.labdoo_view.setVisible(tagged and self.labdoo_on)
@@ -2098,11 +2547,13 @@ class MainWindow(QMainWindow):
         self.resize(1400, 820)
 
         self.model = DeviceModel(db, backend)
-        self.proxy = QSortFilterProxyModel()
+        try:
+            db.seed_markers(example_markers())
+        except Exception as exc:  # the list works without them
+            log.warning("could not create the example markers: %s", exc)
+        self.proxy = DeviceProxy()
         self.proxy.setSourceModel(self.model)
         self.proxy.setSortRole(Qt.UserRole)
-        self.proxy.setFilterCaseSensitivity(Qt.CaseInsensitive)
-        self.proxy.setFilterKeyColumn(-1)
 
         self.table = QTableView()
         self.table.setModel(self.proxy)
@@ -2115,22 +2566,28 @@ class MainWindow(QMainWindow):
         self.table.setAlternatingRowColors(True)
         self.table.setEditTriggers(QAbstractItemView.NoEditTriggers)
         self.table.setItemDelegateForColumn(STATUS_COL, StatusDelegate(self.table, self.proxy, self.model))
+        self.table.setItemDelegateForColumn(MARKERS_COL, MarkerDelegate(self.table, self.proxy, self.model))
         h = self.table.horizontalHeader()
         h.setSectionResizeMode(QHeaderView.Interactive)
         h.setStretchLastSection(True)
         for col, (key, _l) in enumerate(COLUMNS):
             if key in COLUMN_WIDTHS:
-                h.resizeSection(col, COLUMN_WIDTHS[key])
+                # at least as wide as the (translated) header
+                h.resizeSection(col, max(COLUMN_WIDTHS[key], h.sectionSizeFromContents(col).width() + 8))
 
         self.filter = QLineEdit()
         self.filter.setPlaceholderText(_("Filter (serial, model, status ...)"))
-        self.filter.textChanged.connect(self.proxy.setFilterFixedString)
+        self.filter.textChanged.connect(self.proxy.set_text)
+        self.marker_filter = QComboBox()
+        self.marker_filter.setToolTip(_("Show only laptops with this marker"))
+        self.marker_filter.currentIndexChanged.connect(lambda _i: self.proxy.set_marker(self.marker_filter.currentData()))
 
         left = QWidget()
         ll = QVBoxLayout(left)
         ll.setContentsMargins(0, 0, 0, 0)
         top = QHBoxLayout()
         top.addWidget(self.filter, 1)
+        top.addWidget(self.marker_filter)
         self.btn_labdoo_update = QPushButton(_("Update Labdoo data"))
         self.btn_labdoo_update.setToolTip(_("Load the list of dootronics from labdoo.org and fill in the IDs by serial number"))
         self.btn_labdoo_update.clicked.connect(self.update_labdoo)
@@ -2173,6 +2630,8 @@ class MainWindow(QMainWindow):
         self.detail.notes_changed.connect(self.save_notes)
         self.detail.play_sound.connect(self.play_sound)
         self.detail.speaker_result.connect(self.set_speaker_result)
+        self.detail.markers_set.connect(self.set_device_markers)
+        self.detail.new_marker.connect(self.new_marker_for)
 
         split = QSplitter()
         split.addWidget(left)
@@ -2287,6 +2746,11 @@ class MainWindow(QMainWindow):
         self.act_labdoo_online.setChecked(bool(getattr(self.cfg, "labdoo_online", False)))
         self.act_labdoo_online.toggled.connect(self.set_labdoo_online)
         st.addAction(self.act_labdoo_online)
+        mk = self.menuBar().addMenu(_("&Markers"))
+        a = QAction(_("Manage markers…"), self)
+        a.triggered.connect(self.manage_markers)
+        mk.addAction(a)
+        self.menuBar().insertMenu(st.menuAction(), mk)  # before Settings
         self.act_confirm_delete = QAction(_("Ask before deleting records"), self, checkable=True)
         self.act_confirm_delete.setChecked(bool(getattr(self.cfg, "confirm_delete", True)))
         self.act_confirm_delete.toggled.connect(self.set_confirm_delete)
@@ -2564,6 +3028,7 @@ class MainWindow(QMainWindow):
         selected = set(self.selected_serials())
         current = self.current
         self.model.reload()
+        self._markers_loaded()
         sel = self.table.selectionModel()
         sel.blockSignals(True)
         self.table.clearSelection()
@@ -2791,6 +3256,50 @@ class MainWindow(QMainWindow):
         if serial == self.current:
             self.show_detail(serial, keep_log=True)
 
+    # ---------------------------------------------------------- markers
+
+    def _markers_loaded(self):
+        """Marker list changed or reloaded: filter box and details follow."""
+        markers = list(self.model.markers.values())
+        sig = json.dumps(markers)
+        if sig == getattr(self, "_marker_sig", None):
+            return
+        self._marker_sig = sig
+        keep = self.marker_filter.currentData()
+        self.marker_filter.blockSignals(True)
+        self.marker_filter.clear()
+        self.marker_filter.addItem(_("All markers"), DeviceProxy.ALL)
+        for m in markers:
+            self.marker_filter.addItem(marker_icon(m["color"], 12), m["name"], m["id"])
+        self.marker_filter.addItem(_("Without marker"), DeviceProxy.NONE)
+        i = self.marker_filter.findData(keep)
+        self.marker_filter.setCurrentIndex(i if i >= 0 else 0)
+        self.marker_filter.blockSignals(False)
+        self.proxy.set_marker(self.marker_filter.currentData())
+        self.detail.set_marker_defs(markers)
+
+    def set_device_markers(self, serial, ids):
+        try:
+            self.db.set_device_markers(serial, ids)
+        except Exception as exc:
+            self.statusBar().showMessage(_("Could not save the markers: {error}", error=str(exc)), 10000)
+            return
+        self.reload()
+
+    def new_marker_for(self, serial):
+        markers = self.db.markers()
+        dlg = MarkerEditDialog(self, [m["name"] for m in markers], color=next_marker_color(markers))
+        if dlg.exec() != QDialog.Accepted:
+            return
+        mid = self.db.add_marker(*dlg.value())
+        dev = self.db.get(serial)
+        if dev is not None:
+            self.db.set_device_markers(serial, (dev.get("markers") or []) + [mid])
+        self.reload()
+
+    def manage_markers(self):
+        MarkersDialog(self, self.db, self.reload).exec()
+
     def save_notes(self, serial, text):
         try:
             self.db.set_notes(serial, text)
@@ -2824,8 +3333,9 @@ class MainWindow(QMainWindow):
             with open(path, "w", newline="", encoding="utf-8-sig") as f:
                 w = csv.DictWriter(f, fieldnames=present.CSV_COLUMNS, delimiter=";", extrasaction="ignore")
                 w.writeheader()
+                names = {m["id"]: m["name"] for m in self.db.markers()}
                 for d in self.db.all():
-                    w.writerow(present.csv_row(d))
+                    w.writerow(present.csv_row(d, names))
         except OSError as exc:
             QMessageBox.warning(self, _("Export CSV"), _("Could not write {path}:", path=path) + f"\n{exc}")
             return

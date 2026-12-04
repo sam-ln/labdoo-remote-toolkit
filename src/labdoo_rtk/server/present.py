@@ -1032,11 +1032,13 @@ CSV_COLUMNS = [
     "labdoo_id",
     "labdoo_status",
     "notes",
+    "markers",
 ]
 
 
 @_safe(lambda dev, *a, **k: {"serial": dev["serial"]})
-def csv_row(dev):
+def csv_row(dev, marker_names=None):
+    """marker_names: {marker id: name} for the markers column."""
     r = dev.get("report") or {}
     system = r.get("system") or {}
     cpu = r.get("cpu") or {}
@@ -1077,4 +1079,5 @@ def csv_row(dev):
         "labdoo_id": dev.get("labdoo_id") or "",
         "labdoo_status": dev.get("labdoo_status") or "",
         "notes": dev.get("notes") or "",
+        "markers": "; ".join((marker_names or {})[i] for i in dev.get("markers") or [] if i in (marker_names or {})),
     }

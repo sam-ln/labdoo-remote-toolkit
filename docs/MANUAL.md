@@ -98,6 +98,21 @@ Each laptop appears with its serial number, model and status. The dot in the sta
 
 Select several laptops with Ctrl or Shift to send a command to all of them.
 
+### Markers
+
+![Markers in the list and in the details](manual/markers.png)
+
+Markers are your own notes on the state of a laptop, for example "Waiting for pickup", "Needs power adapter" or "Needs replacement battery". They are only stored on this computer and never sent to labdoo.org.
+
+- **Set:** select a laptop and click a marker above the tabs. A set marker is filled with its colour and has a tick; click it again to remove it.
+- **List:** the **Markers** column shows one coloured dot per marker; hover it to see the names. Click the header to sort by markers.
+- **Filter:** the box next to the filter field shows only the laptops with one marker, or those **Without marker**. The filter field also finds marker names.
+- **New marker…** in the details creates a marker and sets it on the selected laptop.
+- **Markers → Manage markers…** creates, edits (name and colour) and deletes markers. Deleting a marker removes it from all laptops.
+- **Colour:** one of ten pastel colours or **Other…** for any colour.
+
+A new list starts with three example markers in the language the server had at that moment; rename or delete them as you like. The CSV export has a column with the marker names.
+
 ### Information
 
 The Information tab shows the device and its hardware. Rows with an arrow open on click: the model's product number and BIOS, CPU name and threads, each RAM module, battery details, each drive, and, while the laptop is connected, its IP address and client version under **Status**. Hover any value and click **Copy** to copy it; **Copy all** copies everything as text, **Copy JSON** the raw data.
