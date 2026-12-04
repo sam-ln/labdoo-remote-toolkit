@@ -9,12 +9,13 @@ A tool for Labdoo volunteers to check, wipe and register many donated laptops at
 - **Server** (`src/labdoo_rtk/server/`, PySide6): runs on the volunteer's computer (Windows, macOS, Linux). Lists the laptops with hardware and test results, wipes their drives remotely, prepares the USB stick (flash the Labtix ISO, write the client config), exports CSV.
 - **Client** (`src/labdoo_rtk/client/`): headless, Linux only, runs on the laptops from a Labtix (antiX) live USB that loads to RAM. Joins Wi-Fi (connman), finds the server, sends reports, runs checks (drives/SMART, battery, Wi-Fi, Bluetooth, stress test) and wipes on command. Its log window on the laptop shows progress.
 - **Firefox extension** (`extension/`): fills the "Create Dootronic" form on platform.labdoo.org with a laptop's data, read from the server's database through a native messaging helper (`labdoo_rtk`, `server/firefox.py`, bundled into the server binary).
+  Photo with phone: the native helper runs a small web server (`server/photo.py`, stdlib `http.server` + `segno` for the QR code) while the extension's persistent background page holds `connectNative`; random token in the path, pictures in memory only, sent to the extension in base64 parts (1 MB message limit), stops on Stop, tab close or 30 min idle. `extension/photo.js` puts the file into `files[field_picture_und_0]` and fires mousedown on Drupal's upload button. Create and edit page (`/node/N/edit`, same form id).
 - **Labtix ISO** (`packaging/labtix/build-iso.sh`): Labtix plus the client, bluez, nvme-cli, Atheros firmware, an empty config slot and a boot entry that loads to RAM.
 
 ## Layout
 
 - `src/labdoo_rtk/common/`: protocol, discovery (mDNS + UDP beacon), config slot in the ISO, formatting, battery evaluation.
-- `src/labdoo_rtk/server/`: `gui.py` (window, USB dialog, intro), `backend.py` (WebSocket server), `db.py` (SQLite, WAL), `present.py` (texts for list/details/CSV), `flash.py` (USB disks, flashing, Ventoy), `stick.py` (find sticks/ISOs, write config), `firefox.py` (helper + registration), `i18n.py` / `i18n_de.py`, `config.py`.
+- `src/labdoo_rtk/server/`: `gui.py` (window, USB dialog, intro), `backend.py` (WebSocket server), `db.py` (SQLite, WAL), `present.py` (texts for list/details/CSV), `flash.py` (USB disks, flashing, Ventoy), `stick.py` (find sticks/ISOs, write config), `firefox.py` (helper + registration), `photo.py` (phone photo web server), `i18n.py` / `i18n_de.py`, `config.py`.
 - `src/labdoo_rtk/client/`: `main.py`, `collectors/`, `shred.py`, `wifi.py` (incl. Broadcom `wl` build via DKMS).
 - `tests/`: pytest; `tests/windows/raw_stick_check.py` and `tests/macos/stick_check.py` run in CI on real OSes.
 - `docs/`: `MANUAL.md` (user manual with pictures), `ADVANCED.md` (install on antiX, from source, ISO, releases), screenshot scripts with mock data (`mock_server.py`, `*_screenshot.py/js`).

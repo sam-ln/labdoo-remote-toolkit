@@ -1,3 +1,4 @@
+import base64
 import copy
 import io
 import json
@@ -190,3 +191,100 @@ def test_personal_notes_stay_local(tmp_path):
     assert "SECRET-NOTE" not in json.dumps(firefox.handle({"cmd": "list"}, db.path))
     firefox.request_fill(db.path, "PF0ABCDE")
     assert "SECRET-NOTE" not in json.dumps(firefox.handle({"cmd": "take_fill"}, db.path))
+
+
+JPEG = b"\xff\xd8\xff\xe0" + b"x" * 2000
+
+
+def _host_messages(buf):
+    import struct as _struct
+
+    out, data = [], buf.getvalue()
+    while data:
+        (n,) = _struct.unpack("=I", data[:4])
+        out.append(json.loads(data[4 : 4 + n]))
+        data = data[4 + n :]
+    return out
+
+
+def test_photo_server_page_and_upload(monkeypatch):
+    import io
+    import urllib.error
+    import urllib.request
+
+    from labdoo_rtk.server import photo
+
+    monkeypatch.setattr(firefox, "PHOTO_PART_CHARS", 1000)  # several parts
+    out = io.BytesIO()
+    factory = lambda on_photo, on_idle: photo.PhotoServer(on_photo, on_idle, port=0, addresses=["127.0.0.1"])  # noqa: E731
+    host = firefox.Host(out, "missing.sqlite3", photo_server=factory)
+    target = {"model": "Lenovo ThinkPad <X1>", "serial": "PF0ABCDE"}
+    r = host.handle({"cmd": "photo_start", "target": target, "lang": "en", "re": 7})
+    assert r["ok"] and r["re"] == 7 and r["qr"][0].startswith("data:image/svg+xml")
+    url = r["urls"][0]
+    assert url.startswith("http://127.0.0.1:") and url.endswith("/")
+    try:
+        page = urllib.request.urlopen(url, timeout=5).read().decode()
+        assert "Lenovo ThinkPad &lt;X1&gt;" in page and "PF0ABCDE" in page and 'capture="environment"' in page
+        # without the token: nothing
+        base = url.rsplit("/", 2)[0]
+        try:
+            urllib.request.urlopen(base + "/wrong/", timeout=5)
+            raise AssertionError("served without the token")
+        except urllib.error.HTTPError as e:
+            assert e.code == 404
+
+        def post(data):
+            req = urllib.request.Request(url + "upload", data=data, headers={"Content-Type": "image/jpeg"})
+            try:
+                with urllib.request.urlopen(req, timeout=5) as resp:
+                    return resp.status, json.loads(resp.read())
+            except urllib.error.HTTPError as e:
+                return e.code, json.loads(e.read())
+
+        assert post(b"GIF89a....") == (415, {"ok": False, "error": "Only JPEG or PNG pictures"})
+        assert post(JPEG) == (200, {"ok": True})
+        events = [m for m in _host_messages(out) if m.get("event") == "photo"]
+        assert len(events) == 3 and {e["parts"] for e in events} == {3}
+        data = "".join(e["data"] for e in sorted(events, key=lambda e: e["part"]))
+        assert base64.b64decode(data) == JPEG and events[0]["mime"] == "image/jpeg"
+        assert events[0]["target"] == target
+
+        # the extension reports back; the phone page sees it
+        host.handle({"cmd": "photo_result", "ok": True})
+        info = json.loads(urllib.request.urlopen(url + "info", timeout=5).read())
+        assert info["result"]["ok"] is True and info["count"] == 1 and info["target"]["serial"] == "PF0ABCDE"
+        # another laptop in the form: same server, new target
+        r2 = host.handle({"cmd": "photo_start", "target": {"model": "Dell"}})
+        assert r2["urls"] == r["urls"]
+        assert json.loads(urllib.request.urlopen(url + "info", timeout=5).read())["target"] == {"model": "Dell"}
+    finally:
+        assert host.handle({"cmd": "photo_stop"})["ok"]
+    try:
+        urllib.request.urlopen(url, timeout=2)
+        raise AssertionError("still running")
+    except (urllib.error.URLError, ConnectionError):
+        pass
+
+
+def test_photo_server_stops_when_idle():
+    from labdoo_rtk.server import photo
+
+    stopped = []
+    s = photo.PhotoServer(lambda *a: None, lambda: stopped.append(1), port=0, idle_seconds=0.2,
+                          addresses=["127.0.0.1"], check_seconds=0.05)
+    s.start({})
+    import time as _time
+
+    deadline = _time.monotonic() + 5
+    while not stopped and _time.monotonic() < deadline:
+        _time.sleep(0.2)
+    assert stopped and not s.running()
+
+
+def test_photo_image_type():
+    from labdoo_rtk.server import photo
+
+    assert photo.image_type(JPEG) == "image/jpeg"
+    assert photo.image_type(b"\x89PNG\r\n\x1a\nxxxx") == "image/png"
+    assert photo.image_type(b"<html>") is None

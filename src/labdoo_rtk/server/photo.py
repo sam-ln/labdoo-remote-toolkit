@@ -1,0 +1,349 @@
+"""Photos from a phone: a small web server in the local network.
+
+The Firefox helper starts it when the extension asks ("Take a photo with
+my phone"). The phone opens the page through a QR code, takes or picks a
+picture and uploads it; the helper hands it to the extension, which puts
+it into the image field of the Labdoo form. Pictures stay in memory,
+nothing is written to disk. The address holds a random token, so other
+devices in the network cannot send pictures without the QR code.
+
+Python's own http.server: no extra dependency to maintain.
+"""
+
+import html
+import json
+import secrets
+import threading
+import time
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+from ..common import discovery
+from .i18n import _, language
+
+PORT = 8770  # tried first; any free port otherwise
+MAX_BYTES = 20 * 1024 * 1024
+IDLE_SECONDS = 30 * 60  # stops when nothing happened for this long
+IMAGE_TYPES = {
+    b"\xff\xd8\xff": "image/jpeg",
+    b"\x89PNG\r\n\x1a\n": "image/png",
+}
+
+
+def image_type(data):
+    """MIME type of JPEG or PNG data, else None."""
+    for magic, mime in IMAGE_TYPES.items():
+        if data.startswith(magic):
+            return mime
+    return None
+
+
+def qr_data_uri(url):
+    """The address as a QR code (SVG data URI)."""
+    import segno
+
+    return segno.make(url, error="m").svg_data_uri(scale=5, border=2)
+
+
+class PhotoServer:
+    """on_photo(data, mime, target) is called from a server thread for every
+    upload; target is the laptop dict given to start()/set_target()."""
+
+    def __init__(self, on_photo, on_idle=None, port=PORT, idle_seconds=IDLE_SECONDS, addresses=None, check_seconds=10):
+        self.on_photo = on_photo
+        self.on_idle = on_idle
+        self.port = port
+        self.idle_seconds = idle_seconds
+        self.check_seconds = check_seconds
+        self.addresses = addresses
+        self.token = secrets.token_urlsafe(9)
+        self.target = {}
+        self.result = None  # what happened to the last picture: {"ok": bool, "error": str, "time": ts}
+        self.count = 0
+        self.last_activity = time.monotonic()
+        self.httpd = None
+        self.lock = threading.Lock()
+        self._stop = threading.Event()
+
+    # ------------------------------------------------------------ control
+
+    def start(self, target=None):
+        if target is not None:
+            self.set_target(target)
+        handler = type("Handler", (_Handler,), {"photos": self})
+        try:
+            self.httpd = ThreadingHTTPServer(("0.0.0.0", self.port), handler)
+        except OSError:
+            self.httpd = ThreadingHTTPServer(("0.0.0.0", 0), handler)
+        self.httpd.daemon_threads = True
+        self.port = self.httpd.server_address[1]
+        threading.Thread(target=self.httpd.serve_forever, daemon=True).start()
+        threading.Thread(target=self._watch_idle, daemon=True).start()
+        return self.urls()
+
+    def stop(self):
+        self._stop.set()
+        if self.httpd is not None:
+            self.httpd.shutdown()
+            self.httpd.server_close()
+            self.httpd = None
+
+    def running(self):
+        return self.httpd is not None
+
+    def set_target(self, target):
+        with self.lock:
+            self.target = {k: str(v or "") for k, v in (target or {}).items() if k in ("model", "serial", "labdoo_id")}
+            self.result = None
+        self.touch()
+
+    def set_result(self, ok, error=""):
+        with self.lock:
+            self.result = {"ok": bool(ok), "error": str(error or ""), "time": time.time()}
+
+    def touch(self):
+        self.last_activity = time.monotonic()
+
+    def urls(self):
+        """Addresses of the page, the best first (the network with the default route)."""
+        addrs = self.addresses if self.addresses is not None else discovery.local_ipv4_addresses()
+        return [f"http://{a}:{self.port}/{self.token}/" for a in addrs] or [f"http://127.0.0.1:{self.port}/{self.token}/"]
+
+    def info(self):
+        with self.lock:
+            return {"target": dict(self.target), "count": self.count, "result": self.result}
+
+    def _watch_idle(self):
+        while not self._stop.wait(self.check_seconds):
+            if time.monotonic() - self.last_activity > self.idle_seconds:
+                self.stop()
+                if self.on_idle:
+                    self.on_idle()
+                return
+
+    # ------------------------------------------------------------ requests
+
+    def receive(self, data):
+        """An uploaded picture. Returns (status, answer dict)."""
+        mime = image_type(data)
+        if not mime:
+            return 415, {"ok": False, "error": _("Only JPEG or PNG pictures")}
+        with self.lock:
+            self.count += 1
+            self.result = None
+            target = dict(self.target)
+        self.touch()
+        self.on_photo(data, mime, target)
+        return 200, {"ok": True}
+
+
+class _Handler(BaseHTTPRequestHandler):
+    photos = None  # set per server
+    server_version = "LabdooRTK"
+    sys_version = ""
+
+    def log_message(self, *args):
+        pass  # stderr of the helper goes to the Firefox console
+
+    def _path(self):
+        """The part after the token, or None for a wrong token."""
+        parts = self.path.split("?", 1)[0].strip("/").split("/")
+        if not parts or not secrets.compare_digest(parts[0], self.photos.token):
+            return None
+        return "/".join(parts[1:])
+
+    def _send(self, status, body, ctype):
+        data = body.encode("utf-8") if isinstance(body, str) else body
+        self.send_response(status)
+        self.send_header("Content-Type", ctype)
+        self.send_header("Content-Length", str(len(data)))
+        self.send_header("Cache-Control", "no-store")
+        self.send_header("X-Content-Type-Options", "nosniff")
+        self.send_header("Referrer-Policy", "no-referrer")
+        self.end_headers()
+        self.wfile.write(data)
+
+    def _json(self, status, obj):
+        self._send(status, json.dumps(obj), "application/json")
+
+    def do_GET(self):
+        sub = self._path()
+        if sub is None:
+            return self._send(404, "Not found", "text/plain")
+        if sub == "":
+            self.photos.touch()
+            return self._send(200, page(self.photos.info()["target"]), "text/html; charset=utf-8")
+        if sub == "info":  # polled by an open page; does not keep the server running
+            return self._json(200, self.photos.info())
+        return self._send(404, "Not found", "text/plain")
+
+    def do_POST(self):
+        if self._path() != "upload":
+            return self._send(404, "Not found", "text/plain")
+        try:
+            n = int(self.headers.get("Content-Length") or 0)
+        except ValueError:
+            n = 0
+        if n <= 0:
+            return self._json(400, {"ok": False, "error": _("No picture received")})
+        if n > MAX_BYTES:
+            return self._json(413, {"ok": False, "error": _("The picture is too large")})
+        status, answer = self.photos.receive(self.rfile.read(n))
+        return self._json(status, answer)
+
+
+# ------------------------------------------------------------ the page
+
+
+def page(target):
+    texts = {
+        "photo_of": _("Photo of"),
+        "unknown": _("the laptop in the form on the computer"),
+        "take": _("Take photo"),
+        "choose": _("Choose picture"),
+        "upload": _("Upload"),
+        "sending": _("Sending…"),
+        "sent": _("Sent. Waiting for the form on the computer…"),
+        "placed": _("Done: the picture is in the form. Save the form on the computer."),
+        "failed": _("Could not put the picture into the form: {error}"),
+        "error": _("Upload failed: {error}"),
+        "gone": _("The web server on the computer has stopped."),
+        "serial": _("Serial number"),
+    }
+    model = target.get("model") or ""
+    serial = target.get("serial") or ""
+    return PAGE.format(
+        lang=language(),
+        title=html.escape(_("Laptop photo")),
+        photo_of=html.escape(texts["photo_of"]),
+        model=html.escape(model or texts["unknown"]),
+        serial=html.escape(f"{texts['serial']}: {serial}" if serial else ""),
+        take=html.escape(texts["take"]),
+        choose=html.escape(texts["choose"]),
+        upload=html.escape(texts["upload"]),
+        # JSON inside <script>: "<" escaped so no text can end the script
+        texts=json.dumps(texts).replace("<", "\\u003c"),
+    )
+
+
+PAGE = """<!doctype html>
+<html lang="{lang}">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{title}</title>
+<style>
+  :root {{ --accent: #f14e00; --fg: #222; --bg: #fff; --muted: #666; --line: #ddd; }}
+  @media (prefers-color-scheme: dark) {{ :root {{ --fg: #eee; --bg: #181818; --muted: #aaa; --line: #444; }} }}
+  body {{ margin: 0; font: 16px/1.4 system-ui, sans-serif; color: var(--fg); background: var(--bg); }}
+  main {{ max-width: 560px; margin: 0 auto; padding: 16px; }}
+  header {{ font-weight: 600; color: var(--accent); margin-bottom: 12px; }}
+  .muted {{ color: var(--muted); font-size: 14px; }}
+  h1 {{ font-size: 22px; margin: 2px 0 2px; overflow-wrap: anywhere; }}
+  .buttons {{ display: flex; gap: 10px; margin: 18px 0 12px; }}
+  .buttons label, button {{ flex: 1; text-align: center; padding: 14px 8px; border-radius: 8px; font: inherit; font-weight: 600;
+    border: 2px solid var(--accent); background: var(--bg); color: var(--accent); cursor: pointer; }}
+  button {{ width: 100%; background: var(--accent); color: #fff; }}
+  button:disabled {{ opacity: .4; }}
+  input[type=file] {{ display: none; }}
+  #preview {{ display: none; width: 100%; max-height: 55vh; object-fit: contain; border: 1px solid var(--line); border-radius: 8px; margin-bottom: 12px; }}
+  #status {{ margin-top: 12px; min-height: 1.4em; }}
+  .ok {{ color: #2e7d32; }} .bad {{ color: #c62828; }}
+</style>
+</head>
+<body>
+<main>
+  <header>Labdoo RTK</header>
+  <div class="muted">{photo_of}</div>
+  <h1 id="model">{model}</h1>
+  <div class="muted" id="serial">{serial}</div>
+  <div class="buttons">
+    <label>{take}<input id="camera" type="file" accept="image/*" capture="environment"></label>
+    <label>{choose}<input id="file" type="file" accept="image/*"></label>
+  </div>
+  <img id="preview" alt="">
+  <button id="upload" type="button" disabled>{upload}</button>
+  <div id="status"></div>
+</main>
+<script>
+const T = {texts};
+const MAX_SIDE = 1600;
+const $ = (id) => document.getElementById(id);
+let blob = null, waiting = false, shownResult = null, failures = 0;
+
+function status(text, cls) {{ $("status").textContent = text; $("status").className = cls || ""; }}
+
+// smaller JPEG for the upload: the phone's original can be 10 MB
+async function shrink(file) {{
+  const url = URL.createObjectURL(file);
+  try {{
+    const img = await new Promise((ok, fail) => {{ const i = new Image(); i.onload = () => ok(i); i.onerror = fail; i.src = url; }});
+    const f = Math.min(1, MAX_SIDE / Math.max(img.naturalWidth, img.naturalHeight));
+    const c = document.createElement("canvas");
+    c.width = Math.round(img.naturalWidth * f);
+    c.height = Math.round(img.naturalHeight * f);
+    c.getContext("2d").drawImage(img, 0, 0, c.width, c.height);
+    return await new Promise((ok) => c.toBlob(ok, "image/jpeg", 0.85));
+  }} finally {{ URL.revokeObjectURL(url); }}
+}}
+
+async function picked(input) {{
+  const file = input.files && input.files[0];
+  input.value = "";
+  if (!file) return;
+  status("");
+  try {{ blob = await shrink(file); }} catch (e) {{ blob = null; }}
+  if (!blob) {{ status(T.error.replace("{{error}}", "?"), "bad"); return; }}
+  $("preview").src = URL.createObjectURL(blob);
+  $("preview").style.display = "block";
+  $("upload").disabled = false;
+}}
+
+async function upload() {{
+  if (!blob) return;
+  $("upload").disabled = true;
+  status(T.sending);
+  try {{
+    const r = await fetch("upload", {{ method: "POST", headers: {{ "Content-Type": "image/jpeg" }}, body: blob }});
+    const a = await r.json().catch(() => ({{}}));
+    if (!r.ok || !a.ok) throw new Error(a.error || r.status);
+    status(T.sent);
+    waiting = true;
+  }} catch (e) {{
+    status(T.error.replace("{{error}}", e.message || e), "bad");
+    $("upload").disabled = false;
+  }}
+}}
+
+async function poll() {{
+  try {{
+    const r = await fetch("info", {{ cache: "no-store" }});
+    const a = await r.json();
+    const t = a.target || {{}};
+    $("model").textContent = t.model || T.unknown;
+    $("serial").textContent = t.serial ? T.serial + ": " + t.serial : "";
+    failures = 0;
+    const res = a.result;
+    if (waiting && res && res.time !== shownResult) {{
+      shownResult = res.time;
+      waiting = false;
+      if (res.ok) status(T.placed, "ok");
+      else {{ status(T.failed.replace("{{error}}", res.error), "bad"); $("upload").disabled = false; }}
+    }}
+  }} catch (e) {{
+    if (++failures >= 3) {{
+      status(T.gone, "bad");
+      $("upload").disabled = true;
+      return;
+    }}
+  }}
+  setTimeout(poll, 2000);
+}}
+
+$("camera").onchange = (e) => picked(e.target);
+$("file").onchange = (e) => picked(e.target);
+$("upload").onclick = upload;
+poll();
+</script>
+</body>
+</html>
+"""
