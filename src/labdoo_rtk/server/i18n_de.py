@@ -402,6 +402,11 @@ DE = {
         "„Dootronic erstellen“ geöffnet. Mit der Firefox-Erweiterung wird das Formular mit {serial} ausgefüllt, auch nach dem Anmelden."
     ),
     "Load information from labdoo.org": "Informationen von labdoo.org laden",
+    "Load the Labdoo ID and status of your laptops from labdoo.org?\n\nThe server then downloads the public list of dootronics from platform.labdoo.org (about 6 MB) and can import dootronics. You can change this in the settings.": (
+        "Labdoo-ID und Status der Laptops von labdoo.org laden?\n\n"
+        "Der Server lädt dann die öffentliche Liste der Dootronics von platform.labdoo.org (etwa 6 MB) "
+        "und kann Dootronics importieren. Das lässt sich in den Einstellungen ändern."
+    ),
     'Several dootronics have the same serial number. Use "Import from Labdoo…" with the right ID:': (
         'Mehrere Dootronics haben dieselbe Seriennummer. "Von Labdoo importieren…" mit der richtigen ID verwenden:'
     ),

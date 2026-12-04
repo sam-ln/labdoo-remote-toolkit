@@ -1966,10 +1966,41 @@ class MainWindow(QMainWindow):
         state = load_usb_state(usb_state) if usb_state else None
         if state is not None:
             QTimer.singleShot(300, lambda: self.generate_client_config(state=state))
-        elif getattr(cfg, "show_intro", False):
-            QTimer.singleShot(300, self.show_intro)
-        elif cfg.token_generated:
-            QTimer.singleShot(300, lambda: self.generate_client_config(first_start=True))
+        else:
+            QTimer.singleShot(300, self._first_dialogs)
+
+    def _first_dialogs(self):
+        """At start: ask once about labdoo.org, then the intro or, on the
+        very first start, the USB dialog."""
+        self.ask_labdoo_online()
+        if getattr(self.cfg, "show_intro", False):
+            self.show_intro()
+        elif self.cfg.token_generated:
+            self.generate_client_config(first_start=True)
+
+    def ask_labdoo_online(self):
+        """Ask once (first start, or the first start of a version with this
+        setting) whether to load information from labdoo.org."""
+        if getattr(self.cfg, "labdoo_asked", True):
+            return
+        if not getattr(self.cfg, "labdoo_online", False):
+            answer = QMessageBox.question(
+                self,
+                _("Load information from labdoo.org"),
+                _(
+                    "Load the Labdoo ID and status of your laptops from labdoo.org?\n\n"
+                    "The server then downloads the public list of dootronics from platform.labdoo.org "
+                    "(about 6 MB) and can import dootronics. You can change this in the settings."
+                ),
+                QMessageBox.Yes | QMessageBox.No,
+                QMessageBox.Yes,
+            )
+            self.set_labdoo_online(answer == QMessageBox.Yes)
+        try:
+            server_config.set_value(self.cfg.path, "labdoo_asked", "yes")
+        except OSError:
+            pass
+        self.cfg.labdoo_asked = True
 
     def _menu(self):
         m = self.menuBar().addMenu(_("&File"))

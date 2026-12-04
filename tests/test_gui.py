@@ -372,3 +372,22 @@ def test_labdoo_error_text():
     assert "error 503" in gui.labdoo_error_text(labdoo.LabdooError("x", "http", 503))
     assert "broke off" in gui.labdoo_error_text(labdoo.LabdooError("x", "broken"))
     assert gui.labdoo_error_text(ValueError("odd"), "odd").endswith("\nodd")
+
+
+def test_ask_labdoo_online_once(app, tmp_path, monkeypatch):
+    from labdoo_rtk.server import config
+
+    path = tmp_path / "labdoo-server.ini"
+    cfg = config.load(str(path))
+    assert cfg.labdoo_asked is False and cfg.labdoo_online is False
+    w = QtWidgets.QWidget()
+    w.cfg = cfg
+    turned = []
+    w.set_labdoo_online = lambda on: turned.append(on)
+    asked = []
+    monkeypatch.setattr(gui.QMessageBox, "question", lambda *a: asked.append(a[1]) or gui.QMessageBox.Yes)
+    gui.MainWindow.ask_labdoo_online(w)
+    assert asked and turned == [True]
+    assert config.load(str(path)).labdoo_asked is True
+    gui.MainWindow.ask_labdoo_online(w)
+    assert len(asked) == 1
