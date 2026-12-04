@@ -265,20 +265,24 @@ def test_labdoo_column_and_details(app, tmp_path, monkeypatch):
     assert not w.btn_labdoo_update.isVisibleTo(w)
     w.select_serial("C02NK77BG086")
     titles = [b.title() for b in w.detail.findChildren(QtWidgets.QGroupBox)]
-    assert "Labdoo" not in titles and not w.detail.labdoo_view.isVisibleTo(w.detail)
+    assert "Labdoo" not in titles
+    # tagged: "View on Labdoo website" (opening the page is not a server connection)
+    assert w.detail.labdoo_view.isVisibleTo(w.detail) and not w.detail.labdoo_tag.isVisibleTo(w.detail)
     opened = []
     monkeypatch.setattr(gui.QDesktopServices, "openUrl", lambda url: opened.append(url.toString()))
     w._open_on_labdoo(w.table.currentIndex())
     assert opened == []
 
-    # "Tag on labdoo.org" is offered while the Labdoo data is hidden
-    assert w.detail.labdoo_tag.isVisibleTo(w.detail)
+    # untagged: "Tag on labdoo.org"
+    w.select_serial("PF0ABCDE")
+    assert w.detail.labdoo_tag.isVisibleTo(w.detail) and not w.detail.labdoo_view.isVisibleTo(w.detail)
     requests = []
     monkeypatch.setattr(gui.firefox, "request_fill", lambda db_path, serial: requests.append(serial))
     monkeypatch.setattr(gui, "find_firefox", lambda: None)
     w.detail.labdoo_tag.click()
-    assert requests == ["C02NK77BG086"] and opened == [gui.DOOTRONIC_URL]
+    assert requests == ["PF0ABCDE"] and opened == [gui.DOOTRONIC_URL]
     opened.clear()
+    w.select_serial("C02NK77BG086")
 
     # turning it on shows them and loads the list
     loads = []

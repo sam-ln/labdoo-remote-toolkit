@@ -161,12 +161,12 @@ In the server, click **Help → Get browser extension…**. Firefox opens the do
 1. On platform.labdoo.org, open **Create Dootronic**.
 2. Click the orange laptop in the Firefox toolbar (it may be under the puzzle piece).
 3. Pick the laptop from the list; type in the search field to find it by serial number or model.
-4. Wait until the summary says "form filled". Fields marked red need a look.
+4. The popup closes and a box on the page shows the result ("form filled"). Fields marked red need a look.
 5. Add a photo, check the values and save the form on the website.
 
 Or start from the server: select the laptop and click **Tag on labdoo.org** in the details. Firefox opens Create Dootronic, and the extension fills the form with that laptop and your default values. If the site asks you to log in first, the form is filled once it opens after the login. The request is used once and expires after an hour.
 
-![Extension popup after filling the form](extension.png)
+![Extension popup with the laptops from the server](extension.png)
 
 From the laptop it fills: Model, Serial number, Device type, CPU speed, Number of cores, Memory, Hard drive, Battery duration, Volts (the higher of the battery's design and highest measured voltage) and Amp hours. A defect battery is entered as 0 minutes and 0 mAh. For a wiped laptop, Current operating system is set to `none` and "Data has been securely wiped." is added to the Technical notes.
 

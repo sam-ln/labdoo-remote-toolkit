@@ -109,8 +109,8 @@ function render() {
     r2.append(text("span", "", [d.tests && lrtkT("{tests} passed", { tests: d.tests }), d.added].filter(Boolean).join(" · ")));
     li.append(r1, r2);
     if (!onForm) li.classList.add("busy");
-    li.onclick = () => fill(d, li);
-    li.onkeydown = (e) => e.key === "Enter" && fill(d, li);
+    li.onclick = () => fill(d);
+    li.onkeydown = (e) => e.key === "Enter" && fill(d);
     list.append(li);
   }
   if (!onForm) return;
@@ -119,7 +119,7 @@ function render() {
   else message("");
 }
 
-async function fill(device, li) {
+async function fill(device) {
   if (!onForm) return;
   for (const x of document.querySelectorAll("#list li")) x.classList.add("busy");
   const res = $("results");
@@ -140,23 +140,8 @@ async function fill(device, li) {
   }
   // saved.js stores the Labdoo ID in the server once the site shows the new dootronic
   await browser.storage.local.set({ pending: { serial: device.serial, time: Date.now() } });
-  const bad = r.results.filter((x) => x.state === "fail");
-  res.append(
-    text(
-      "div",
-      bad.length ? "bad" : "good",
-      bad.length
-        ? lrtkT("{serial}: check {n} field(s)", { serial: device.serial, n: bad.length })
-        : lrtkT("{serial}: form filled", { serial: device.serial })
-    )
-  );
-  for (const x of r.results) {
-    if (x.state === "skip") continue;
-    const line = text("div", x.state === "fail" ? "bad" : "", `${x.state === "fail" ? "✘" : "✔"} ${x.label}: ${x.msg}`);
-    line.title = line.textContent;
-    res.append(line);
-  }
-  li.scrollIntoView({ block: "nearest" });
+  // the result is shown on the page (fill.js), so the popup gets out of the way
+  window.close();
 }
 
 async function saveDefaults() {
