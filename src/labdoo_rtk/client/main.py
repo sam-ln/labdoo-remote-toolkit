@@ -639,10 +639,14 @@ def main(argv=None):
     log.info("%s", BANNER.strip("\n"), extra={"kind": "banner"})
     step(f"Labdoo Remote Toolkit Client {__version__}")
     log.info("config     %s", cfg.source)
-    log.info("server     %s:%d, discovery %s", cfg.host, cfg.port, "on" if cfg.discovery else "off")
-    log.info("Wi-Fi      %s", repr(cfg.wifi_ssid) if cfg.wifi_ssid else "not configured")
-    log.info("stress     %s", f"{cfg.stress_seconds} s" if cfg.stress_seconds else "off")
-    if not cfg.token:
+    local = args.report or args.wifi_test  # no server involved
+    if not local:
+        log.info("server     %s:%d, discovery %s", cfg.host, cfg.port, "on" if cfg.discovery else "off")
+    if not args.report:
+        log.info("Wi-Fi      %s", repr(cfg.wifi_ssid) if cfg.wifi_ssid else "not configured")
+    if not args.wifi_test:
+        log.info("stress     %s", f"{cfg.stress_seconds} s" if cfg.stress_seconds else "off")
+    if not cfg.token and not local:
         log.warning("no token in the config: the server will reject this client")
     if IS_LINUX and os.geteuid() != 0:
         log.warning("not running as root: serial number, SMART and shred will not work")
