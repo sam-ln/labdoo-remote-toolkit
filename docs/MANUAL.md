@@ -142,7 +142,7 @@ The tests run once when a laptop connects for the first time. When a laptop the 
 - **Battery:** passes only once its charge is seen rising on AC or falling on battery. Until then it shows a yellow **?**; a full battery needs the charger unplugged for a few minutes. It fails when the laptop reports it as defect, below 20 % of its original capacity (Labdoo's limit for replacing it), below 10 Wh capacity, under 30 minutes estimated runtime, or with no charge increase after 5 minutes on AC. Unplugging also gives a measured runtime instead of an estimate.
 - **Wi-Fi:** the laptop connected or found networks.
 - **Bluetooth:** the adapter switches on (the details show how many devices nearby it saw). Does not count when the laptop has no Bluetooth; fails when hardware is there but has no driver or is switched off.
-- **Stress test:** 1 minute of full CPU load, as in Labdoo's Labtix. Up to 75 °C is fine, above that it shows a warning; at 80 °C the test stops and fails: clean the fan or renew the thermal paste.
+- **Stress test:** 1 minute of full CPU load, as in Labdoo's Labtix. Up to 75 °C is fine, above that it shows a warning. 80 °C is the limit; up to 5 °C over it is tolerated with a warning, above 85 °C the test stops and fails: clean the fan or renew the thermal paste.
 - **Speakers** (optional, does not count): click **Play sound**. The laptop plays a short chime at 35 % volume, first on the left, then on the right speaker. Then click **Audible** or **Not audible**.
 
 ## Wipe the drives

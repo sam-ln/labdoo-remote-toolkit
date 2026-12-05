@@ -35,7 +35,7 @@ def render(host, port, token, ssid, psk, stress_seconds=60):
         "bluetooth_scan_seconds": "8",
         "assumed_load_watts": "10",
         "battery_update_interval": "60",
-        "critical_temp_c": "80",
+        "critical_temp_c": "85",
     }
     cp["shred"] = {"exclude_usb": "yes"}
     buf = io.StringIO()

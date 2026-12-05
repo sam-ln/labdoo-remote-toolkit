@@ -282,7 +282,12 @@ DE = {
     "no battery installed": "kein Akku eingebaut",
     "defect": "defekt",
     "unverified": "nicht bestätigt",
-    "not seen charging or discharging yet": "noch nicht beim Laden oder Entladen gesehen",
+    "unplug the charged laptop from the power adapter to test the battery": (
+        "Entferne den Laptop bei ausreichender Ladung vom Netzteil, um den Akku zu testen."
+    ),
+    "{t} °C under load, over the limit of {limit} °C but within the tolerance: clean the cooling if possible": (
+        "{t} °C unter Last, über der Grenze von {limit} °C, aber in der Toleranz: Kühlung möglichst reinigen"
+    ),
     "estimated runtime only {v} min": "geschätzte Laufzeit nur {v} min",
     "Charge on battery": "Ladung im Akkubetrieb",
     "very low capacity ({v} Wh)": "sehr geringe Kapazität ({v} Wh)",

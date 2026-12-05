@@ -36,7 +36,7 @@ DEFAULTS = {
         "bluetooth_scan_seconds": "8",
         "assumed_load_watts": "10",
         "battery_update_interval": "60",
-        "critical_temp_c": "80",
+        "critical_temp_c": "85",
     },
     "shred": {
         "exclude_usb": "yes",

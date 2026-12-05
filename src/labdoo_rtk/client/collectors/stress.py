@@ -7,7 +7,8 @@ this test, the server sees the connection drop while the stage is
 "stress_test" and marks the device accordingly.
 
 Limits follow Labdoo's Labtix guide: 60 s full load, up to 75 C is
-acceptable, at 80 C the test stops and the cooling needs work.
+acceptable, 80 C is the limit. Up to 5 C over the limit is tolerated with
+a warning; above that the test stops and fails.
 """
 
 import glob
@@ -20,7 +21,9 @@ from ..util import IS_LINUX, read_int
 log = logging.getLogger(__name__)
 
 WARN_TEMP = 75.0  # above: warning (Labdoo: acceptable maximum under full load)
-STOP_TEMP = 80.0  # from here: stop, failed (Labtix stops its stress test here)
+LIMIT_TEMP = 80.0  # Labdoo's limit (Labtix stops its stress test here)
+TOLERANCE = 5.0  # over the limit by up to this: warning only
+STOP_TEMP = LIMIT_TEMP + TOLERANCE  # above: stop, failed
 
 
 def _burn(stop_event, mem_mb):
@@ -139,8 +142,8 @@ def run_stress(seconds=60, critical_temp=STOP_TEMP, progress=None, mem_mb=32):
             if dead:
                 aborted = f"{len(dead)} worker process(es) died"
                 break
-            if t is not None and t >= critical_temp:
-                aborted = f"CPU reached {t:.0f} C (limit {critical_temp:.0f} C)"
+            if t is not None and t > critical_temp:
+                aborted = f"CPU reached {t:.0f} C (over {critical_temp:.0f} C)"
                 break
             if progress and elapsed - last_progress >= 15:
                 last_progress = elapsed
@@ -170,7 +173,9 @@ def run_stress(seconds=60, critical_temp=STOP_TEMP, progress=None, mem_mb=32):
     warnings = []
     if throttle_events:
         warnings.append(f"{throttle_events} thermal throttle events")
-    if max_temp is not None and max_temp > WARN_TEMP:
+    if max_temp is not None and max_temp >= LIMIT_TEMP:
+        warnings.append(f"high temperature {max_temp:.0f} C (limit {LIMIT_TEMP:.0f} C, tolerated up to {STOP_TEMP:.0f} C)")
+    elif max_temp is not None and max_temp > WARN_TEMP:
         warnings.append(f"high temperature {max_temp:.0f} C (over {WARN_TEMP:.0f} C)")
     if not temps:
         warnings.append("no temperature sensor readable")

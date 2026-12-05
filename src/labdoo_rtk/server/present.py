@@ -537,10 +537,11 @@ def _bluetooth_test(dev, online):
     return _test("bluetooth", "Bluetooth", state, bt.get("detail") or "", details)
 
 
-# Labdoo's Labtix guide: up to 75 °C under full load is acceptable, at 80 °C
-# its stress test stops and the cooling needs work
+# Labdoo's Labtix guide: up to 75 °C under full load is acceptable, 80 °C is
+# the limit. Up to 5 °C over it is tolerated with a warning, above that it fails.
 STRESS_WARN_C = 75
 STRESS_STOP_C = 80
+STRESS_TOLERANCE_C = 5
 
 
 def _stress_test(dev, online):
@@ -576,9 +577,16 @@ def _stress_test(dev, online):
     summary = verdict or s.get("error") or ""
     # worded here by Labdoo's limits (the client's verdict is English)
     if isinstance(peak, (int, float)):
-        if peak >= STRESS_STOP_C and state != FAIL:
+        if peak > STRESS_STOP_C + STRESS_TOLERANCE_C and state != FAIL:
             state = FAIL
             summary = _("{t} °C under load: the cooling needs cleaning or new thermal paste (limit {limit} °C)", t=f"{peak:g}", limit=f"{STRESS_STOP_C:g}")
+        elif peak >= STRESS_STOP_C and state != FAIL:
+            state = WARN
+            summary = _(
+                "{t} °C under load, over the limit of {limit} °C but within the tolerance: clean the cooling if possible",
+                t=f"{peak:g}",
+                limit=f"{STRESS_STOP_C:g}",
+            )
         elif peak > STRESS_WARN_C and state == PASS:
             state = WARN
             summary = _("{t} °C under load, more than {limit} °C", t=f"{peak:g}", limit=f"{STRESS_WARN_C:g}")

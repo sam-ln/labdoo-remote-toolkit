@@ -18,7 +18,7 @@ def test_used_battery_ok():
 
 def test_not_seen_working_is_unverified():
     verdict, reasons = evaluate(GOOD)
-    assert verdict == "unverified" and reasons == ["not seen charging or discharging yet"]
+    assert verdict == "unverified" and reasons == ["unplug the charged laptop from the power adapter to test the battery"]
     # full on AC: nothing moves yet
     b = dict(GOOD, charge_percent=100, charge_trend={"minutes": 10, "start_percent": 100, "delta_percent": 0, "delta_mah": 0})
     assert evaluate(b)[0] == "unverified"
