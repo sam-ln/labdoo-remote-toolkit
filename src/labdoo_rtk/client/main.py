@@ -63,7 +63,7 @@ class Client:
     def set_stage(self, stage, detail="", progress=None, quiet=False, eta=None):
         self.stage = (stage, detail, progress)
         if not quiet:
-            log.info("%s %s", stage, detail, extra={"kind": "stage"})
+            log.info("%s", _stage_line(stage, detail), extra={"kind": "stage"})
         # eta: estimated seconds left while wiping
         self.send("stage", stage=stage, detail=detail, progress=progress, eta=eta)
 
@@ -74,7 +74,7 @@ class Client:
         repeat = set(part) <= {"battery"} and "battery" in self._reported
         self._reported.update(part)
         for k, v in part.items():
-            if k not in ("client_version", "collected_at", "serial_source"):
+            if k not in QUIET_KEYS:
                 (log.debug if repeat else log.info)("%s", _summary(k, v), extra={"kind": "result"})
         self.send("report", data=part)
 
@@ -452,19 +452,37 @@ LOG_FILE = "/tmp/labdoo-rtk-client.log"  # shown in the log window: steps and re
 DEBUG_LOG_FILE = "/tmp/labdoo-rtk-client-debug.log"  # everything, incl. each command run
 
 
+# report parts not worth a line in the log window
+QUIET_KEYS = ("client_version", "collected_at", "serial_source", "serial", "os", "network", "checks_done")
+STAGE_LABELS = {"stress_test": "stress test", "shredding": "wiping", "shred_done": "wipe", "shutting_down": "shutting down"}
+
+
+def _stage_line(stage, detail):
+    """'collecting system information', 'stress test 0/60s', 'done: ...'."""
+    if stage == "collecting":
+        return detail or "collecting"
+    label = STAGE_LABELS.get(stage, stage)
+    return f"{label}: {detail}" if detail else label
+
+
+def _known(v):
+    return "unknown" if v in (None, "") else v
+
+
 def _summary(key, value):
     """One short line per report section for the log window."""
     v = value if isinstance(value, dict) else {}
     try:
         if key == "system":
-            return f"model      {v.get('model')}"
+            return f"model      {_known(v.get('model'))}"
         if key == "cpu":
             return f"CPU        {v.get('model')}, {v.get('max_ghz')} GHz, {v.get('cores')} cores"
         if key == "memory":
             return f"RAM        {v.get('installed_mb')} MB"
         if key == "storage":
             return "drives     " + ", ".join(
-                f"{d['name']} {d['size']} {d['type']}{' (boot)' if d['is_boot_device'] else ''} SMART {d['smart'].get('verdict')}"
+                f"{d['name']} {d['size']} {d['type']}{' (boot)' if d['is_boot_device'] else ''}"
+                + (f" SMART {d['smart']['verdict']}" if (d.get("smart") or {}).get("verdict") else "")
                 for d in v.get("disks", [])
             )
         if key == "battery":
@@ -483,9 +501,9 @@ def _summary(key, value):
         if key == "gpu":
             return f"GPU        {'dedicated' if v.get('dedicated') else 'integrated'}"
         if key == "keyboard":
-            return f"keyboard   {v.get('layout')}"
+            return f"keyboard   {_known(v.get('layout'))}"
         if key == "manufacture_year":
-            return f"year       {v.get('estimate')}"
+            return f"year       {_known(v.get('estimate'))}"
         if key == "shred":
             return f"wipe       {'done' if v.get('ok') else 'failed'}" + "".join(
                 f", {d.get('disk')} {d.get('mb_per_s')} MB/s" + (f" {d['io_errors']} I/O errors" if d.get("io_errors") else "")
@@ -493,7 +511,7 @@ def _summary(key, value):
             )
     except Exception:
         pass
-    return key if isinstance(value, dict) else f"{key} {value}"
+    return f"{key:<10} " + ("" if isinstance(value, dict) else str(value))
 
 
 BANNER = r"""
@@ -638,7 +656,7 @@ def main(argv=None):
             cfg,
             system.serial_number(),
             None,
-            lambda s, d="": log.info("%s %s", s, d, extra={"kind": "stage"}),
+            lambda s, d="": log.info("%s", _stage_line(s, d), extra={"kind": "stage"}),
             report.update,
         )
         print(json.dumps(report, indent=2, default=str))
