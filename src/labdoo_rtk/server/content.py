@@ -1,0 +1,975 @@
+"""Educational content: Labdoo's base images and language packages.
+
+The server keeps a copy of parts of https://ftp.labdoo.org/download/install-disk/
+in the same layout (common/content.py), so the folder can be copied to a
+drive and used with the Labtix installer as it is. Files stay exactly as on
+the FTP server; they are checked after downloading:
+
+  image files       against the image's MD5SUM
+  Kiwix files       against the MD5 at their end (ZIM format)
+  .tar.gz           decompressed once (gzip CRC)
+
+Downloads, deletions, moves and copies run one after the other in a
+background thread (Jobs). The ContentServer gives the files to the
+laptops while installing: HTTP, with ranges, only with the server token.
+"""
+
+import hashlib
+import http.server
+import json
+import logging
+import os
+import re
+import shutil
+import socketserver
+import threading
+import time
+import urllib.error
+import urllib.parse
+import urllib.request
+import zlib
+
+from .. import __version__
+from ..common import clonezilla
+from ..common import content as layout
+from .i18n import _
+
+log = logging.getLogger(__name__)
+
+FTP_BASE = "https://ftp.labdoo.org/download/install-disk/"
+META_DIR = ".labdoo-rtk"  # manifest and catalog inside the content folder
+CHUNK = 1024 * 1024
+TOKEN_HEADER = "X-Labdoo-Token"
+FAT_TYPES = ("vfat", "fat", "fat12", "fat16", "fat32", "msdos")
+
+LANG_NAMES = {
+    "AR": "Arabic", "BS": "Bosnian", "CAT": "Catalan", "DE": "German", "EN": "English", "ES": "Spanish",
+    "FA": "Persian", "FR": "French", "HI": "Hindi", "ID": "Indonesian", "IT": "Italian", "NE": "Nepali",
+    "PT": "Portuguese", "RO": "Romanian", "RU": "Russian", "SQ": "Albanian", "SW": "Swahili", "TR": "Turkish",
+    "UK": "Ukrainian", "ZH": "Chinese",
+}
+NICE = {
+    "afristory": "African Storybook", "algebra2go": "Algebra2go", "binofino": "Bino and Fino", "bookdash": "Book Dash",
+    "catdogbooks": "Cat and Dog Books", "ck12": "CK-12", "coreknowledge": "Core Knowledge", "gcf2015": "GCFLearnFree",
+    "iicba": "IICBA", "openstax": "OpenStax", "rachel": "RACHEL", "rachelcourses": "RACHEL courses",
+    "saylor": "Saylor Academy", "siyavula": "Siyavula", "wassce": "WASSCE", "wikipedia_for_schools": "Wikipedia for Schools",
+    "askubuntu.com": "Ask Ubuntu", "ifixit": "iFixit", "phet": "PhET", "wikipedia for schools": "Wikipedia for Schools",
+    "wiktionary simple": "Simple Wiktionary", "wikipedia simple": "Simple Wikipedia", "wikipedia top": "Wikipedia (top articles)",
+    "gutenberg": "Project Gutenberg", "klexikon": "Klexikon", "ubuntuusers": "ubuntuusers", "oer4schools": "OER4Schools",
+    "kaos": "KAOS", "refugeeguide": "Refugee Guide",
+}
+
+
+# ---------------------------------------------------------------- file checks
+
+
+def zim_ok(path, stop=None):
+    """True/False: the Kiwix file matches the MD5 it carries. None: no ZIM."""
+    def check():
+        if stop is not None and stop.is_set():
+            raise Cancelled()
+
+    return layout.zim_ok(path, check)
+
+
+def gzip_ok(path, stop=None):
+    d = zlib.decompressobj(31)
+    with open(path, "rb") as f:
+        while True:
+            if stop is not None and stop.is_set():
+                raise Cancelled()
+            b = f.read(8 * CHUNK)
+            if not b:
+                break
+            try:
+                while b:
+                    d.decompress(b, 64 * CHUNK)
+                    b = d.unconsumed_tail
+            except zlib.error:
+                return False
+            if d.eof:
+                break
+    return d.eof
+
+
+def md5_file(path, stop=None):
+    h = hashlib.md5()
+    with open(path, "rb") as f:
+        while True:
+            if stop is not None and stop.is_set():
+                raise Cancelled()
+            b = f.read(8 * CHUNK)
+            if not b:
+                return h.hexdigest()
+            h.update(b)
+
+
+def fs_type(path):
+    """File system type of the drive a folder is on (lower case), or None."""
+    import psutil
+
+    path = os.path.abspath(path)
+    best = None
+    try:
+        for p in psutil.disk_partitions(all=True):
+            mp = os.path.abspath(p.mountpoint)
+            if (path == mp or path.startswith(mp.rstrip(os.sep) + os.sep)) and (best is None or len(mp) > len(best[0])):
+                best = (mp, p.fstype)
+    except Exception:
+        return None
+    return (best[1] or "").lower() if best else None
+
+
+def is_fat(path):
+    return fs_type(path) in FAT_TYPES
+
+
+class Cancelled(Exception):
+    pass
+
+
+# ---------------------------------------------------------------- FTP listing
+
+
+ROW_RE = re.compile(
+    r'<a href="(?P<href>[^"?][^"]*)">[^<]*</a>\s*</td>\s*<td[^>]*>\s*(?P<date>\d{4}-\d\d-\d\d \d\d:\d\d)\s*</td>\s*<td[^>]*>\s*(?P<size>[\d.]+[KMGT]?|-)\s*</td>'
+)
+
+
+def approx_size(text):
+    m = re.match(r"([\d.]+)([KMGT]?)$", text or "")
+    if not m:
+        return 0
+    return int(float(m.group(1)) * 1024 ** " KMGT".index(m.group(2) or " "))
+
+
+def parse_index(html):
+    """[(name, is_dir, approx size, date)] of an Apache directory listing."""
+    out = []
+    for m in ROW_RE.finditer(html or ""):
+        href = urllib.parse.unquote(m["href"])
+        if href.startswith(("/", "..")) or "://" in href:
+            continue
+        is_dir = href.endswith("/")
+        out.append((href.rstrip("/"), is_dir, 0 if is_dir else approx_size(m["size"]), m["date"]))
+    return out
+
+
+def http_get(url, timeout=60, headers=None):
+    req = urllib.request.Request(url, headers={"User-Agent": f"labdoo-rtk-server/{__version__}", **(headers or {})})
+    return urllib.request.urlopen(req, timeout=timeout)
+
+
+def read_url(url, timeout=60):
+    with http_get(url, timeout) as r:
+        return r.read()
+
+
+# ---------------------------------------------------------------- texts
+
+
+def nice_name(text):
+    key = text.lower()
+    if key in NICE:
+        return NICE[key]
+    return " ".join(w[:1].upper() + w[1:] for w in re.split(r"[_\-]+", text) if w)
+
+
+def wiki_title(name, lang):
+    base = re.sub(r"\.tar\.gz$", "", name)
+    base = re.sub(rf"^{lang.lower()}-", "", base)
+    return NICE.get(base.lower()) or nice_name(base)
+
+
+def kiwix_title(pattern, lang):
+    base = re.sub(r"\.zim$", "", pattern).replace("*", "")
+    skip = (lang.lower(), "all", "maxi", "mini", "nopic")
+    words = [w for w in base.split("_") if w and w.lower() not in skip and not re.match(r"^\d{4}-\d\d$", w)]
+    key = " ".join(words).lower()
+    return NICE.get(key) or nice_name(" ".join(words))
+
+
+def lang_name(code):
+    return _(LANG_NAMES[code]) if code in LANG_NAMES else code
+
+
+def image_description(name):
+    """From the image name and Labdoo's README."""
+    m = re.search(r"(\d\d)_(\d\d)_LTS", name)
+    desktop = next((d for d in ("MATE", "XFCE", "Cinnamon", "KDE", "LXQt") if d.upper() in name.upper()), None)
+    parts = []
+    if m:
+        parts.append(_("Labdoo base system {version} LTS", version=f"{m.group(1)}.{m.group(2)}"))
+    else:
+        parts.append(_("Labdoo base system"))
+    if desktop:
+        parts.append(_("{desktop} desktop", desktop=desktop))
+    text = ", ".join(parts)
+    if "GENERIC_BASIC" in name.upper():
+        text += ". " + _("Languages of the system: Catalan, German, English, Spanish, French, Ukrainian.")
+    return text
+
+
+def list_description(parsed):
+    """Short text of what a language package holds."""
+    lines = []
+    for entry in parsed["langs"]:
+        lang = entry["lang"]
+        bits = []
+        if entry["wikis"]:
+            titles = [wiki_title(w, lang) for w in entry["wikis"]]
+            bits.append(_("{n} learning collections ({names})", n=len(titles), names=", ".join(titles)))
+        if entry["kiwix"]:
+            titles = [kiwix_title(k, lang) for k in entry["kiwix"]]
+            bits.append(_("{n} Kiwix libraries ({names})", n=len(titles), names=", ".join(titles)))
+        lines.append(f"{lang_name(lang)}: " + ("; ".join(bits) if bits else _("start pages only")))
+    if parsed.get("info"):
+        lines.append(parsed["info"])
+    return "\n".join(lines)
+
+
+def list_languages(parsed):
+    return ", ".join(lang_name(e["lang"]) for e in parsed["langs"])
+
+
+# ---------------------------------------------------------------- the content folder
+
+
+class Store:
+    """The content folder: what is there, what the FTP server has, jobs."""
+
+    def __init__(self, root, notify=None, get=read_url, opener=http_get):
+        self.root = root
+        self.notify = notify or (lambda kind, info: None)
+        self.get = get
+        self.opener = opener
+        self.lock = threading.RLock()
+        self.manifest = {"files": {}, "images": {}}
+        self.catalog = None
+        self.jobs = Jobs(self._job_event)
+        self.load()
+
+    # -- persistence
+
+    def meta_path(self, name):
+        return os.path.join(self.root, META_DIR, name)
+
+    def load(self):
+        with self.lock:
+            self.manifest = self._read_json("manifest.json") or {"files": {}, "images": {}}
+            self.manifest.setdefault("files", {})
+            self.manifest.setdefault("images", {})
+            self.catalog = self._read_json("catalog.json")
+
+    def _read_json(self, name):
+        try:
+            with open(self.meta_path(name), encoding="utf-8") as f:
+                data = json.load(f)
+            return data if isinstance(data, dict) else None
+        except (OSError, ValueError):
+            return None
+
+    def _write_json(self, name, data):
+        path = self.meta_path(name)
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(path + ".tmp", "w", encoding="utf-8") as f:
+            json.dump(data, f)
+        os.replace(path + ".tmp", path)
+
+    def save(self):
+        with self.lock:
+            self._write_json("manifest.json", self.manifest)
+
+    def path(self, rel):
+        return os.path.join(self.root, *rel.split("/"))
+
+    # -- what is here
+
+    def local_files(self, rel_dir, verified=True):
+        """{name: size} of the finished (and checked) files in a folder."""
+        d = self.path(rel_dir)
+        out = {}
+        try:
+            names = os.listdir(d)
+        except OSError:
+            return out
+        for name in names:
+            if name.endswith(".part"):
+                continue
+            p = os.path.join(d, name)
+            if not os.path.isfile(p):
+                continue
+            rel = f"{rel_dir}/{name}"
+            if verified and not self.manifest["files"].get(rel, {}).get("verified"):
+                continue
+            out[name] = os.path.getsize(p)
+        return out
+
+    def _subdirs(self, rel):
+        try:
+            return sorted(n for n in os.listdir(self.path(rel)) if os.path.isdir(os.path.join(self.path(rel), n)))
+        except OSError:
+            return []
+
+    def local_images(self):
+        """Complete images: [{"name", "path", "size", "plan", "parts"}]."""
+        out = []
+        for name in self._subdirs(layout.IMAGES_DIR):
+            info = self.manifest["images"].get(name) or {}
+            if not info.get("complete"):
+                continue
+            rel = f"{layout.IMAGES_DIR}/{name}"
+            files = self.local_files(rel)
+            try:
+                plan = layout.image_plan(rel, files)
+            except clonezilla.ImageError:
+                continue
+            out.append({"name": name, "path": rel, "size": sum(files.values()), "plan": plan, "parts": info.get("parts") or {}})
+        return out
+
+    def _wiki_kiwix(self):
+        wikis = {lang: self.local_files(f"{layout.WIKIS_DIR}/{lang}") for lang in self._subdirs(layout.WIKIS_DIR)}
+        kiwix = {lang: self.local_files(f"{layout.KIWIX_DIR}/{lang}") for lang in self._subdirs(layout.KIWIX_DIR)}
+        return wikis, kiwix
+
+    def local_lists(self):
+        """Language packages with every file here: [{"name", "parsed", "langs", "missing", "size"}]."""
+        wikis, kiwix = self._wiki_kiwix()
+        out = []
+        for fname in sorted(self.local_files(layout.LISTS_DIR)):
+            if not fname.endswith(".txt"):
+                continue
+            try:
+                with open(self.path(f"{layout.LISTS_DIR}/{fname}"), encoding="utf-8", errors="replace") as f:
+                    parsed = layout.parse_list(f.read())
+            except OSError:
+                continue
+            langs, missing = layout.resolve_list(parsed, wikis, kiwix)
+            name = layout.list_name(fname)
+            out.append({
+                "name": name, "parsed": parsed, "langs": langs, "missing": missing,
+                "size": sum(i["size"] for lang in langs for i in lang["items"]),
+                "complete": not missing and self.manifest.get("lists", {}).get(name, {}).get("complete", False),
+            })
+        return out
+
+    def plan(self, image=None, lst=None):
+        """Install plan for the laptop: image and/or language package from here."""
+        plan = {"image": None, "content": None}
+        if image:
+            img = next((i for i in self.local_images() if i["name"] == image), None)
+            if img is None:
+                raise ValueError(f"image {image} is not downloaded")
+            plan["image"] = dict(img["plan"])
+            plan["image"]["data_bytes"] = sum((p or {}).get("data_bytes", 0) for p in img["parts"].values()) or None
+        if lst:
+            entry = next((x for x in self.local_lists() if x["name"] == lst), None)
+            if entry is None:
+                raise ValueError(f"language package {lst} is not downloaded")
+            plan["content"] = {"list": lst, "langs": entry["langs"], "missing": entry["missing"]}
+        return plan
+
+    # -- the FTP server
+
+    def refresh_catalog(self, stop=None):
+        """Read what the FTP server offers (about 100 small pages)."""
+        from concurrent.futures import ThreadPoolExecutor
+
+        def index(rel):
+            if stop is not None and stop.is_set():
+                raise Cancelled()
+            return parse_index(self.get(FTP_BASE + urllib.parse.quote(rel.rstrip("/") + "/")).decode("utf-8", "replace"))
+
+        cat = {"fetched": time.time(), "images": {}, "lists": {}, "wikis": {}, "kiwix": {}}
+        for name, is_dir, _size, _date in index(layout.IMAGES_DIR):
+            if is_dir:
+                rows = index(f"{layout.IMAGES_DIR}/{name}")
+                files = {n: {"size": s, "mtime": d} for n, isd, s, d in rows if not isd}
+                if "clonezilla-img" in files and clonezilla.image_parts(files):
+                    cat["images"][name] = {"path": f"{layout.IMAGES_DIR}/{name}", "files": files}
+        lists = [(n, s, d) for n, isd, s, d in index(layout.LISTS_DIR) if not isd and n.endswith(".txt")]
+        langs_w = [n for n, isd, _s, _d in index(layout.WIKIS_DIR) if isd]
+        langs_k = [n for n, isd, _s, _d in index(layout.KIWIX_DIR) if isd]
+        with ThreadPoolExecutor(8) as ex:
+            texts = list(ex.map(lambda x: self.get(FTP_BASE + urllib.parse.quote(f"{layout.LISTS_DIR}/{x[0]}")), lists))
+            w = list(ex.map(lambda lang: index(f"{layout.WIKIS_DIR}/{lang}"), langs_w))
+            k = list(ex.map(lambda lang: index(f"{layout.KIWIX_DIR}/{lang}"), langs_k))
+        for (n, s, d), text in zip(lists, texts):
+            cat["lists"][layout.list_name(n)] = {"file": n, "size": s, "mtime": d, "text": text.decode("utf-8", "replace")}
+        for lang, rows in zip(langs_w, w):
+            cat["wikis"][lang] = {n: {"size": s, "mtime": d} for n, isd, s, d in rows if not isd}
+        for lang, rows in zip(langs_k, k):
+            cat["kiwix"][lang] = {n: {"size": s, "mtime": d} for n, isd, s, d in rows if not isd}
+        with self.lock:
+            self.catalog = cat
+            self._write_json("catalog.json", cat)
+        return cat
+
+    def remote_list_files(self, name):
+        """[(rel, approx size, mtime)] of a language package on the FTP server, missing patterns."""
+        cat = self.catalog or {}
+        entry = cat.get("lists", {}).get(name)
+        if not entry:
+            return [], []
+        parsed = layout.parse_list(entry["text"])
+        sizes = lambda d: {lang: {n: v["size"] for n, v in files.items()} for lang, files in d.items()}  # noqa: E731
+        langs, missing = layout.resolve_list(parsed, sizes(cat.get("wikis", {})), sizes(cat.get("kiwix", {})))
+        files = [(f"{layout.LISTS_DIR}/{entry['file']}", entry["size"], entry["mtime"])]
+        seen = set()
+        for lang in langs:
+            for i in lang["items"]:
+                if i["path"] in seen:
+                    continue
+                seen.add(i["path"])
+                group = "wikis" if i["kind"] == "wiki" else "kiwix"
+                files.append((i["path"], i["size"], cat[group][i["lang"]][i["name"]]["mtime"]))
+        return files, missing
+
+    def remote_image_files(self, name):
+        img = (self.catalog or {}).get("images", {}).get(name)
+        if not img:
+            return []
+        return [(f"{img['path']}/{n}", v["size"], v["mtime"]) for n, v in sorted(img["files"].items())]
+
+    def _state(self, files):
+        """"missing", "partial", "update" or "complete" for a set of remote files."""
+        have = 0
+        update = False
+        for rel, _size, mtime in files:
+            rec = self.manifest["files"].get(rel)
+            if rec and rec.get("verified") and os.path.exists(self.path(rel)):
+                have += 1
+                if rec.get("mtime") and mtime and rec["mtime"] != mtime:
+                    update = True
+        if not have:
+            return "missing"
+        if have < len(files):
+            return "partial"
+        return "update" if update else "complete"
+
+    def overview(self):
+        """Rows for the content manager: images and language packages, from
+        the FTP catalog and what is here."""
+        images = []
+        lists = []
+        cat = self.catalog or {"images": {}, "lists": {}}
+        local_imgs = {i["name"]: i for i in self.local_images()}
+        for name in sorted(set(cat.get("images", {})) | set(local_imgs)):
+            files = self.remote_image_files(name)
+            state = self._state(files) if files else ("complete" if name in local_imgs else "missing")
+            size = sum(s for _r, s, _m in files) or (local_imgs.get(name) or {}).get("size", 0)
+            images.append({"kind": "image", "name": name, "state": state, "size": size, "description": image_description(name),
+                           "remote": bool(files)})
+        local_l = {x["name"]: x for x in self.local_lists()}
+        for name in sorted(set(cat.get("lists", {})) | set(local_l)):
+            files, missing = self.remote_list_files(name)
+            if files:
+                state = self._state(files)
+                parsed = layout.parse_list(cat["lists"][name]["text"])
+                size = sum(s for _r, s, _m in files)
+            else:
+                state = "complete" if local_l[name]["complete"] else "partial"
+                parsed = local_l[name]["parsed"]
+                size = local_l[name]["size"]
+                missing = local_l[name]["missing"]
+            lists.append({"kind": "list", "name": name, "state": state, "size": size, "languages": list_languages(parsed),
+                          "description": list_description(parsed), "missing": missing, "min_gb": layout.min_disk_gb(name),
+                          "remote": bool(files)})
+        return images, lists
+
+    # -- jobs
+
+    def _job_event(self, kind, info):
+        self.notify(kind, info)
+
+    def download(self, kind, name):
+        title = _("Download {name}", name=name)
+        self.jobs.add(title, lambda job: self._download(job, kind, name))
+
+    def _download(self, job, kind, name):
+        if self.catalog is None:
+            job.step(_("Reading the list of the Labdoo FTP server"))
+            self.refresh_catalog(job.stop)
+        files = self.remote_image_files(name) if kind == "image" else self.remote_list_files(name)[0]
+        if not files:
+            raise RuntimeError(_("{name} is not on the Labdoo FTP server", name=name))
+        need = [f for f in files if not self._have(f)]
+        job.total = sum(s for _r, s, _m in need) or 1
+        free = shutil.disk_usage(self._existing_parent(self.root)).free
+        if job.total > free:
+            raise RuntimeError(_("Not enough space in {path}: {need} needed, {free} free", path=self.root,
+                                 need=human(job.total), free=human(free)))
+        sums = {}
+        if kind == "image":
+            md5rel = next((r for r, _s, _m in files if r.endswith("/MD5SUM")), None)
+            if md5rel:
+                sums = clonezilla.parse_md5sum(self.get(FTP_BASE + urllib.parse.quote(md5rel)).decode("utf-8", "replace"))
+        for rel, size, mtime in need:
+            self._fetch(job, rel, size)
+            self._verify(job, rel, sums.get(rel.rsplit("/", 1)[1]))
+            with self.lock:
+                self.manifest["files"][rel] = {"size": os.path.getsize(self.path(rel)), "mtime": mtime, "verified": True}
+                self.save()
+        with self.lock:
+            if kind == "image":
+                job.step(_("Reading the image's partitions"))
+                self.manifest["images"][name] = {"complete": True, "parts": self._image_parts(name)}
+                # files of an older version that are no longer in the image
+                keep = {r for r, _s, _m in files}
+                for rel in [r for r in self.manifest["files"] if r.startswith(f"{layout.IMAGES_DIR}/{name}/") and r not in keep]:
+                    self._remove_file(rel)
+            else:
+                self.manifest.setdefault("lists", {})[name] = {"complete": True}
+            self.save()
+
+    def _have(self, f):
+        rel, _size, mtime = f
+        rec = self.manifest["files"].get(rel)
+        return bool(rec and rec.get("verified") and os.path.exists(self.path(rel)) and (not mtime or rec.get("mtime") == mtime))
+
+    @staticmethod
+    def _existing_parent(path):
+        while path and not os.path.exists(path):
+            parent = os.path.dirname(path)
+            if parent == path:
+                break
+            path = parent
+        return path or "."
+
+    def _fetch(self, job, rel, approx):
+        """Download one file, going on from a .part file if there is one."""
+        dest = self.path(rel)
+        os.makedirs(os.path.dirname(dest), exist_ok=True)
+        part = dest + ".part"
+        failures = 0
+        base_done = job.done
+        while True:
+            have = os.path.getsize(part) if os.path.exists(part) else 0
+            try:
+                headers = {"Range": f"bytes={have}-"} if have else {}
+                with self.opener(FTP_BASE + urllib.parse.quote(rel), 60, headers) as r:
+                    if have and r.status != 206:
+                        have = 0
+                    with open(part, "ab" if have else "wb") as f:
+                        job.step(rel.rsplit("/", 1)[1])
+                        while True:
+                            if job.stop.is_set():
+                                raise Cancelled()
+                            b = r.read(CHUNK)
+                            if not b:
+                                break
+                            f.write(b)
+                            have += len(b)
+                            job.progress(base_done + have)
+                break
+            except urllib.error.HTTPError as exc:
+                if exc.code == 416:  # already complete
+                    break
+                failures += 1
+                if failures > 5 or exc.code == 404:
+                    raise RuntimeError(f"{rel}: {exc}") from None
+            except (OSError, ValueError) as exc:
+                failures += 1
+                if failures > 5:
+                    raise RuntimeError(f"{rel}: {exc}") from None
+                log.warning("download of %s interrupted: %s", rel, exc)
+            if job.stop.wait(min(60, 2 ** failures)):
+                raise Cancelled()
+        os.replace(part, dest)
+        job.progress(base_done + os.path.getsize(dest))
+
+    def _verify(self, job, rel, md5=None):
+        path = self.path(rel)
+        name = rel.rsplit("/", 1)[1]
+        job.step(_("Checking {name}", name=name))
+        if md5:
+            ok = md5_file(path, job.stop) == md5
+        elif name.endswith(".zim"):
+            ok = zim_ok(path, job.stop) is not False
+        elif name.endswith((".tar.gz", ".tgz")):
+            ok = gzip_ok(path, job.stop)
+        else:
+            ok = True
+        if not ok:
+            os.remove(path)
+            raise RuntimeError(_("{name} is damaged and was deleted; download it again", name=name))
+
+    def _image_parts(self, name):
+        """Size of each partition's data (from the partclone headers)."""
+        out = {}
+        rel = f"{layout.IMAGES_DIR}/{name}"
+        for part, p in clonezilla.image_parts(self.local_files(rel)).items():
+            try:
+                head = read_head([self.path(f"{rel}/{s}") for s in p["slices"]])
+                h = clonezilla.Header(head)
+                out[part] = {"fs": p["fs"], "data_bytes": h.data_bytes, "block_size": h.block_size, "device_size": h.device_size}
+            except (OSError, clonezilla.ImageError) as exc:
+                log.warning("%s %s: %s", name, part, exc)
+        return out
+
+    def delete(self, kind, name):
+        self.jobs.add(_("Delete {name}", name=name), lambda job: self._delete(job, kind, name))
+
+    def _delete(self, job, kind, name):
+        with self.lock:
+            if kind == "image":
+                shutil.rmtree(self.path(f"{layout.IMAGES_DIR}/{name}"), ignore_errors=True)
+                for rel in [r for r in self.manifest["files"] if r.startswith(f"{layout.IMAGES_DIR}/{name}/")]:
+                    del self.manifest["files"][rel]
+                self.manifest["images"].pop(name, None)
+            else:
+                lists = {x["name"]: x for x in self.local_lists()}
+                entry = lists.get(name)
+                if entry:
+                    used = {i["path"] for other, x in lists.items() if other != name for lang in x["langs"] for i in lang["items"]}
+                    for lang in entry["langs"]:
+                        for i in lang["items"]:
+                            if i["path"] not in used:
+                                self._remove_file(i["path"])
+                self._remove_file(f"{layout.LISTS_DIR}/{name}.txt")
+                self.manifest.setdefault("lists", {}).pop(name, None)
+            self.save()
+
+    def _remove_file(self, rel):
+        for p in (self.path(rel), self.path(rel) + ".part"):
+            try:
+                os.remove(p)
+            except OSError:
+                pass
+        self.manifest["files"].pop(rel, None)
+
+    def check_updates(self):
+        self.jobs.add(_("Check for updates"), lambda job: (job.step(_("Reading the list of the Labdoo FTP server")), self.refresh_catalog(job.stop)))
+
+    def update_all(self):
+        """Download the new versions of everything that has one."""
+        images, lists = self.overview()
+        for row in images + lists:
+            if row["state"] == "update":
+                self.download(row["kind"], row["name"])
+
+    def relocate(self, new_root, mode):
+        """Use another content folder; mode "move", "copy" or "none"."""
+        old = self.root
+
+        def run(job):
+            if mode in ("move", "copy") and os.path.isdir(old):
+                files = []
+                for dirpath, _dirs, names in os.walk(old):
+                    for n in names:
+                        files.append(os.path.relpath(os.path.join(dirpath, n), old))
+                job.total = sum(os.path.getsize(os.path.join(old, f)) for f in files) or 1
+                for f in files:
+                    src = os.path.join(old, f)
+                    dst = os.path.join(new_root, f)
+                    os.makedirs(os.path.dirname(dst), exist_ok=True)
+                    job.step(os.path.basename(f))
+                    size = os.path.getsize(src)
+                    if mode == "move":
+                        try:
+                            os.replace(src, dst)  # same drive: quick
+                            job.progress(job.done + size)
+                            continue
+                        except OSError:
+                            pass
+                    copy_file(src, dst, job)
+                    if mode == "move":
+                        os.remove(src)
+                if mode == "move":
+                    shutil.rmtree(old, ignore_errors=True)
+            with self.lock:
+                self.root = new_root
+                self.load()
+
+        self.jobs.add(_("Move the content folder") if mode == "move" else _("Copy the content folder") if mode == "copy" else _("Change the content folder"), run)
+
+    def write_to_drive(self, target, images, lists):
+        """Copy images and language packages to a folder on a drive, in the
+        layout the Labtix installer reads."""
+        if is_fat(target):
+            raise ValueError(_("{path} is on a FAT drive, which cannot hold files over 4 GB. Use a drive with NTFS, exFAT or ext4.", path=target))
+        rels = []
+        for name in images:
+            rels += [f"{layout.IMAGES_DIR}/{name}/{n}" for n in self.local_files(f"{layout.IMAGES_DIR}/{name}")]
+        by_name = {x["name"]: x for x in self.local_lists()}
+        for name in lists:
+            x = by_name.get(name)
+            if not x:
+                continue
+            rels.append(f"{layout.LISTS_DIR}/{name}.txt")
+            rels += [i["path"] for lang in x["langs"] for i in lang["items"]]
+        rels = sorted(set(rels))
+
+        def run(job):
+            need = 0
+            for rel in rels:
+                dst = os.path.join(target, *rel.split("/"))
+                size = os.path.getsize(self.path(rel))
+                if not (os.path.exists(dst) and os.path.getsize(dst) == size):
+                    need += size
+            free = shutil.disk_usage(target).free
+            if need > free:
+                raise RuntimeError(_("Not enough space in {path}: {need} needed, {free} free", path=target, need=human(need), free=human(free)))
+            job.total = need or 1
+            for rel in rels:
+                dst = os.path.join(target, *rel.split("/"))
+                src = self.path(rel)
+                if os.path.exists(dst) and os.path.getsize(dst) == os.path.getsize(src):
+                    continue
+                os.makedirs(os.path.dirname(dst), exist_ok=True)
+                job.step(rel.rsplit("/", 1)[1])
+                copy_file(src, dst, job)
+
+        self.jobs.add(_("Write to {path}", path=target), run)
+
+
+def read_head(slice_paths):
+    """Partclone header and bitmap from the start of a partition image."""
+
+    class Enough(Exception):
+        pass
+
+    class Collect:
+        def __init__(self):
+            self.buf = bytearray()
+            self.need = None
+
+        def feed(self, data):
+            self.buf += data
+            if self.need is None and len(self.buf) >= clonezilla.HEADER_LEN:
+                self.need = clonezilla.Header(self.buf).data_start
+            if self.need is not None and len(self.buf) >= self.need:
+                raise Enough()
+
+        def state(self):
+            return {}
+
+    col = Collect()
+    st = clonezilla.Stream(col)
+    try:
+        for p in slice_paths:
+            with open(p, "rb") as f:
+                while True:
+                    b = f.read(CHUNK)
+                    if not b:
+                        break
+                    st.feed(b)
+    except Enough:
+        return bytes(col.buf[: col.need])
+    raise clonezilla.ImageError("no partclone header")
+
+
+def copy_file(src, dst, job):
+    tmp = dst + ".part"
+    with open(src, "rb") as fi, open(tmp, "wb") as fo:
+        while True:
+            if job.stop.is_set():
+                raise Cancelled()
+            b = fi.read(8 * CHUNK)
+            if not b:
+                break
+            fo.write(b)
+            job.progress(job.done + len(b))
+    os.replace(tmp, dst)
+
+
+def human(n):
+    n = float(n or 0)
+    for unit in ("B", "KB", "MB", "GB", "TB"):
+        if n < 1000 or unit == "TB":
+            return f"{n:.0f} {unit}" if unit in ("B", "KB") else f"{n:.1f} {unit}"
+        n /= 1000
+    return ""
+
+
+# ---------------------------------------------------------------- jobs
+
+
+class Job:
+    def __init__(self, title, fn):
+        self.title = title
+        self.fn = fn
+        self.stop = threading.Event()
+        self.done = 0
+        self.total = 0
+        self.item = ""
+        self.started = None
+        self.error = None
+        self._points = []
+
+    def step(self, item):
+        self.item = item
+
+    def progress(self, done):
+        self.done = done
+        now = time.monotonic()
+        self._points.append((now, done))
+        while len(self._points) > 2 and now - self._points[0][0] > 30:
+            self._points.pop(0)
+
+    def rate(self):
+        if len(self._points) < 2:
+            return None
+        (t0, d0), (t1, d1) = self._points[0], self._points[-1]
+        return (d1 - d0) / (t1 - t0) if t1 - t0 >= 2 and d1 > d0 else None
+
+    def eta(self):
+        r = self.rate()
+        return (self.total - self.done) / r if r and self.total > self.done else None
+
+
+class Jobs:
+    """Runs jobs one after the other in a background thread."""
+
+    def __init__(self, notify):
+        self.notify = notify
+        self.queue = []
+        self.current = None
+        self.lock = threading.Lock()
+        self.thread = None
+
+    def add(self, title, fn):
+        job = Job(title, fn)
+        with self.lock:
+            self.queue.append(job)
+            if self.thread is None or not self.thread.is_alive():
+                self.thread = threading.Thread(target=self._run, name="content-jobs", daemon=True)
+                self.thread.start()
+        self.notify("queued", {"title": title})
+        return job
+
+    def busy(self):
+        with self.lock:
+            return self.current is not None or bool(self.queue)
+
+    def pending(self):
+        with self.lock:
+            return [j.title for j in self.queue]
+
+    def cancel(self):
+        with self.lock:
+            self.queue.clear()
+            if self.current:
+                self.current.stop.set()
+
+    def _run(self):
+        while True:
+            with self.lock:
+                if not self.queue:
+                    self.current = None
+                    return
+                job = self.current = self.queue.pop(0)
+            job.started = time.time()
+            try:
+                job.fn(job)
+            except Cancelled:
+                job.error = _("Stopped")
+            except Exception as exc:  # noqa: BLE001 - shown to the user
+                log.exception("%s failed", job.title)
+                job.error = str(exc)
+            with self.lock:
+                self.current = None
+                last = not self.queue
+            self.notify("finished", {"title": job.title, "error": job.error, "last": last})
+
+
+# ---------------------------------------------------------------- web server for the laptops
+
+
+class ContentServer:
+    """Gives the content files to the laptops: GET with Range, only with
+    the server token in the X-Labdoo-Token header."""
+
+    def __init__(self, root_getter, token, bind, port):
+        self.root_getter = root_getter
+        self.token = token
+        self.bind = bind
+        self.port = port
+        self.httpd = None
+        self.error = None
+
+    def start(self):
+        server = self
+
+        class Handler(http.server.BaseHTTPRequestHandler):
+            protocol_version = "HTTP/1.1"
+
+            def log_message(self, fmt, *args):
+                log.debug("content %s - %s", self.address_string(), fmt % args)
+
+            def do_HEAD(self):
+                self._serve(head=True)
+
+            def do_GET(self):
+                self._serve(head=False)
+
+            def _fail(self, code):
+                self.send_response(code)
+                self.send_header("Content-Length", "0")
+                self.end_headers()
+
+            def _serve(self, head):
+                import hmac
+
+                if not hmac.compare_digest(self.headers.get(TOKEN_HEADER, ""), str(server.token)):
+                    return self._fail(403)
+                path = server.resolve(urllib.parse.unquote(urllib.parse.urlsplit(self.path).path))
+                if path is None:
+                    return self._fail(404)
+                size = os.path.getsize(path)
+                start, end = 0, size
+                rng = self.headers.get("Range")
+                if rng:
+                    m = re.match(r"bytes=(\d+)-(\d*)$", rng.strip())
+                    if not m:
+                        return self._fail(416)
+                    start = int(m.group(1))
+                    end = min(size, int(m.group(2)) + 1) if m.group(2) else size
+                    if start >= size or start >= end:
+                        return self._fail(416)
+                self.send_response(206 if rng else 200)
+                self.send_header("Content-Type", "application/octet-stream")
+                self.send_header("Content-Length", str(end - start))
+                self.send_header("Accept-Ranges", "bytes")
+                if rng:
+                    self.send_header("Content-Range", f"bytes {start}-{end - 1}/{size}")
+                self.end_headers()
+                if head:
+                    return
+                with open(path, "rb") as f:
+                    try:
+                        self.connection.sendfile(f, start, end - start)
+                    except (ConnectionError, OSError) as exc:
+                        log.debug("content transfer ended: %s", exc)
+
+        class Server(socketserver.ThreadingMixIn, http.server.HTTPServer):
+            daemon_threads = True
+            allow_reuse_address = True
+
+        try:
+            self.httpd = Server((self.bind, self.port), Handler)
+        except OSError as exc:
+            self.error = f"cannot listen on {self.bind}:{self.port}: {exc}"
+            log.warning(self.error)
+            return False
+        threading.Thread(target=self.httpd.serve_forever, name="content-server", daemon=True).start()
+        log.info("content web server on %s:%d", self.bind, self.port)
+        return True
+
+    def resolve(self, urlpath):
+        """Full path of a requested file inside the content folder, or None."""
+        root = os.path.realpath(self.root_getter())
+        rel = urlpath.lstrip("/")
+        parts = rel.split("/")
+        if not rel or any(p in ("", ".", "..") or p.startswith(".") for p in parts) or rel.endswith(".part"):
+            return None
+        full = os.path.realpath(os.path.join(root, *parts))
+        if not full.startswith(root + os.sep) or not os.path.isfile(full):
+            return None
+        return full
+
+    def stop(self):
+        if self.httpd:
+            self.httpd.shutdown()
+            self.httpd.server_close()
+
