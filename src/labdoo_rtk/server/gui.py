@@ -95,6 +95,7 @@ from ..common import version as versions
 from ..common.discovery import local_ipv4_addresses
 from . import clientconfig, firefox, flash, labdoo, present, stick, transfer
 from . import config as server_config
+from . import labels as labelsheet
 from . import i18n
 from .i18n import _
 
@@ -1933,19 +1934,20 @@ class DevicePickDialog(QDialog):
 
 class PrintLabelsDialog(QDialog):
     """Pick laptops with a Labdoo ID whose labels to print. After exec(),
-    ids holds the chosen Labdoo IDs."""
+    ids holds the chosen Labdoo IDs and choice "pdf" or "print"."""
 
     COLS = ("Labdoo ID", "Labdoo status", "Model", "Serial", "Date added")
 
-    def __init__(self, parent, db):
+    def __init__(self, parent, db, preselect=()):
         super().__init__(parent)
         self.ids = []
+        self.choice = None
         self.setWindowTitle(_("Print labels"))
         self.resize(820, 560)
         lay = QVBoxLayout(self)
         devs = db.all()
         tagged = [d for d in devs if d.get("labdoo_id")]
-        text = _("Select the laptops whose labels you want to print. The labels open on labdoo.org in the browser; print them from there.")
+        text = _("Select the laptops whose labels you want to print.")
         if len(tagged) < len(devs):
             text += " " + _("{n} laptop(s) without Labdoo ID are not listed.", n=len(devs) - len(tagged))
         info = QLabel(text)
@@ -1960,17 +1962,26 @@ class PrintLabelsDialog(QDialog):
             )
             for d in tagged
         ])
+        pre = set(preselect)
+        sel = QItemSelection()
+        for r in range(self.pick.table.rowCount()):
+            e = self.pick.entry_at(r)
+            if e and e["serial"] in pre:
+                sel.select(self.pick.table.model().index(r, 0), self.pick.table.model().index(r, len(self.COLS) - 1))
+        self.pick.table.selectionModel().select(sel, QItemSelectionModel.ClearAndSelect)
         self.pick.changed.connect(self._update_buttons)
-        self.pick.table.doubleClicked.connect(lambda *_a: self.do_print())
         lay.addWidget(self.pick, 1)
         bottom = QHBoxLayout()
         bottom.addStretch(1)
-        self.btn_print = QPushButton(_("Print labels"))
+        self.btn_pdf = QPushButton(_("Save as PDF…"))
+        self.btn_pdf.clicked.connect(lambda: self._choose("pdf"))
+        self.btn_print = QPushButton(_("Print…"))
         self.btn_print.setDefault(True)
-        self.btn_print.clicked.connect(self.do_print)
+        self.btn_print.clicked.connect(lambda: self._choose("print"))
         cancel = QPushButton(_("Cancel"))
         cancel.setAutoDefault(False)
         cancel.clicked.connect(self.reject)
+        bottom.addWidget(self.btn_pdf)
         bottom.addWidget(self.btn_print)
         bottom.addWidget(cancel)
         lay.addLayout(bottom)
@@ -1978,13 +1989,35 @@ class PrintLabelsDialog(QDialog):
 
     def _update_buttons(self):
         n = len(self.pick.selected_rows())
-        self.btn_print.setText(_("Print labels of {n}", n=n) if n else _("Print labels"))
-        self.btn_print.setEnabled(n > 0)
+        for b in (self.btn_pdf, self.btn_print):
+            b.setEnabled(n > 0)
 
-    def do_print(self):
+    def _choose(self, choice):
         self.ids = [e["id"] for e in self.pick.selected_entries()]
         if self.ids:
+            self.choice = choice
             self.accept()
+
+
+def label_document(labels, logo, page_size=None):
+    """QTextDocument with the label sheet (labels.sheet_html). With a page
+    size (points) Qt prints no page numbers."""
+    from PySide6.QtGui import QImage, QTextDocument
+
+    doc = QTextDocument()
+    if page_size is not None:
+        doc.setPageSize(page_size)
+    for name, data in label_resources(labels, logo).items():
+        doc.addResource(QTextDocument.ImageResource, QUrl(name), QImage.fromData(data))
+    doc.setHtml(labelsheet.sheet_html(labels, logo=bool(logo)))
+    return doc
+
+
+def label_resources(labels, logo):
+    res = labelsheet.resources(labels)
+    if logo:
+        res["logo.png"] = logo
+    return res
 
 
 def load_usb_state(path):
@@ -2842,7 +2875,7 @@ class MainWindow(QMainWindow):
         self.btn_labdoo_import.setToolTip(_("Add a laptop from labdoo.org by its Labdoo ID"))
         self.btn_labdoo_import.clicked.connect(self.import_labdoo)
         self.btn_labels = QPushButton(_("Print labels…"))
-        self.btn_labels.setToolTip(_("Print the Labdoo labels of the selected laptops. With none selected, choose them in a list."))
+        self.btn_labels.setToolTip(_("Print the Labdoo labels or save them as PDF"))
         self.btn_labels.clicked.connect(self.print_labels)
         top.addWidget(self.btn_labdoo_update)
         top.addWidget(self.btn_labdoo_import)
@@ -3136,29 +3169,48 @@ class MainWindow(QMainWindow):
         self.detail.set_labdoo_on(on)
 
     def print_labels(self):
-        """Open Labdoo's label page for the selected laptops; with none
-        selected, choose them in a dialog first."""
-        serials = self.selected_serials()
-        if serials:
-            devs = [self.db.get(s) for s in serials]
-            ids = [d["labdoo_id"] for d in devs if d and d.get("labdoo_id")]
-            if not ids:
-                QMessageBox.information(
-                    self, _("Print labels"),
-                    _("None of the selected laptops has a Labdoo ID yet. Tag them on labdoo.org first."),
-                )
+        """Choose laptops (the selected ones preselected), load their labels
+        from labdoo.org and print them or save them as PDF."""
+        dlg = PrintLabelsDialog(self, self.db, self.selected_serials())
+        if not dlg.exec():
+            return
+        choice, ids = dlg.choice, dlg.ids
+        self._labdoo_run(
+            lambda progress, cancel: labelsheet.fetch(ids),
+            lambda result, error: self._labels_loaded(result, error, choice, len(ids)),
+            _("Loading the labels from labdoo.org …"),
+        )
+
+    def _labels_loaded(self, result, error, choice, wanted):
+        if error:
+            QMessageBox.warning(self, _("Print labels"), error)
+            return
+        labels, logo = result
+        if not labels:
+            QMessageBox.warning(self, _("Print labels"), _("labdoo.org returned no labels for these IDs."))
+            return
+        from PySide6.QtGui import QPageLayout, QPageSize
+        from PySide6.QtCore import QMarginsF
+        from PySide6.QtPrintSupport import QPrintDialog, QPrinter
+
+        printer = QPrinter(QPrinter.HighResolution)
+        printer.setPageLayout(QPageLayout(QPageSize(QPageSize.A4), QPageLayout.Portrait, QMarginsF(10, 10, 10, 10), QPageLayout.Millimeter))
+        if choice == "pdf":
+            name = "labdoo-labels.pdf" if len(labels) > 1 else f"labdoo-labels-{labels[0]['id']}.pdf"
+            path, _filter = QFileDialog.getSaveFileName(self, _("Save as PDF…"), name, "PDF (*.pdf)")
+            if not path:
                 return
-            skipped = len(serials) - len(ids)
-        else:
-            dlg = PrintLabelsDialog(self, self.db)
-            if not dlg.exec():
-                return
-            ids, skipped = dlg.ids, 0
-        for u in labdoo.labels_urls(ids):
-            QDesktopServices.openUrl(QUrl(u))
-        msg = _("Opened the labels of {n} laptop(s) in the browser. Print them from there.", n=len(ids))
-        if skipped:
-            msg += " " + _("{n} without Labdoo ID skipped.", n=skipped)
+            if not path.lower().endswith(".pdf"):
+                path += ".pdf"
+            printer.setOutputFormat(QPrinter.PdfFormat)
+            printer.setOutputFileName(path)
+        elif QPrintDialog(printer, self).exec() != QDialog.Accepted:
+            return
+        label_document(labels, logo, printer.pageRect(QPrinter.Point).size()).print_(printer)
+        msg = _("Saved the labels of {n} laptop(s) to {path}", n=len(labels), path=path) if choice == "pdf" else _(
+            "Sent the labels of {n} laptop(s) to the printer", n=len(labels))
+        if len(labels) < wanted:
+            msg += " " + _("{n} not found on labdoo.org.", n=wanted - len(labels))
         self.statusBar().showMessage(msg, 15000)
 
     def _open_on_labdoo(self, index):

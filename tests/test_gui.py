@@ -478,31 +478,60 @@ def test_print_labels(app, tmp_path, monkeypatch):
     monkeypatch.setattr(gui.QDesktopServices, "openUrl", lambda u: opened.append(u.toString()))
     assert not w.btn_labels.isHidden()
 
-    # selected laptops: their labels on one page, untagged ones skipped
-    w.table.selectAll()
-    w.print_labels()
-    assert len(opened) == 1 and opened[0].count("id=") == 3 and "id=000067212" in opened[0]
-    assert "1 without Labdoo ID skipped" in w.statusBar().currentMessage()
+    page = open(os.path.join(os.path.dirname(__file__), "data", "labels_tables.html"), encoding="utf-8").read()
+    asked = []
 
-    # nothing selected: choose in the dialog
-    w.table.clearSelection()
-    picked = {}
+    def fetch(ids):
+        asked.append(list(ids))
+        return [dict(e, id=i) for e, i in zip(gui.labdoo.parse_labels(page) * 3, ids)], None
+
+    monkeypatch.setattr(gui.labelsheet, "fetch", fetch)
+    seen = {}
 
     def fake_exec(dlg):
-        picked["rows"] = dlg.pick.table.rowCount()
+        seen["rows"] = dlg.pick.table.rowCount()
+        seen["pre"] = [e["serial"] for e in dlg.pick.selected_entries()]
         assert "1 laptop(s) without Labdoo ID" in dlg.findChildren(QtWidgets.QLabel)[0].text()
-        assert not dlg.btn_print.isEnabled()
-        dlg.pick.table.setCurrentCell(1, 0)  # 67211, sorted newest first
-        dlg.pick.select_from(newer=False)
-        assert dlg.btn_print.text() == "Print labels of 2"
-        dlg.do_print()
+        dlg.btn_pdf.click()
         return dlg.result()
 
     monkeypatch.setattr(gui.PrintLabelsDialog, "exec", fake_exec)
-    opened.clear()
-    w.print_labels()
-    assert picked["rows"] == 3
-    assert opened == ["https://platform.labdoo.org/content/tag-one-dooject?id=000067211&id=000067210"]
+    pdf = tmp_path / "labels"
+    monkeypatch.setattr(gui.QFileDialog, "getSaveFileName", lambda *a, **k: (str(pdf), ""))
+
+    def run():
+        w.print_labels()
+        if w.labdoo_job:
+            w.labdoo_job.wait()
+        for _i in range(20):
+            app.processEvents()
+
+    # the selected laptops preselected, always in the dialog; saved as PDF
+    for serial in ("A1", "B2"):
+        for row in range(w.proxy.rowCount()):
+            if w.model.serial_at(w.proxy.mapToSource(w.proxy.index(row, 0)).row()) == serial:
+                w.table.selectionModel().select(w.proxy.index(row, 0), gui.QItemSelectionModel.Select | gui.QItemSelectionModel.Rows)
+    run()
+    assert seen["rows"] == 3 and sorted(seen["pre"]) == ["A1", "B2"]
+    assert sorted(asked[-1]) == ["000067210", "000067211"]
+    out = tmp_path / "labels.pdf"
+    assert out.read_bytes().startswith(b"%PDF") and "labels of 2 laptop(s)" in w.statusBar().currentMessage()
+    assert not opened  # no browser
+
+    # nothing selected: nothing preselected, buttons off until chosen
+    w.table.clearSelection()
+    dlg = gui.PrintLabelsDialog(w, db, [])
+    assert not dlg.btn_print.isEnabled() and not dlg.btn_pdf.isEnabled()
+    dlg.pick.table.setCurrentCell(1, 0)
+    dlg.pick.select_from(newer=False)
+    assert dlg.btn_print.isEnabled()
+
+    # the sheet: no website around it, a QR code per laptop
+    labels = gui.labdoo.parse_labels(page)
+    html = gui.labelsheet.sheet_html(labels)
+    assert "Device&nbsp;tag" in html and "qr-000067220.png" in html and "Not available" in html and "<header" not in html
+    assert set(gui.label_resources(labels, b"x")) == {"qr-000067212.png", "qr-000067220.png", "logo.png"}
+    assert gui.label_document(labels, None).pageCount() >= 1
 
 
 def test_delete_key_and_dont_ask(app, tmp_path, monkeypatch):

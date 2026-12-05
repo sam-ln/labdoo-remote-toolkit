@@ -469,6 +469,15 @@ DE = {
     # markers (the user's own, only local)
     "Markers": "Markierungen",
     "Wiped": "Gelöscht",
+    "Save as PDF…": "Als PDF speichern…",
+    "Print…": "Drucken…",
+    "Select the laptops whose labels you want to print.": "Laptops auswählen, deren Etiketten gedruckt werden sollen.",
+    "Loading the labels from labdoo.org …": "Etiketten werden von labdoo.org geladen …",
+    "labdoo.org returned no labels for these IDs.": "labdoo.org hat für diese IDs keine Etiketten geliefert.",
+    "Saved the labels of {n} laptop(s) to {path}": "Etiketten von {n} Laptop(s) in {path} gespeichert",
+    "Sent the labels of {n} laptop(s) to the printer": "Etiketten von {n} Laptop(s) an den Drucker gesendet",
+    "{n} not found on labdoo.org.": "{n} auf labdoo.org nicht gefunden.",
+    "Print the Labdoo labels or save them as PDF": "Labdoo-Etiketten drucken oder als PDF speichern",
     "By sam-ln. Published under the MIT license.": "Von sam-ln. Veröffentlicht unter der MIT-Lizenz.",
     "Check for updates": "Nach Aktualisierungen suchen",
     "Choose the laptops to export. CSV is for spreadsheets; JSON keeps everything and can be imported again.": (

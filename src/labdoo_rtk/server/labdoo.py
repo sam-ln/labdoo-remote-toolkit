@@ -99,6 +99,60 @@ def labels_urls(labdoo_ids, per_page=LABELS_PER_PAGE):
     ]
 
 
+LOGO_URL = BASE + "/profiles/labdoo/files/pictures/labdoo-site-logo.png"
+
+
+def _text(fragment):
+    t = re.sub(r"<br\s*/?>", "\n", fragment, flags=re.I)
+    t = html.unescape(re.sub(r"<[^>]+>", "", t))
+    return "\n".join(line.strip() for line in t.splitlines() if line.strip())
+
+
+def parse_labels(page):
+    """The label tables of the tag-one-dooject page, without the site
+    around them: [{"id", "tags": [caption, ...], "battery": [lines],
+    "note"}] in page order."""
+    out = []
+    for table in re.findall(r"<table\b.*?</table>", page or "", flags=re.S | re.I):
+        ids = re.findall(r"ID:\s*(\d{%d})" % ID_DIGITS, table)
+        if not ids:
+            continue
+        tags = []
+        for cell in re.findall(r"<td\b[^>]*>(.*?)</td>", table, flags=re.S | re.I):
+            text = _text(cell)
+            m = re.match(r"(.+?)\s*\nID:\s*\d+", text, flags=re.S)
+            if m:
+                tags.append(" ".join(m.group(1).split()))
+        battery = []
+        m = re.search(r"Battery<br>\s*watt-hours:(.*?)</strong>", table, flags=re.S | re.I)
+        if m:
+            battery = _text(m.group(1)).splitlines()
+        note = ""
+        m = re.search(r"color:\s*red[^>]*>(.*?)</strong>", table, flags=re.S | re.I)
+        if m:
+            note = " ".join(_text(m.group(1)).split())
+        out.append({"id": ids[0], "tags": tags, "battery": battery, "note": note})
+    return out
+
+
+def fetch_labels(labdoo_ids, get=None):
+    """Label data of the IDs from labdoo.org (unknown IDs are skipped)."""
+    out = []
+    for u in labels_urls(labdoo_ids):
+        out += parse_labels((get or _get)(u) or "")
+    return out
+
+
+def fetch_logo():
+    """The Labdoo logo as PNG bytes, or None."""
+    req = urllib.request.Request(LOGO_URL, headers={"User-Agent": f"labdoo-rtk-server/{__version__}"})
+    try:
+        with urllib.request.urlopen(req, timeout=30) as r:
+            return r.read()
+    except (urllib.error.URLError, OSError, http.client.HTTPException):
+        return None
+
+
 def status_name(code):
     """English name of a status code ('S1' -> 'Donated, ...'); translate with _()."""
     return STATUSES.get((code or "").upper())

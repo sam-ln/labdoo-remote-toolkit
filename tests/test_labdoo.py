@@ -192,3 +192,17 @@ def test_labels_urls():
     assert labdoo.labels_urls([]) == []
     urls = labdoo.labels_urls([str(n) for n in range(1, 251)])
     assert len(urls) == 3 and urls[2].count("id=") == 50 and all(len(u) < 2000 for u in urls)
+
+
+def test_parse_labels():
+    import os
+
+    page = open(os.path.join(os.path.dirname(__file__), "data", "labels_tables.html"), encoding="utf-8").read()
+    labels = labdoo.parse_labels("<header>site</header>" + page)
+    assert [e["id"] for e in labels] == ["000067212", "000067220"]
+    assert labels[0]["tags"] == ["Device tag", "Power adap. tag", "Batt. comp. tag"]
+    assert labels[0]["battery"] == ["Not available"] and "donations" in labels[0]["note"]
+    assert labdoo.parse_labels("<html>no labels</html>") == []
+    pages = []
+    assert labdoo.fetch_labels(["67212"], get=lambda u: pages.append(u) or page)[0]["id"] == "000067212"
+    assert pages == [labdoo.labels_urls(["67212"])[0]]
