@@ -30,6 +30,21 @@ FIELDS = (
     "manual",
 )
 
+# what each field must be; anything else in a file is left empty
+TYPES = {
+    "serial": str,
+    "hostname": str,
+    "ip": str,
+    "first_seen": (int, float),
+    "last_seen": (int, float),
+    "report": dict,
+    "labdoo_id": str,
+    "labdoo_status": str,
+    "labdoo_model": str,
+    "notes": str,
+    "manual": dict,
+}
+
 
 class ImportError_(ValueError):
     """The file is not an export of this tool."""
@@ -82,7 +97,8 @@ def import_devices(db, data, overwrite):
     file's values when overwrite is True, else left as they are. Missing
     markers are created by name. Returns (added, updated, skipped)."""
     by_name = {m["name"].casefold(): m["id"] for m in db.markers()}
-    colors = {m.get("name"): m.get("color") for m in data.get("markers") or [] if isinstance(m, dict)}
+    listed = data.get("markers") if isinstance(data.get("markers"), list) else []
+    colors = {m.get("name"): m.get("color") for m in listed if isinstance(m, dict) and isinstance(m.get("color"), str)}
     added = updated = skipped = 0
     for d in data["devices"]:
         if not isinstance(d, dict) or not isinstance(d.get("serial"), str) or not d["serial"].strip():
@@ -94,14 +110,15 @@ def import_devices(db, data, overwrite):
             skipped += 1
             continue
         ids = []
-        for name in d.get("markers") or []:
+        names = d.get("markers") if isinstance(d.get("markers"), list) else []
+        for name in names:
             if not isinstance(name, str) or not name.strip():
                 continue
             key = name.casefold()
             if key not in by_name:
                 by_name[key] = db.add_marker(name, colors.get(name) or "#c9ced6")
             ids.append(by_name[key])
-        fields = {k: d.get(k) for k in FIELDS if k != "serial"}
+        fields = {k: d.get(k) if isinstance(d.get(k), TYPES[k]) else None for k in FIELDS if k != "serial"}
         db.put_device(serial, fields, ids)
         if known:
             updated += 1

@@ -841,6 +841,18 @@ def test_export_import_and_help(app, tmp_path, monkeypatch):
     monkeypatch.setattr(gui.QMessageBox, "exec", lambda self: gui.QMessageBox.Yes)
     w.import_json()
     assert db.get("A1")["notes"] == "imported"
+    # cancel changes nothing, another file is refused with a plain message
+    db.set_notes("A1", "again local")
+    monkeypatch.setattr(gui.QMessageBox, "exec", lambda self: gui.QMessageBox.Cancel)
+    w.import_json()
+    assert db.get("A1")["notes"] == "again local"
+    other = tmp_path / "other.json"
+    other.write_text('{"devices": []}')
+    monkeypatch.setattr(gui.QFileDialog, "getOpenFileName", lambda *a, **k: (str(other), ""))
+    warned = []
+    monkeypatch.setattr(gui.QMessageBox, "warning", lambda *a, **k: warned.append(a[2]))
+    w.import_json()
+    assert warned and "is not an export" in warned[-1]
 
     # update check
     seen = []

@@ -3800,6 +3800,9 @@ class MainWindow(QMainWindow):
             return
         try:
             data = transfer.read(path)
+        except transfer.ImportError_:
+            QMessageBox.warning(self, _("Import"), _("{path} is not an export of the Labdoo Remote Toolkit.", path=path))
+            return
         except (OSError, ValueError) as exc:
             QMessageBox.warning(self, _("Import"), _("Could not read {path}:", path=path) + f"\n{exc}")
             return

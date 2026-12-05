@@ -13,6 +13,7 @@ DE = {
     "Wipe drives…": "Laufwerke löschen…",
     "Stop wipe": "Löschen abbrechen",
     "Run": "Ausführen",
+    "{path} is not an export of the Labdoo Remote Toolkit.": "{path} ist kein Export des Labdoo Remote Toolkit.",
     "Run command…": "Befehl ausführen…",
     "Re-run checks": "Tests wiederholen",
     "Re-run all checks": "Alle Tests wiederholen",

@@ -44,3 +44,25 @@ def test_import_rejects_other_files(tmp_path):
         raise AssertionError
     except transfer.ImportError_:
         pass
+
+
+def test_import_ignores_wrong_types(tmp_path):
+    db = Database(str(tmp_path / "a.sqlite3"))
+    data = {
+        "format": transfer.FORMAT,
+        "markers": "x",
+        "devices": [
+            {"serial": "S1", "report": [1, 2], "manual": "ok", "first_seen": "yesterday", "notes": 5, "markers": "Broken"},
+            {"serial": "S2", "markers": ["Ok", 3, ""], "labdoo_id": "000000001"},
+            {"serial": "  "},
+            "S3",
+        ],
+    }
+    assert transfer.import_devices(db, data, overwrite=False) == (2, 0, 2)
+    d = db.get("S1")
+    assert d["report"] == {} and d["manual"] in (None, {}) and d["notes"] is None and d["markers"] == []
+    assert isinstance(d["first_seen"], (int, float))
+    assert [m["name"] for m in db.markers()] == ["Ok"] and db.get("S2")["labdoo_id"] == "000000001"
+    from labdoo_rtk.server import present
+
+    present.summary(d, False)  # shows without errors
