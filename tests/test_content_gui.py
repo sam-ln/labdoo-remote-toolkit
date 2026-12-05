@@ -1,0 +1,249 @@
+"""Educational Content Manager, Install dialog and the install actions in the main window."""
+
+import copy
+import os
+import time
+
+import pytest
+
+os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+QtWidgets = pytest.importorskip("PySide6.QtWidgets")
+
+from labdoo_rtk.server import content, contentgui, gui  # noqa: E402
+from labdoo_rtk.server.db import Database  # noqa: E402
+
+from content_fixture import IMAGE, FakeFtp, make_root  # noqa: E402
+from sample_report import SAMPLE  # noqa: E402
+
+PROBE = {
+    "link": {"kind": "wifi", "band": "5"},
+    "ram_free": 3 * 1024**3,
+    "uefi": True,
+    "disks": [{"name": "sda", "size_bytes": 500 * 10**9, "size": "500 GB", "type": "SSD", "model": "X", "is_boot_device": False},
+              {"name": "sdb", "size_bytes": 16 * 10**9, "size": "16 GB", "type": "USB", "is_boot_device": True}],
+}
+
+
+@pytest.fixture(scope="module")
+def app():
+    return QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
+
+
+def process(timeout=0.3):
+    t0 = time.time()
+    while time.time() - t0 < timeout:
+        QtWidgets.QApplication.processEvents()
+        time.sleep(0.01)
+
+
+@pytest.fixture
+def store(tmp_path):
+    ftp = FakeFtp(make_root(str(tmp_path / "ftp"))["files"])
+    s = content.Store(str(tmp_path / "content"), get=ftp.get, opener=ftp.opener)
+    s.check_updates()
+    s.download("image", IMAGE)
+    s.download("list", "EN_1")
+    t0 = time.time()
+    while s.jobs.busy():
+        assert time.time() - t0 < 20
+        time.sleep(0.05)
+    return s
+
+
+class Cfg:
+    token_generated = False
+    port = 47810
+    content_port = 47812
+    fragment_mb = 1024
+    path = "x.ini"
+    db_path = ""
+    token = "t"
+    labdoo_online = False
+
+
+def test_content_manager_lists_and_describes(app, store):
+    dlg = contentgui.ContentManagerDialog(None, store, Cfg())
+    names = {}
+    for i in range(dlg.tree.topLevelItemCount()):
+        row = dlg.tree.topLevelItem(i).data(0, gui.Qt.UserRole)
+        if row:
+            names[row["name"]] = dlg.tree.topLevelItem(i)
+    assert set(names) == {IMAGE, "EN_1"}
+    assert names[IMAGE].text(3) == "downloaded"
+    names["EN_1"].setSelected(True)
+    assert "English" in dlg.description.text() or "EN" in dlg.description.text()
+    assert dlg.btn_delete.isEnabled() and dlg.btn_write.isEnabled() and not dlg.btn_download.isEnabled()
+    dlg.close()
+
+
+def make_dialog(store, probe_result=PROBE, installed=None):
+    calls = []
+
+    def probe(serial, media, cb, disk=None):
+        calls.append((serial, media, disk))
+        result = copy.deepcopy(probe_result)
+        if media:
+            result["media"] = media_result()
+        cb(result, None)
+
+    targets = [{"serial": "S1", "model": "T450", "labdoo_id": "000067212", "ip": "127.0.0.1",
+                "report": copy.deepcopy(SAMPLE), "installed": installed}]
+    dlg = contentgui.InstallDialog(None, store, Cfg(), targets, probe, lambda: None)
+    process()
+    return dlg, calls
+
+
+def media_result():
+    return [{"root": "/tmp/labdoo-rtk-media/sdc1/labdoo", "device": "/dev/sdc1", "label": "LABDOO", "fstype": "exfat",
+             "usb_mbit": 480, "rotational": True,
+             "images": [{"name": IMAGE, "path": f"GENERIC_images/{IMAGE}", "meta": ["disk"],
+                         "parts": [{"part": "sda1", "fs": "vfat", "slices": [{"name": "sda1.vfat-ptcl-img.gz.aa", "size": 10**9}]}]}],
+             "lists": [{"list": "EN_1", "langs": [{"lang": "EN", "homepages": "", "items": []}], "missing": [], "info": ""}]}]
+
+
+def test_install_dialog_plan_estimate_and_confirm(app, store):
+    dlg, calls = make_dialog(store)
+    assert calls == [("S1", False, None)]
+    assert dlg.host_edits["S1"].text() == "labdoo-00067212"
+    # the image is preselected on a laptop without an installation
+    assert dlg.image.currentText() == IMAGE
+    dlg.lst.setCurrentIndex(1)
+    assert "Time needed" in dlg.estimate.text() and "Wi-Fi 5 GHz" in dlg.estimate.text()
+    # the boot stick is not offered
+    combo = dlg.disk_combos["S1"]
+    assert [combo.itemData(i)["name"] for i in range(combo.count())] == ["sda"]
+    ok = dlg.buttons.button(QtWidgets.QDialogButtonBox.Ok)
+    assert not ok.isEnabled()  # erasing not confirmed
+    dlg.erase.setChecked(True)
+    assert ok.isEnabled()
+    p = dlg.params("S1")
+    assert p["disk"] == "sda" and p["source"] == "server" and p["port"] == 47812
+    assert p["plan"]["image"]["name"] == IMAGE and p["plan"]["content"]["list"] == "EN_1"
+    assert p["fragment"] == 1024 * 1024 * 1024 and p["hostname"] == "labdoo-00067212"
+    # content only: nothing to confirm
+    dlg.image.setCurrentIndex(0)
+    assert not dlg.erase.isVisible() and ok.isEnabled()
+    assert dlg.params("S1")["plan"]["image"] is None
+
+
+def test_install_dialog_warnings(app, store):
+    bad = dict(PROBE, uefi=False, ram_free=600 * 1024**2)
+    dlg, _calls = make_dialog(store, bad)
+    text = dlg.warnings.text()
+    assert "UEFI" in text and "RAM" in text and "at most 320 MB" in text
+    dlg.fragment.setValue(256)
+    assert "RAM" not in dlg.warnings.text()
+
+
+def test_install_dialog_from_a_drive(app, store):
+    dlg, calls = make_dialog(store)
+    dlg.src_drive.setChecked(True)
+    process()
+    assert calls[-1] == ("S1", True, "sda")  # the target disk is not searched
+    assert "LABDOO" in dlg.drive_combo.currentText()
+    assert dlg.image.currentText() == IMAGE
+    dlg.lst.setCurrentIndex(1)
+    dlg.erase.setChecked(True)
+    p = dlg.params("S1")
+    assert p["source"] == "drive" and p["media"] == "/tmp/labdoo-rtk-media/sdc1/labdoo"
+    assert p["plan"]["image"]["parts"][0]["part"] == "sda1"
+    assert "USB 2" in dlg.estimate.text()
+
+
+# ---------------------------------------------------------------- main window
+
+
+class Backend:
+    def __init__(self):
+        self.progress = {"BUSY": 0.4}
+        self.eta = {"BUSY": 300}
+        self.install = {"BUSY": {"step": "writing sda2", "item": "sda2.ext4-ptcl-img.gz.ab", "fragment": 3, "fragments": 9,
+                                 "fragments_left": 7, "bytes_done": 3 * 10**9, "bytes_total": 9 * 10**9, "rate": 11.5e6}}
+        self.stages = {"BUSY": "installing", "IDLE": "done"}
+        self.sent = []
+
+    def online(self):
+        return {"IDLE", "BUSY"}
+
+    def is_online(self, s):
+        return s in self.online()
+
+    def send_command(self, serial, action, **params):
+        self.sent.append((serial, action, params))
+        return f"id{len(self.sent)}"
+
+
+@pytest.fixture
+def win(app, tmp_path, monkeypatch, store):
+    monkeypatch.setattr(gui.MainWindow, "_startup_labdoo", lambda self: None)
+    db = Database(str(tmp_path / "d.sqlite3"))
+    for s in ("IDLE", "BUSY"):
+        db.touch(s, "h", "127.0.0.1")
+        db.update_report(s, copy.deepcopy(SAMPLE))
+    db.set_stage("BUSY", "installing", "writing sda2")
+    w = gui.MainWindow(Cfg(), db, Backend(), gui.Bridge(), store=store)
+    w.show()
+    yield w
+    w.close()
+
+
+def select(w, *serials):
+    w.table.clearSelection()
+    sm = w.table.selectionModel()
+    for row in range(w.proxy.rowCount()):
+        if w.model.serial_at(w.proxy.mapToSource(w.proxy.index(row, 0)).row()) in serials:
+            F = gui.QItemSelectionModel.SelectionFlag
+            sm.select(w.proxy.index(row, 0), F.Select | F.Rows)
+    QtWidgets.QApplication.processEvents()
+
+
+def test_install_buttons_and_progress(win):
+    w = win
+    select(w, "BUSY")
+    assert w.btn_stop_install.isVisible() and not w.btn_install.isVisible()
+    assert w.detail.install_box.isVisible()
+    text = w.detail.install_label.text()
+    assert "Writing partition sda2" in text and "Fragment 3 of 9 - 7 to go" in text and "11.5 MB/s" in text
+    select(w, "IDLE")
+    assert w.btn_install.isVisible() and w.btn_install.isEnabled() and not w.btn_stop_install.isVisible()
+    assert not w.detail.install_box.isVisible()
+
+
+def test_install_sends_the_plan(win, monkeypatch):
+    w = win
+    select(w, "IDLE")
+
+    def fake_exec(dlg):
+        w.on_event("command_done", "IDLE", {"id": f"id{len(w.backend.sent)}", "result": PROBE})
+        process(0.1)
+        dlg.lst.setCurrentIndex(1)
+        dlg.erase.setChecked(True)
+        return QtWidgets.QDialog.Accepted
+
+    monkeypatch.setattr(contentgui.InstallDialog, "exec", fake_exec)
+    w.do_install()
+    probe, sent = w.backend.sent[0], w.backend.sent[-1]
+    assert probe[1] == "install_probe"
+    assert sent[1] == "install" and sent[2]["disk"] == "sda" and sent[2]["plan"]["content"]["list"] == "EN_1"
+
+
+def test_resume_from_the_context_menu(win):
+    w = win
+    state = {"id": "x", "finished": False, "error": "stopped", "plan": {"image": {"name": IMAGE}}, "done": ["partition"],
+             "options": {"fragment": 128 * 1024 * 1024}}
+    w.db.set_install_state("IDLE", state)
+    select(w, "IDLE")
+    menu = w.context_menu(["IDLE"])
+    action = next(a for a in menu.actions() if a.text() == "Resume installation")
+    action.trigger()
+    serial, action_name, params = w.backend.sent[-1]
+    assert (serial, action_name) == ("IDLE", "install")
+    assert params["resume"]["id"] == "x" and params["fragment"] == 128 * 1024 * 1024 and params["port"] == 47812
+
+
+def test_content_events_show_progress_and_notify(win):
+    w = win
+    w.on_event("content_queued", "", {"title": "Download EN_1"})
+    w.on_event("content_finished", "", {"title": "Download EN_1", "error": None, "last": True})
+    assert "Finished: Download EN_1" in w.statusBar().currentMessage()
+    assert not w.content_label.isVisible()

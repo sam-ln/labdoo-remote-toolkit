@@ -47,7 +47,12 @@ CREATE TABLE IF NOT EXISTS meta (
 # notes: the user's personal notes, only stored here (never sent anywhere)
 # manual: results of checks done by hand, JSON ({"speakers": {"result": "ok", "time": ...}})
 # markers: the user's own markers on this laptop, JSON list of marker ids (only local)
-EXTRA_COLUMNS = ("labdoo_id TEXT", "labdoo_status TEXT", "labdoo_model TEXT", "notes TEXT", "manual TEXT", "markers TEXT")
+# installed: what the installer put on the laptop, JSON ({"os", "image", "content": [...], "finished_at"})
+# install_state: checkpoint of the running or interrupted installation, JSON (kept here to resume)
+EXTRA_COLUMNS = (
+    "labdoo_id TEXT", "labdoo_status TEXT", "labdoo_model TEXT", "notes TEXT", "manual TEXT", "markers TEXT",
+    "installed TEXT", "install_state TEXT",
+)
 
 
 def merge(dst, src):
@@ -91,6 +96,12 @@ class Database:
             d["manual"] = json.loads(d.get("manual") or "{}")
         except ValueError:
             d["manual"] = {}
+        for key in ("installed", "install_state"):
+            try:
+                v = json.loads(d.get(key) or "null")
+                d[key] = v if isinstance(v, dict) else None
+            except ValueError:
+                d[key] = None
         try:
             ids = json.loads(d.get("markers") or "[]")
             d["markers"] = [i for i in ids if isinstance(i, int)] if isinstance(ids, list) else []
@@ -178,6 +189,16 @@ class Database:
             self.conn.execute("UPDATE devices SET manual=? WHERE serial=?", (json.dumps(manual) if manual else None, serial))
             self.conn.commit()
 
+    def set_install_state(self, serial, state):
+        with self.lock:
+            self.conn.execute("UPDATE devices SET install_state=? WHERE serial=?", (json.dumps(state) if state else None, serial))
+            self.conn.commit()
+
+    def set_installed(self, serial, installed):
+        with self.lock:
+            self.conn.execute("UPDATE devices SET installed=? WHERE serial=?", (json.dumps(installed) if installed else None, serial))
+            self.conn.commit()
+
     def set_notes(self, serial, text):
         with self.lock:
             self.conn.execute("UPDATE devices SET notes=? WHERE serial=?", (text or None, serial))
@@ -214,7 +235,7 @@ class Database:
     def put_device(self, serial, fields, marker_ids=()):
         """Insert or replace a laptop's stored values (import of an export).
         fields: hostname, ip, first_seen, last_seen, report, labdoo_*,
-        notes, manual; missing ones are left empty."""
+        notes, manual, installed; missing ones are left empty."""
         def js(v):
             return json.dumps(v) if v else None
 
@@ -230,19 +251,20 @@ class Database:
             fields.get("notes"),
             js(fields.get("manual")),
             js(sorted(set(int(i) for i in marker_ids))),
+            js(fields.get("installed")),
         )
         with self.lock:
             self.conn.execute(
                 """INSERT INTO devices(serial, hostname, ip, first_seen, last_seen, report,
-                       labdoo_id, labdoo_status, labdoo_model, notes, manual, markers)
-                   VALUES(?,?,?,?,?,?,?,?,?,?,?,?)
+                       labdoo_id, labdoo_status, labdoo_model, notes, manual, markers, installed)
+                   VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)
                    ON CONFLICT(serial) DO UPDATE SET
                      hostname=excluded.hostname, ip=excluded.ip, first_seen=excluded.first_seen,
                      last_seen=excluded.last_seen, report=excluded.report,
                      labdoo_id=excluded.labdoo_id, labdoo_status=excluded.labdoo_status,
                      labdoo_model=excluded.labdoo_model, notes=excluded.notes,
-                     manual=excluded.manual, markers=excluded.markers,
-                     stage=NULL, stage_detail=NULL, lost_during=NULL""",
+                     manual=excluded.manual, markers=excluded.markers, installed=excluded.installed,
+                     install_state=NULL, stage=NULL, stage_detail=NULL, lost_during=NULL""",
                 (serial,) + values,
             )
             self.conn.commit()

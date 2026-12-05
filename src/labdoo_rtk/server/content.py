@@ -30,7 +30,7 @@ import urllib.request
 import zlib
 
 from .. import __version__
-from ..common import clonezilla
+from ..common import clonezilla, fmt
 from ..common import content as layout
 from .i18n import _
 
@@ -774,12 +774,7 @@ def copy_file(src, dst, job):
 
 
 def human(n):
-    n = float(n or 0)
-    for unit in ("B", "KB", "MB", "GB", "TB"):
-        if n < 1000 or unit == "TB":
-            return f"{n:.0f} {unit}" if unit in ("B", "KB") else f"{n:.1f} {unit}"
-        n /= 1000
-    return ""
+    return fmt.fmt_bytes(n)
 
 
 # ---------------------------------------------------------------- jobs

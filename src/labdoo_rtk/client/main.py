@@ -19,7 +19,7 @@ import time
 from .. import __version__
 from ..common import discovery, fmt, protocol
 from ..common import version as versions
-from . import checks, config, shred, sound, wifi
+from . import checks, config, install, shred, sound, wifi
 from .collectors import battery, system
 from .util import IS_LINUX, clean_env, info_once
 
@@ -41,7 +41,9 @@ class Client:
         self.checks_thread = None
         self.busy = threading.Lock()  # one shred at a time
         self.shred_stop = threading.Event()
+        self.install_stop = threading.Event()
         self.server = None
+        self.server_host = None  # address of the server we are connected to
         self._reported = set()
         self.started = False
         self.registered = False
@@ -60,12 +62,12 @@ class Client:
         if self.ws is not None:
             self.queue.put_nowait(data)
 
-    def set_stage(self, stage, detail="", progress=None, quiet=False, eta=None):
+    def set_stage(self, stage, detail="", progress=None, quiet=False, eta=None, **extra):
         self.stage = (stage, detail, progress)
         if not quiet:
             log.info("%s", _stage_line(stage, detail), extra={"kind": "stage"})
-        # eta: estimated seconds left while wiping
-        self.send("stage", stage=stage, detail=detail, progress=progress, eta=eta)
+        # eta: estimated seconds left while wiping or installing
+        self.send("stage", stage=stage, detail=detail, progress=progress, eta=eta, **extra)
 
     def send_report(self, part):
         with self.lock:
@@ -138,6 +140,9 @@ class Client:
             "recheck": self._cmd_recheck,
             "stop_shred": self._cmd_stop_shred,
             "play_sound": self._cmd_play_sound,
+            "install_probe": self._cmd_install_probe,
+            "install": self._cmd_install,
+            "stop_install": self._cmd_stop_install,
         }.get(action)
         if target is None:
             self.send("cmd_done", id=cid, rc=None, error=f"unknown action {action}")
@@ -284,6 +289,95 @@ class Client:
         )
         self.send("cmd_done", id=msg["id"], rc=0, error=None)
 
+    def _cmd_install_probe(self, msg):
+        result = install.probe(self.server_host, media=bool(msg.get("media")), exclude_disk=msg.get("disk"))
+        self.send("cmd_done", id=msg["id"], rc=0, error=None, result=result)
+
+    def _cmd_install(self, msg):
+        cid = msg["id"]
+        send = self._out(cid)
+
+        def out(text):
+            send(text + "\n")
+            if not text.startswith(("$ ", "  ")):
+                log.debug("install: %s", text)
+
+        if not self.busy.acquire(blocking=False):
+            self.send("cmd_done", id=cid, rc=None, error="a wipe or installation is already running")
+            return
+        try:
+            self.install_stop.clear()
+            resume = msg.get("resume") if isinstance(msg.get("resume"), dict) else None
+            opts = (resume or {}).get("options") or msg
+            kind = (opts.get("source") or "server") if isinstance(opts.get("source"), str) else "server"
+            if kind == "drive":
+                root = opts.get("media")
+                if not root or not os.path.isdir(root):
+                    install.scan_media()  # mounts the drives again after a restart
+                if not root or not os.path.isdir(root):
+                    raise install.InstallError(f"content folder {root} not found on the laptop's drives")
+                source = install.DirSource(root, self.install_stop)
+            else:
+                port = int(msg.get("port") or 0)
+                source = install.HttpSource(f"http://{self.server_host}:{port}/", self.cfg.token, self.install_stop)
+            step("Install")
+            plan = (resume or msg).get("plan") or {}
+            what = " + ".join(x for x in ((plan.get("image") or {}).get("name"), (plan.get("content") or {}).get("list")) if x)
+            log.info("installing %s from the %s%s", what, "drive " + source.describe() if kind == "drive" else "server",
+                     " (resuming)" if resume else "")
+            shown = [0.0]
+            last = [0.0]
+
+            def progress(detail, fraction, eta, info):
+                now = time.monotonic()
+                if now - shown[0] >= 30:
+                    shown[0] = now
+                    left = fmt.fmt_duration(eta)
+                    pct = "" if fraction is None else f" {fraction * 100:.0f} %"
+                    log.info("install:%s %s%s", pct, detail, f", {left} left" if left else "")
+                if now - last[0] < 2 and info.get("step") != "done":
+                    return
+                last[0] = now
+                self.set_stage("installing", detail, None if fraction is None else round(fraction, 4), quiet=True,
+                               eta=eta, install=info)
+
+            inst = install.Installer(msg, source, lambda st: self.send("install_state", state=st), progress, out,
+                                     self.install_stop)
+            self.set_stage("installing", "starting", 0.0)
+            try:
+                inst.run()
+            except install.Stopped:
+                self.set_stage("install_done", "stopped, can be resumed")
+                self.send("cmd_done", id=cid, rc=1, error="stopped")
+                return
+            except Exception as exc:
+                log.error("installation failed: %s", exc)
+                log.debug("installation failed", exc_info=True)
+                self.set_stage("install_done", f"failed: {exc}")
+                self.send("cmd_done", id=cid, rc=1, error=str(exc))
+                return
+            st = inst.state
+            text = st.get("os") or "installed"
+            lst = ((st.get("plan") or {}).get("content") or {}).get("list")
+            self.set_stage("install_done", f"{text} ({lst})" if lst else text)
+            self.send("cmd_done", id=cid, rc=0, error=None)
+            if msg.get("shutdown"):
+                self.set_stage("shutting_down", "after installation")
+                time.sleep(3)
+                shred.power_off()
+        except install.InstallError as exc:
+            self.set_stage("install_done", f"failed: {exc}")
+            self.send("cmd_done", id=cid, rc=1, error=str(exc))
+        finally:
+            self.busy.release()
+
+    def _cmd_stop_install(self, msg):
+        if not self.busy.locked():
+            self.send("cmd_done", id=msg["id"], rc=None, error="no installation running")
+            return
+        self.install_stop.set()
+        self.send("cmd_done", id=msg["id"], rc=0, error=None)
+
     def _cmd_power(self, msg, reboot):
         self.set_stage("shutting_down", "reboot" if reboot else "power off")
         self.send("cmd_done", id=msg["id"], rc=0, error=None)
@@ -350,6 +444,7 @@ class Client:
             rejected = 0
             for host, port in candidates:
                 url = f"ws://{host}:{port}/ws"
+                self.server_host = host
                 log.info("connecting to %s (attempt %d)", url, attempt)
                 try:
                     ws = await connect(url, proxy=None, open_timeout=10, ping_interval=10, ping_timeout=20, max_size=2**24)
@@ -454,7 +549,8 @@ DEBUG_LOG_FILE = "/tmp/labdoo-rtk-client-debug.log"  # everything, incl. each co
 
 # report parts not worth a line in the log window
 QUIET_KEYS = ("client_version", "collected_at", "serial_source", "serial", "os", "network", "checks_done")
-STAGE_LABELS = {"stress_test": "stress test", "shredding": "wiping", "shred_done": "wipe", "shutting_down": "shutting down"}
+STAGE_LABELS = {"stress_test": "stress test", "shredding": "wiping", "shred_done": "wipe", "shutting_down": "shutting down",
+                "installing": "installing", "install_done": "installation"}
 
 
 def _stage_line(stage, detail):

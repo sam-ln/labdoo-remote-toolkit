@@ -42,7 +42,7 @@ import urllib.request
 import uuid
 import zlib
 
-from ..common import clonezilla, content
+from ..common import clonezilla, content, fmt
 from .util import IS_LINUX, clean_env, read_file, which
 
 log = logging.getLogger(__name__)
@@ -239,12 +239,7 @@ class Fragments:
 
 
 def fmt_bytes(n):
-    n = float(n or 0)
-    for unit in ("B", "KB", "MB", "GB", "TB"):
-        if n < 1000 or unit == "TB":
-            return f"{n:.0f} {unit}" if unit in ("B", "KB") else f"{n:.1f} {unit}"
-        n /= 1000
-    return ""
+    return fmt.fmt_bytes(n)
 
 
 def sh(cmd, out, env=None, check=True, timeout=None, input_data=None):
@@ -1183,16 +1178,5 @@ def probe(server_ip=None, media=False, exclude_disk=None):
         res["media"] = scan_media(exclude_disk)
     return res
 
-
-def describe_result(state):
-    """What the server records as installed."""
-    plan = state.get("plan") or {}
-    return {
-        "image": (plan.get("image") or {}).get("name"),
-        "os": state.get("os"),
-        "content": (plan.get("content") or {}).get("list"),
-        "disk": (state.get("disk") or {}).get("name"),
-        "finished_at": time.strftime("%Y-%m-%d %H:%M:%S"),
-    }
 
 

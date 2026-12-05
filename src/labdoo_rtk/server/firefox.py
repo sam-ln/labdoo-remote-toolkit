@@ -103,7 +103,8 @@ def form_values(dev):
         # the higher of the battery's design and highest measured voltage
         "volts": _num(present.labdoo_volts(r), 1),
         "amp_hours": "0" if bat_defect else _num(bat.get("full_mah")),
-        "os": "none" if wiped else "",
+        # what the installer put on it, else "none" after a wipe
+        "os": present.installed_text(dev) or ("none" if wiped else ""),
         "technical_note": WIPED_NOTE if wiped else "",
     }
 
