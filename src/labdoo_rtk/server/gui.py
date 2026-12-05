@@ -391,7 +391,8 @@ class MarkerField(QFrame):
         self.edit = QLineEdit()
         self.edit.setFrame(False)
         self.edit.setPlaceholderText(_("Add marker…"))
-        self.edit.setMinimumWidth(130)
+        # the whole placeholder, also in longer translations
+        self.edit.setMinimumWidth(max(130, self.edit.fontMetrics().horizontalAdvance(self.edit.placeholderText()) + 24))
         self.edit.setStyleSheet("QLineEdit { background: transparent; padding: 3px 2px; }")
         self.names = QStringListModel()
         self.completer = QCompleter(self.names, self)
@@ -2896,9 +2897,9 @@ class MainWindow(QMainWindow):
 
         actions = QHBoxLayout()
         self.btn_shred = QPushButton(_("Wipe drives…"))
-        self.btn_shred.setStyleSheet("QPushButton { color: #c62828; font-weight: bold; }")
+        self.btn_shred.setStyleSheet("QPushButton { color: #c62828; font-weight: bold; } QPushButton:disabled { color: palette(mid); }")
         self.btn_stop = QPushButton(_("Stop wipe"))
-        self.btn_stop.setStyleSheet("QPushButton { color: #c62828; font-weight: bold; }")
+        self.btn_stop.setStyleSheet("QPushButton { color: #c62828; font-weight: bold; } QPushButton:disabled { color: palette(mid); }")
         self.btn_stop.setVisible(False)
         self.btn_cmd = QPushButton(_("Run command…"))
         self.btn_recheck = QPushButton(_("Re-run checks"))
