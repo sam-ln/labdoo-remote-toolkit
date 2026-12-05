@@ -36,7 +36,7 @@ Fills the "Create Dootronic" form on platform.labdoo.org with a laptop's data fr
    <img src="docs/usb.png" width="560" alt="Prepare USB Boot Device dialog">
 
 3. **Laptops.** Start a laptop from the stick (boot menu key, often F12, F9 or Esc). It appears in the server's list after a minute. When the tests are done, select it and click **Wipe drives…**. The server computer and the laptops must be in the same Wi-Fi.
-4. **Labdoo.org.** Install the extension (Help → Get browser extension… in the server). Open "Create Dootronic" on platform.labdoo.org, click the orange laptop in the Firefox toolbar and pick the laptop. Add a photo (Photo with phone… in the popup), check the values and save.
+4. **Labdoo.org.** Install the extension (Help → Get browser extension… in the server). Open "Create Dootronic" on platform.labdoo.org, click the orange laptop in the Firefox toolbar and pick the laptop. Add a photo (Smartphone image upload tab in the popup), check the values and save.
 
 ## More
 
