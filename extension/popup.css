@@ -61,7 +61,12 @@ footer button:disabled { opacity: .5; cursor: default; }
 #photo-ask .buttons { margin-top: 10px; }
 #photo-run { text-align: center; }
 #photo-run .buttons { justify-content: center; margin-top: 10px; }
-#photo-qr { display: block; margin: 8px auto; width: 220px; height: 220px; background: #fff; image-rendering: pixelated; }
+#photo-qr-box { position: relative; margin: 8px auto; width: 220px; height: 220px; }
+#photo-qr { display: block; width: 220px; height: 220px; background: #fff; image-rendering: pixelated; }
+#photo-qr[hidden] { display: none; }
+/* placeholder until the QR code is there */
+#photo-wait { position: absolute; inset: 0; margin: auto; }
+.spinner.big { width: 36px; height: 36px; border-width: 3px; }
 #photo-url { font-size: 12px; overflow-wrap: anywhere; }
 #photo-network { margin-top: 10px; }
 #photo-network h3 { font-size: 12px; margin: 0 0 4px; color: var(--muted); font-weight: 600; }
