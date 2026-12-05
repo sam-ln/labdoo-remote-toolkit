@@ -236,3 +236,25 @@ def test_version_tuple():
     assert gui.version_tuple("0.17.0-rc1") > gui.version_tuple("0.16.9")
     assert gui.version_tuple("") == (0,)
     assert gui.version_tuple("1.0") > gui.version_tuple("0.99.0")
+
+
+def test_marker_chips_spacing_and_height(app):
+    f = gui.MarkerField()
+    defs = [{"id": i, "name": f"Marker number {i}", "color": gui.MARKER_COLORS[i]} for i in range(5)]
+    f.set_markers(defs, [0])
+    f.resize(500, f.flow.heightForWidth(500))
+    f.show()
+    QtWidgets.QApplication.processEvents()
+    one_row = f.flow.heightForWidth(500)
+    m = f.flow.contentsMargins()
+    chip = f.chips[0].geometry()
+    assert m.left() > 0 and chip.x() >= m.left() and chip.y() >= m.top()
+    f.set_markers(defs, [0, 1, 2, 3, 4])
+    QtWidgets.QApplication.processEvents()
+    assert f.flow.heightForWidth(500) > one_row  # wraps into more rows
+    f.resize(500, f.flow.heightForWidth(500))
+    QtWidgets.QApplication.processEvents()
+    a, b = f.chips[0].geometry(), f.chips[1].geometry()
+    assert b.x() - a.right() > f.flow.spacing() - 1  # gap between chips
+    assert f.sizePolicy().hasHeightForWidth()  # never squeezed below its rows
+    f.close()

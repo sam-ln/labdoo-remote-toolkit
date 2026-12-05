@@ -74,6 +74,7 @@ from PySide6.QtWidgets import (
     QPushButton,
     QRadioButton,
     QScrollArea,
+    QSizePolicy,
     QSpinBox,
     QSplitter,
     QStyle,
@@ -347,6 +348,9 @@ class FlowLayout(QLayout):
         return size + QSize(m.left() + m.right(), m.top() + m.bottom())
 
     def _layout(self, rect, test):
+        m = self.contentsMargins()
+        outer = rect
+        rect = rect.adjusted(m.left(), m.top(), -m.right(), -m.bottom())
         x, y, line = rect.x(), rect.y(), 0
         sp = self.spacing()
         for item in self.items:
@@ -359,7 +363,7 @@ class FlowLayout(QLayout):
                 item.setGeometry(QRect(QPoint(x, y), hint))
             x += hint.width() + sp
             line = max(line, hint.height())
-        return y + line - rect.y()
+        return y + line + m.bottom() - outer.y()
 
 
 def marker_chip_style(color):
@@ -384,7 +388,11 @@ class MarkerField(QFrame):
         self.setFrameShape(QFrame.StyledPanel)
         self.setStyleSheet("QFrame#marker_field { background: palette(base); border: 1px solid palette(mid); border-radius: 3px; }")
         self.setCursor(Qt.IBeamCursor)
-        self.flow = FlowLayout(self, margin=4, spacing=5)
+        self.flow = FlowLayout(self, margin=6, spacing=6)
+        # as high as the rows of chips need, never squeezed by the notes below
+        policy = QSizePolicy(QSizePolicy.Preferred, QSizePolicy.Fixed)
+        policy.setHeightForWidth(True)
+        self.setSizePolicy(policy)
         self.defs = []
         self.ids = []
         self.chips = []
