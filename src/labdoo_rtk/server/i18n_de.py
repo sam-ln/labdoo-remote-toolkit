@@ -19,8 +19,6 @@ DE = {
     "Shut down": "Herunterfahren",
     "Delete record": "Eintrag löschen",
     "&File": "&Datei",
-    "Export CSV…": "CSV exportieren…",
-    "Export CSV": "CSV exportieren",
     "Open data folder": "Datenordner öffnen",
     "Quit": "Beenden",
     "&Settings": "&Einstellungen",
@@ -54,7 +52,6 @@ DE = {
     "{n} selected device(s) are offline and are skipped": "{n} ausgewählte(s) Gerät(e) offline, werden übersprungen",
     "Not sent": "Nicht gesendet",
     "Could not send to:": "Konnte nicht senden an:",
-    "{action} {n} device(s)?": "{action}: {n} Gerät(e)?",
     "Stop the wipe on {n} device(s)?": "Löschen auf {n} Gerät(en) abbrechen?",
     "The drives are left partly wiped. A running built-in SSD erase finishes first.": (
         "Die Laufwerke bleiben teilweise gelöscht. Ein laufendes SSD-internes Löschen läuft noch zu Ende."
@@ -68,13 +65,9 @@ DE = {
     # detail panel
     "No device selected": "Kein Gerät ausgewählt",
     "Unknown model": "Unbekanntes Modell",
-    "Copy all": "Alles kopieren",
-    "Copy JSON": "JSON kopieren",
     "Copy": "Kopieren",
     "Copy value": "Wert kopieren",
     "Copied": "Kopiert",
-    "all details": "alle Angaben",
-    "JSON report": "JSON-Bericht",
     "Information": "Informationen",
     "Tests": "Tests",
     "Events": "Ereignisse",
@@ -282,7 +275,12 @@ DE = {
     "no battery installed": "kein Akku eingebaut",
     "defect": "defekt",
     "unverified": "nicht bestätigt",
-    "not seen charging or discharging yet": "noch nicht beim Laden oder Entladen gesehen",
+    "unplug the charged laptop from the power adapter to test the battery": (
+        "Entferne den Laptop bei ausreichender Ladung vom Netzteil, um den Akku zu testen."
+    ),
+    "{t} °C under load, over the limit of {limit} °C but within the tolerance: clean the cooling if possible": (
+        "{t} °C unter Last, über der Grenze von {limit} °C, aber in der Toleranz: Kühlung möglichst reinigen"
+    ),
     "estimated runtime only {v} min": "geschätzte Laufzeit nur {v} min",
     "Charge on battery": "Ladung im Akkubetrieb",
     "very low capacity ({v} Wh)": "sehr geringe Kapazität ({v} Wh)",
@@ -470,6 +468,53 @@ DE = {
     "Personal notes": "Persönliche Notizen",
     # markers (the user's own, only local)
     "Markers": "Markierungen",
+    "Wiped": "Gelöscht",
+    "Save as PDF…": "Als PDF speichern…",
+    "Print…": "Drucken…",
+    "Select the laptops whose labels you want to print.": "Laptops auswählen, deren Etiketten gedruckt werden sollen.",
+    "Loading the labels from labdoo.org …": "Etiketten werden von labdoo.org geladen …",
+    "labdoo.org returned no labels for these IDs.": "labdoo.org hat für diese IDs keine Etiketten geliefert.",
+    "Saved the labels of {n} laptop(s) to {path}": "Etiketten von {n} Laptop(s) in {path} gespeichert",
+    "Sent the labels of {n} laptop(s) to the printer": "Etiketten von {n} Laptop(s) an den Drucker gesendet",
+    "{n} not found on labdoo.org.": "{n} auf labdoo.org nicht gefunden.",
+    "Print the Labdoo labels or save them as PDF": "Labdoo-Etiketten drucken oder als PDF speichern",
+    "By sam-ln. Published under the MIT license.": "Von sam-ln. Veröffentlicht unter der MIT-Lizenz.",
+    "Check for updates": "Nach Aktualisierungen suchen",
+    "Choose the laptops to export. CSV is for spreadsheets; JSON keeps everything and can be imported again.": (
+        "Laptops für den Export auswählen. CSV ist für Tabellen, JSON enthält alles und kann wieder importiert werden."
+    ),
+    "Could not reach GitHub: {error}": "GitHub nicht erreichbar: {error}",
+    "Could not read {path}:": "{path} konnte nicht gelesen werden:",
+    "Do you want to overwrite the values of existing devices?": "Möchtest du die Werte bestehender Geräte überschreiben?",
+    "Export": "Exportieren",
+    "Export as CSV": "Als CSV exportieren",
+    "Export as JSON": "Als JSON exportieren",
+    "Export…": "Exportieren…",
+    "Import failed: {error}": "Import fehlgeschlagen: {error}",
+    "Imported: {added} added, {updated} updated, {skipped} skipped": (
+        "Importiert: {added} hinzugefügt, {updated} aktualisiert, {skipped} übersprungen"
+    ),
+    "Import…": "Importieren…",
+    "Keep existing": "Bestehende behalten",
+    "Overwrite": "Überschreiben",
+    "Source code on GitHub": "Quellcode auf GitHub",
+    "Uses:": "Verwendet:",
+    "Version {new} is available (you have {old}). Open the download page on GitHub?": (
+        "Version {new} ist verfügbar (installiert: {old}). Downloadseite auf GitHub öffnen?"
+    ),
+    "You have the latest version ({version}).": "Die neueste Version ist installiert ({version}).",
+    "{n} of the laptops are already in the list.": "{n} der Laptops sind schon in der Liste.",
+    "{n} of {total} selected": "{n} von {total} ausgewählt",
+    "Add marker…": "Markierung hinzufügen…",
+    "Remove this marker": "Markierung entfernen",
+    "Type to add a marker, or a new name to create one. Edit all markers under File → Manage markers…": (
+        "Tippen, um eine Markierung hinzuzufügen, oder einen neuen Namen, um eine anzulegen. "
+        "Alle Markierungen unter Datei → Markierungen verwalten… bearbeiten"
+    ),
+    "Copy all information": "Alle Informationen kopieren",
+    "Copy as JSON": "Als JSON kopieren",
+    "Copied the information of {n} device(s)": "Informationen von {n} Gerät(en) kopiert",
+    "Copied the report of {n} device(s) as JSON": "Bericht von {n} Gerät(en) als JSON kopiert",
     "&Markers": "&Markierungen",
     "Manage markers": "Markierungen verwalten",
     "Manage markers…": "Markierungen verwalten…",

@@ -537,10 +537,11 @@ def _bluetooth_test(dev, online):
     return _test("bluetooth", "Bluetooth", state, bt.get("detail") or "", details)
 
 
-# Labdoo's Labtix guide: up to 75 °C under full load is acceptable, at 80 °C
-# its stress test stops and the cooling needs work
+# Labdoo's Labtix guide: up to 75 °C under full load is acceptable, 80 °C is
+# the limit. Up to 5 °C over it is tolerated with a warning, above that it fails.
 STRESS_WARN_C = 75
 STRESS_STOP_C = 80
+STRESS_TOLERANCE_C = 5
 
 
 def _stress_test(dev, online):
@@ -576,9 +577,16 @@ def _stress_test(dev, online):
     summary = verdict or s.get("error") or ""
     # worded here by Labdoo's limits (the client's verdict is English)
     if isinstance(peak, (int, float)):
-        if peak >= STRESS_STOP_C and state != FAIL:
+        if peak > STRESS_STOP_C + STRESS_TOLERANCE_C and state != FAIL:
             state = FAIL
             summary = _("{t} °C under load: the cooling needs cleaning or new thermal paste (limit {limit} °C)", t=f"{peak:g}", limit=f"{STRESS_STOP_C:g}")
+        elif peak >= STRESS_STOP_C and state != FAIL:
+            state = WARN
+            summary = _(
+                "{t} °C under load, over the limit of {limit} °C but within the tolerance: clean the cooling if possible",
+                t=f"{peak:g}",
+                limit=f"{STRESS_STOP_C:g}",
+            )
         elif peak > STRESS_WARN_C and state == PASS:
             state = WARN
             summary = _("{t} °C under load, more than {limit} °C", t=f"{peak:g}", limit=f"{STRESS_WARN_C:g}")
@@ -671,8 +679,9 @@ def status_text_with_online(dev, online, progress=None):
     return text
 
 
-def status(dev, online, progress=None, eta=None):
-    """Values for the status column: text, overall state, shred progress."""
+def status(dev, online, progress=None, eta=None, wipe=True):
+    """Values for the status column: text, overall state, shred progress.
+    wipe=False: leave the wipe out of the text (the list has its own column)."""
     results = tests(dev, online)
     passed, counted, failed, running = test_counts(results)
     unverified = any(t["state"] == UNVERIFIED for t in results)
@@ -684,7 +693,7 @@ def status(dev, online, progress=None, eta=None):
         text = _("not connected yet")
     elif shredding:
         pct = progress if isinstance(progress, (int, float)) else None
-        text = _("Wiping {pct} %", pct=f"{pct * 100:.0f}") if pct is not None else _("Wiping")
+        text = _("Wiping {pct} %", pct=f"{pct * 100:.0f}") if pct is not None and wipe else _("Wiping")
         left = fmt.fmt_duration(eta)
         if left:
             text += " - " + _("{t} left", t=left)
@@ -702,7 +711,7 @@ def status(dev, online, progress=None, eta=None):
         text = _("shutting down")
     else:
         text = score
-    if shred and not shredding:
+    if shred and not shredding and wipe:
         text += " - " + wipe_text(shred, upper=True)
     if failed or (shred and not shred.get("ok")) or dev.get("lost_during"):
         state = FAIL
@@ -760,8 +769,8 @@ def labdoo_values(dev):
     })
 def summary(dev, online, progress=None, eta=None):
     """Values for the device list."""
-    r = dev.get("report") or {}
-    st = status(dev, online, progress, eta)
+    shred = (dev.get("report") or {}).get("shred")
+    st = status(dev, online, progress, eta, wipe=False)
     return {
         "online": online,
         "serial": dev["serial"],
@@ -772,6 +781,9 @@ def summary(dev, online, progress=None, eta=None):
         "shredding": st["shredding"],
         "progress": st["progress"],
         "eta": eta if st["shredding"] else None,
+        # the Wiped column: "ok", "stopped", "failed" or None
+        "wiped": (("ok" if shred.get("ok") else "stopped" if shred.get("stopped") else "failed") if shred else None),
+        "wiped_text": wipe_text(shred) if shred else "",
         "added": dev.get("first_seen") or 0,
     }
 

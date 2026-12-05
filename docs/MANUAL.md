@@ -85,18 +85,17 @@ The laptop and the server computer must be in the same network. The laptop finds
 
 ### The list
 
-Each laptop appears with its serial number, model and status. The dot in the status column is green while the laptop is connected and grey when it is off or gone. The list keeps every laptop until you delete it, also after a restart of the server. Type in the filter field to search by serial number, model or status; click a column header to sort.
+Each laptop appears with its serial number, model and status. The dot in the status column is green while the laptop is connected and grey when it is off or gone. The **Wiped** column shows a tick when the drives were wiped, a spinner with the percentage while they are being wiped and a red cross when a wipe failed or was stopped (hover it for details). The list keeps every laptop until you delete it, also after a restart of the server. Type in the filter field to search by serial number, model or status; click a column header to sort.
 
 | Status | Meaning |
 |---|---|
 | `5/5 passed` | all checks done and passed (green) |
 | `4/5 passed` (red) | a check failed; hover the line to see which |
 | `testing: …` (blue) | the checks are running |
-| `Wiping 37 % - ~1 h 6 min left` | the drives are being wiped |
-| `wiped` / `WIPE FAILED` / `WIPE STOPPED` | result of the last wipe |
+| `Wiping - ~1 h 6 min left` | the drives are being wiped |
 | `Connection lost during stress test` | the connection broke during a check — often a sign of overheating or a crash |
 
-Select several laptops with Ctrl or Shift to send a command to all of them.
+Select several laptops with Ctrl or Shift to send a command to all of them; the buttons show how many laptops they act on. Right-click a laptop for the same commands and for **Copy all information**, **Copy as JSON**, the Labdoo page and **Delete record**.
 
 ### Markers
 
@@ -104,18 +103,17 @@ Select several laptops with Ctrl or Shift to send a command to all of them.
 
 Markers are your own notes on the state of a laptop, for example "Waiting for pickup", "Needs power adapter" or "Needs replacement battery". They are only stored on this computer and never sent to labdoo.org.
 
-- **Set:** select a laptop and click a marker above the tabs. A set marker is filled with its colour and has a tick; click it again to remove it.
-- **List:** the **Markers** column shows one coloured dot per marker; hover it to see the names. Click the header to sort by markers.
-- **Filter:** the box next to the filter field shows only the laptops with one marker, or those **Without marker**. The filter field also finds marker names.
-- **New marker…** in the details creates a marker and sets it on the selected laptop.
-- **Markers → Manage markers…** creates, edits (name and colour) and deletes markers. Deleting a marker removes it from all laptops.
+- **Set:** select a laptop; the **Markers** field between the information and the personal notes shows its markers. Click into the field to pick a marker from the list, or type its name and press Enter. A new name creates a new marker. The × on a marker removes it from the laptop.
+- **List:** the first column shows one coloured dot per marker; hover it to see the names. It appears as soon as a laptop has a marker and is as wide as the most markers on one laptop.
+- **Filter:** the box next to the filter field (shown while markers are in use) lists only the laptops with one marker, or those **Without marker**. The filter field also finds marker names.
+- **File → Manage markers…** creates, edits (name and colour) and deletes markers. Deleting a marker removes it from all laptops.
 - **Colour:** one of ten pastel colours or **Other…** for any colour.
 
-A new list starts with three example markers in the language the server had at that moment; rename or delete them as you like. The CSV export has a column with the marker names.
+A new list starts with three example markers in the language the server had at that moment; rename or delete them as you like. The export has the marker names.
 
 ### Information
 
-The Information tab shows the device and its hardware. Rows with an arrow open on click: the model's product number and BIOS, CPU name and threads, each RAM module, battery details, each drive, and, while the laptop is connected, its IP address and client version under **Status**. Hover any value and click **Copy** to copy it; **Copy all** copies everything as text, **Copy JSON** the raw data.
+The Information tab shows the device and its hardware. Rows with an arrow open on click: the model's product number and BIOS, CPU name and threads, each RAM module, battery details, each drive, and, while the laptop is connected, its IP address and client version under **Status**. Hover any value and click **Copy** to copy it. To copy everything as text or the raw data as JSON, right-click the laptop in the list.
 
 **Labdoo's minimum requirements** are checked per value. If one is not met, a yellow ⚠ with the reason appears below it; there is no overall verdict, you decide.
 
@@ -142,7 +140,7 @@ The tests run once when a laptop connects for the first time. When a laptop the 
 - **Battery:** passes only once its charge is seen rising on AC or falling on battery. Until then it shows a yellow **?**; a full battery needs the charger unplugged for a few minutes. It fails when the laptop reports it as defect, below 20 % of its original capacity (Labdoo's limit for replacing it), below 10 Wh capacity, under 30 minutes estimated runtime, or with no charge increase after 5 minutes on AC. Unplugging also gives a measured runtime instead of an estimate.
 - **Wi-Fi:** the laptop connected or found networks.
 - **Bluetooth:** the adapter switches on (the details show how many devices nearby it saw). Does not count when the laptop has no Bluetooth; fails when hardware is there but has no driver or is switched off.
-- **Stress test:** 1 minute of full CPU load, as in Labdoo's Labtix. Up to 75 °C is fine, above that it shows a warning; at 80 °C the test stops and fails: clean the fan or renew the thermal paste.
+- **Stress test:** 1 minute of full CPU load, as in Labdoo's Labtix. Up to 75 °C is fine, above that it shows a warning. 80 °C is the limit; up to 5 °C over it is tolerated with a warning, above 85 °C the test stops and fails: clean the fan or renew the thermal paste.
 - **Speakers** (optional, does not count): click **Play sound**. The laptop plays a short chime at 35 % volume, first on the left, then on the right speaker. Then click **Audible** or **Not audible**.
 
 ## Wipe the drives
@@ -175,9 +173,10 @@ After the wipe, the result per drive is under **Wipe** in the Information tab, a
   ![Command log with output](manual/command-log.png)
 
 - **Re-run checks** runs all hardware checks and tests again, for example after plugging in a charger.
-- **Reboot** / **Shut down** restart or switch off the laptops.
+- **Reboot** / **Shut down** restart or switch off the laptops right away, without asking.
 - **Delete record** (or the Del key in the list) removes the laptops from the list (a connected laptop reappears with its next report). The question before it has a **Don't ask again** box; turn it back on in **Settings → Ask before deleting records**.
-- **File → Export CSV…** saves all laptops as a table for Excel or LibreOffice.
+- **File → Export…** opens a list of the laptops (the selected ones are preselected, else all). **Export as CSV** saves a table for Excel or LibreOffice; **Export as JSON** saves everything the server knows about them (reports, Labdoo data, markers, notes).
+- **File → Import…** reads such a JSON file, for example from another computer. If some laptops are in the list already, the server asks whether to overwrite their values or keep them.
 
 ## Fill the Labdoo form with the Firefox extension
 
@@ -201,10 +200,10 @@ From the laptop it fills: Model, Serial number, Device type, CPU speed, Number o
 
 ### Photo with the phone
 
-On Create Dootronic or on a dootronic's edit page (click **Edit** on its page first), click **Photo with phone…** in the popup.
+On Create Dootronic or on a dootronic's edit page (click **Edit** on its page first), open the **Smartphone image upload** tab in the popup.
 
-1. The first time, the extension asks before it starts a small web server on your computer. Click **Start**. With **Don't ask again** ticked it starts right away next time; the question can be turned back on in **Default values…** under "Photos from the phone".
-2. The popup shows a QR code and the address. Scan it with the phone's camera. Phone and computer must be in the same network.
+1. The first time, the extension asks before it starts a small web server on your computer that other devices in the network can reach with the address in the QR code. Click **Start**. With **Don't ask again** ticked it starts right away next time; the question can be turned back on in **Default values…** under "Photos from the phone".
+2. The popup shows a QR code and the address. Scan it with the phone's camera. Phone and computer must be in the same network; if the computer is in several networks, choose the phone's network under **Switch network**.
 3. The phone shows the model and serial number of the laptop in the form. Tap **Take photo** or **Choose picture**, check the preview and tap **Use this picture**.
 4. The picture goes into the form's image field, and the phone shows that it arrived. To add another picture, remove the one in the form first.
 
@@ -231,14 +230,14 @@ At the first start the server asks whether to load information from labdoo.org; 
 - **Import from Labdoo…** adds laptops from labdoo.org with only their serial number, model, Labdoo ID and status. They stay grey until the laptop itself connects. A laptop that is already in the list gets the ID and status. Two ways:
   - **Labdoo IDs:** type or paste one or more IDs (separated by spaces, commas or new lines; links to a dootronic's page work too).
   - **All of a user:** enter a user ID (the number in the link to the profile, e.g. 0001) and click **Load**. The list shows that user's dootronics, newest first; the ones already in the server are grey. Select with click, Shift+click (range) and Ctrl+click (single ones), or with **Select all**, **All newer than this** and **All older than this** (from the clicked row, by Labdoo ID). Then click **Import**. The user ID is remembered.
-- **Print labels…** opens Labdoo's label page in the browser with the three labels (device, power adapter, battery compartment) of every selected laptop on one page; print them from there. Laptops without a Labdoo ID are skipped. With no laptop selected, a list of all laptops with a Labdoo ID opens; select them the same way as in the import (Shift+click, Ctrl+click, **Select all**, **All newer than this**, **All older than this**) and click **Print labels**. More than 100 laptops open on several pages.
+- **Print labels…** opens a list of all laptops with a Labdoo ID, with the laptops selected in the list preselected. Select them the same way as in the import (Shift+click, Ctrl+click, **Select all**, **All newer than this**, **All older than this**), then **Print…** or **Save as PDF…**. The server loads the three labels (device, power adapter, battery compartment) of each laptop from labdoo.org and prints them on A4 without the website around them.
 - **Firefox extension:** after you fill the form with the extension and save it on the website, the new Labdoo ID is stored with the laptop in the server.
 
 ## Settings, data and versions
 
 - **Settings → Language:** system language, English or Deutsch. Takes effect after restarting the server.
 - **File → Open data folder:** settings, the list of laptops, downloaded images and Ventoy are kept there (`%APPDATA%\LabdooRTK\` on Windows, `~/Library/Application Support/LabdooRTK/` on macOS, `~/.config/labdoo-rtk/` on Linux). Copy the folder to keep the list when moving to another computer.
-- **Versions:** use the server, extension and USB image of the same release. Mixed versions still work, but some values may be missing; the server notes an outdated client in the laptop's Details, and the extension notes when it is older than the server.
+- **Versions:** use the server, extension and USB image of the same release. Mixed versions still work, but some values may be missing; the server notes an outdated client in the laptop's Details, and the extension notes when it is older than the server. **Help → Check for updates** asks GitHub for a newer release and offers to open its page; **Help → Source code on GitHub** opens the project.
 
 ## Troubleshooting
 
@@ -252,6 +251,6 @@ At the first start the server asks whether to load information from labdoo.org; 
 
 **The extension says there is no laptop data.** Start the server once on this computer, then restart Firefox.
 
-**The phone cannot open the photo address.** Phone and computer must be in the same Wi-Fi (not a guest network). On Windows, allow the helper through the firewall (Windows Security → Firewall → Allow an app). If the popup lists other addresses, try them.
+**The phone cannot open the photo address.** Phone and computer must be in the same Wi-Fi (not a guest network). On Windows, allow the helper through the firewall (Windows Security → Firewall → Allow an app). If the popup shows **Switch network**, try the other addresses.
 
 **A search field stays empty.** The name in your default values must match exactly one entry on the site. Open the field on the site, pick the entry by hand, then use "Save form as defaults".

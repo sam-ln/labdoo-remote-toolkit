@@ -18,7 +18,7 @@ const [EXT, OUT, OPTIONS_OUT] = process.argv.slice(2);
         { serial: 'CN0X7K2D', model: 'Dell Latitude E7470', added: '2026-12-02 10:47', tests: '4/5', wiped: null, fields: {} },
         { serial: '5CG7231ZQX', model: 'HP EliteBook 840 G3', added: '2026-12-02 10:31', tests: '5/5', wiped: null, fields: {} },
         { serial: 'PF0KX3LM', model: 'ThinkPad T470 (20HD0001GE)', added: '2026-12-02 09:58', tests: '5/5', wiped: true, fields: {} },
-      ] }), openOptionsPage: async () => {}, getManifest: () => ({ version: '0.8.0' }) },
+      ] }), sendMessage: async () => ({ running: false }), openOptionsPage: async () => {}, getManifest: () => ({ version: '0.8.0' }) },
       storage: { local: { get: async () => store, set: async (v) => Object.assign(store, v) }, onChanged: { addListener() {} } },
     };
   });

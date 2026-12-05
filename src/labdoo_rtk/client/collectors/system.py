@@ -258,7 +258,7 @@ def windows_license():
 
 def manufacture_year(bios_date, battery_year=None, cpu_model=None):
     """Best guess of the manufacturing year, see common.age."""
-    from ..common import age
+    from ...common import age
 
     sources = {}
     edid = _edid_dates() if IS_LINUX else []

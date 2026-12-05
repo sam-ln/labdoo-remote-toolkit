@@ -63,7 +63,7 @@ class Client:
     def set_stage(self, stage, detail="", progress=None, quiet=False, eta=None):
         self.stage = (stage, detail, progress)
         if not quiet:
-            log.info("stage: %s %s", stage, detail)
+            log.info("%s %s", stage, detail, extra={"kind": "stage"})
         # eta: estimated seconds left while wiping
         self.send("stage", stage=stage, detail=detail, progress=progress, eta=eta)
 
@@ -73,10 +73,9 @@ class Client:
         # the battery is re-sent every few minutes; show it once
         repeat = set(part) <= {"battery"} and "battery" in self._reported
         self._reported.update(part)
-        (log.debug if repeat else log.info)(
-            "report: %s",
-            "; ".join(_summary(k, v) for k, v in part.items() if k not in ("client_version", "collected_at", "serial_source")),
-        )
+        for k, v in part.items():
+            if k not in ("client_version", "collected_at", "serial_source"):
+                (log.debug if repeat else log.info)("%s", _summary(k, v), extra={"kind": "result"})
         self.send("report", data=part)
 
     # ------------------------------------------------------------ checks
@@ -458,35 +457,37 @@ def _summary(key, value):
     v = value if isinstance(value, dict) else {}
     try:
         if key == "system":
-            return f"model {v.get('model')}"
+            return f"model      {v.get('model')}"
         if key == "cpu":
-            return f"CPU {v.get('model')} {v.get('max_ghz')} GHz {v.get('cores')} cores"
+            return f"CPU        {v.get('model')}, {v.get('max_ghz')} GHz, {v.get('cores')} cores"
         if key == "memory":
-            return f"RAM {v.get('installed_mb')} MB"
+            return f"RAM        {v.get('installed_mb')} MB"
         if key == "storage":
-            return "drives " + ", ".join(
+            return "drives     " + ", ".join(
                 f"{d['name']} {d['size']} {d['type']}{' (boot)' if d['is_boot_device'] else ''} SMART {d['smart'].get('verdict')}"
                 for d in v.get("disks", [])
             )
         if key == "battery":
             bats = [b for b in v.get("batteries", []) if b.get("present")]
-            return "battery " + (", ".join(f"{b.get('full_mah')} mAh, defect {b.get('reported_defect')}" for b in bats) or "none")
+            return "battery    " + (", ".join(
+                f"{b.get('full_mah')} mAh" + (", reported defect" if b.get("reported_defect") else "") for b in bats) or "none")
         if key in ("wifi", "bluetooth"):
-            return f"{key} works={v.get('working')} ({v.get('detail')})"
+            name = "Wi-Fi" if key == "wifi" else "Bluetooth"
+            return f"{name:<10} {'works' if v.get('working') else 'not working'} ({v.get('detail')})"
         if key == "drive_selftest":
             if v.get("running"):
-                return "drive self-test started"
-            return "drive self-test " + (", ".join(f"{d.get('disk')} {d.get('result')}" for d in v.get("disks", [])) or "none")
+                return "self-test  started"
+            return "self-test  " + (", ".join(f"{d.get('disk')} {d.get('result')}" for d in v.get("disks", [])) or "none")
         if key == "stress":
-            return f"stress test {v.get('verdict')}"
+            return f"stress     {v.get('verdict')}"
         if key == "gpu":
-            return f"dedicated GPU {v.get('dedicated')}"
+            return f"GPU        {'dedicated' if v.get('dedicated') else 'integrated'}"
         if key == "keyboard":
-            return f"keyboard {v.get('layout')}"
+            return f"keyboard   {v.get('layout')}"
         if key == "manufacture_year":
-            return f"year {v.get('estimate')}"
+            return f"year       {v.get('estimate')}"
         if key == "shred":
-            return f"shred ok={v.get('ok')}" + "".join(
+            return f"wipe       {'done' if v.get('ok') else 'failed'}" + "".join(
                 f", {d.get('disk')} {d.get('mb_per_s')} MB/s" + (f" {d['io_errors']} I/O errors" if d.get("io_errors") else "")
                 for d in v.get("disks", []) if d.get("mb_per_s")
             )
@@ -495,9 +496,56 @@ def _summary(key, value):
     return key if isinstance(value, dict) else f"{key} {value}"
 
 
+BANNER = r"""
+    ____________________
+   |  ________________  |     _          _         _
+   | |                | |    | |    __ _| |__   __| | ___   ___
+   | |   Remote       | |    | |   / _` | '_ \ / _` |/ _ \ / _ \
+   | |     Toolkit    | |    | |__| (_| | |_) | (_| | (_) | (_) |
+   | |________________| |    |_____\__,_|_.__/ \__,_|\___/ \___/
+   |____________________|
+  /  ::::::::::::::::::  \
+ /________________________\
+"""
+
+# ANSI colours for the log window (lxterminal/xterm); the debug file stays plain
+_ORANGE, _BOLD, _DIM, _YELLOW, _RED, _GREEN, _RESET = (
+    "\033[38;5;202m", "\033[1m", "\033[2m", "\033[33m", "\033[31m", "\033[32m", "\033[0m")
+
+
+class LogFormatter(logging.Formatter):
+    """'12:03:04  message' with markers: '>' stage, '+' result, '!' warning."""
+
+    def __init__(self, color):
+        super().__init__()
+        self.color = color
+
+    def format(self, record):
+        msg = record.getMessage()
+        if record.exc_info:
+            msg += "\n" + self.formatException(record.exc_info)
+        kind = getattr(record, "kind", None)
+        c = (lambda code, text: f"{code}{text}{_RESET}") if self.color else (lambda code, text: text)
+        if kind == "banner":
+            return c(_ORANGE, msg)
+        if kind == "heading":
+            return "\n" + c(_BOLD + _ORANGE, msg)
+        t = c(_DIM, self.formatTime(record, "%H:%M:%S"))
+        if record.levelno >= logging.ERROR:
+            return f"{t}  {c(_RED + _BOLD, '! ' + msg)}"
+        if record.levelno >= logging.WARNING:
+            return f"{t}  {c(_YELLOW, '! ' + msg)}"
+        if record.levelno < logging.INFO:
+            return f"{t}  {c(_DIM, '  ' + msg)}"
+        if kind == "stage":
+            return f"{t}  {c(_BOLD, '> ' + msg)}"
+        if kind == "result":
+            return f"{t}  {c(_GREEN, '+')} {msg}"
+        return f"{t}    {msg}"
+
+
 def step(name):
-    log.info("")
-    log.info("========== %s ==========", name)
+    log.info("%s", name, extra={"kind": "heading"})
 
 
 def wait_for_network(timeout):
@@ -525,21 +573,21 @@ def wait_for_network(timeout):
 
 def setup_logging(verbose):
     """stderr: INFO (DEBUG with -v). Log window file: INFO. Debug file: all."""
-    fmt = logging.Formatter("%(asctime)s %(levelname)-7s %(message)s", "%H:%M:%S")
     err = logging.StreamHandler(sys.stderr)
     err.setLevel(logging.DEBUG if verbose else logging.INFO)
+    err.setFormatter(LogFormatter(color=sys.stderr.isatty() and os.environ.get("NO_COLOR") is None))
     handlers = [err]
     if IS_LINUX:
-        for path, level in ((LOG_FILE, logging.INFO), (DEBUG_LOG_FILE, logging.DEBUG)):
+        for path, level, color in ((LOG_FILE, logging.INFO, True), (DEBUG_LOG_FILE, logging.DEBUG, False)):
             try:
                 h = logging.FileHandler(path)
                 h.setLevel(level)
+                h.setFormatter(LogFormatter(color) if color else
+                               logging.Formatter("%(asctime)s %(levelname)-7s %(message)s", "%H:%M:%S"))
                 handlers.append(h)
                 os.chmod(path, 0o644)  # the desktop log window reads it
             except OSError:
                 pass
-    for h in handlers:
-        h.setFormatter(fmt)
     logging.basicConfig(level=logging.DEBUG, handlers=handlers)
     for noisy in ("websockets", "zeroconf", "asyncio"):
         logging.getLogger(noisy).setLevel(logging.WARNING)
@@ -570,11 +618,12 @@ def main(argv=None):
     cfg = config.load(args.config)
     if args.no_stress:
         cfg.stress_seconds = 0
+    log.info("%s", BANNER.strip("\n"), extra={"kind": "banner"})
     step(f"Labdoo Remote Toolkit Client {__version__}")
-    log.info("config: %s", cfg.source)
-    log.info("server: %s:%d (discovery %s), Wi-Fi: %s, stress test: %d s",
-             cfg.host, cfg.port, "on" if cfg.discovery else "off",
-             repr(cfg.wifi_ssid) if cfg.wifi_ssid else "not configured", cfg.stress_seconds)
+    log.info("config     %s", cfg.source)
+    log.info("server     %s:%d, discovery %s", cfg.host, cfg.port, "on" if cfg.discovery else "off")
+    log.info("Wi-Fi      %s", repr(cfg.wifi_ssid) if cfg.wifi_ssid else "not configured")
+    log.info("stress     %s", f"{cfg.stress_seconds} s" if cfg.stress_seconds else "off")
     if not cfg.token:
         log.warning("no token in the config: the server will reject this client")
     if IS_LINUX and os.geteuid() != 0:
@@ -589,14 +638,14 @@ def main(argv=None):
             cfg,
             system.serial_number(),
             None,
-            lambda s, d="": log.info("stage: %s %s", s, d),
+            lambda s, d="": log.info("%s %s", s, d, extra={"kind": "stage"}),
             report.update,
         )
         print(json.dumps(report, indent=2, default=str))
         return 0
 
     client = Client(cfg)
-    log.info("serial number: %s (from %s)", client.serial, client.serial_info[1])
+    log.info("serial     %s (from %s)", client.serial, client.serial_info[1])
     threading.Thread(target=client.battery_watch, daemon=True).start()
     try:
         asyncio.run(client.run())

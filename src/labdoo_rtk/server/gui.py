@@ -13,8 +13,11 @@ import time
 
 from PySide6.QtCore import (
     QAbstractTableModel,
+    QEvent,
     QPoint,
+    QStringListModel,
     QRect,
+    QRectF,
     QSize,
     QItemSelection,
     QItemSelectionModel,
@@ -49,6 +52,7 @@ from PySide6.QtWidgets import (
     QCheckBox,
     QColorDialog,
     QComboBox,
+    QCompleter,
     QDialog,
     QDialogButtonBox,
     QFileDialog,
@@ -63,6 +67,7 @@ from PySide6.QtWidgets import (
     QListWidget,
     QListWidgetItem,
     QMainWindow,
+    QMenu,
     QMessageBox,
     QPlainTextEdit,
     QProgressBar,
@@ -88,24 +93,27 @@ from .. import __version__
 from ..common import fmt
 from ..common import version as versions
 from ..common.discovery import local_ipv4_addresses
-from . import clientconfig, firefox, flash, labdoo, present, stick
+from . import clientconfig, firefox, flash, labdoo, present, stick, transfer
 from . import config as server_config
+from . import labels as labelsheet
 from . import i18n
 from .i18n import _
 
 log = logging.getLogger(__name__)
 
 COLUMNS = [
+    ("markers", ""),  # dots only, as wide as the most markers on a laptop
     ("labdoo_id", "Labdoo ID"),
     ("labdoo_status", "Labdoo status"),
     ("model", "Model"),
     ("serial", "Serial"),
-    ("markers", "Markers"),
     ("status", "Status"),
+    ("wiped", "Wiped"),
 ]
-COLUMN_WIDTHS = {"labdoo_id": 75, "labdoo_status": 85, "model": 190, "serial": 125, "markers": 70}
+COLUMN_WIDTHS = {"labdoo_id": 75, "labdoo_status": 85, "model": 190, "serial": 125, "wiped": 70}
 MARKERS_COL = [k for k, _l in COLUMNS].index("markers")
 STATUS_COL = [k for k, _l in COLUMNS].index("status")
+WIPED_COL = [k for k, _l in COLUMNS].index("wiped")
 
 GREEN = QColor("#2e7d32")
 GREY = QColor("#9e9e9e")
@@ -134,14 +142,24 @@ STATE_MARK = {
 }
 
 
-def dot_icon(color, size=10):
-    pm = QPixmap(size, size)
+def _hidpi_pixmap(size):
+    """Transparent pixmap drawn at the screen's pixel ratio, so small
+    icons stay sharp on scaled displays."""
+    app = QGuiApplication.instance()
+    ratio = max(2.0, app.devicePixelRatio() if app else 1.0)
+    pm = QPixmap(int(size * ratio), int(size * ratio))
+    pm.setDevicePixelRatio(ratio)
     pm.fill(Qt.transparent)
+    return pm
+
+
+def dot_icon(color, size=10):
+    pm = _hidpi_pixmap(size)
     p = QPainter(pm)
     p.setRenderHint(QPainter.Antialiasing)
     p.setBrush(color)
     p.setPen(Qt.NoPen)
-    p.drawEllipse(1, 1, size - 2, size - 2)
+    p.drawEllipse(QRectF(1, 1, size - 2, size - 2))
     p.end()
     return QIcon(pm)
 
@@ -180,15 +198,17 @@ def marker_dot(painter, x, y, size, color):
     painter.save()
     painter.setRenderHint(QPainter.Antialiasing)
     painter.setBrush(c)
-    painter.setPen(c.darker(150))
-    painter.drawEllipse(QRect(x, y, size - 1, size - 1))
+    pen = painter.pen()
+    pen.setColor(c.darker(150))
+    pen.setWidthF(1.0)
+    painter.setPen(pen)
+    painter.drawEllipse(QRectF(x + 0.5, y + 0.5, size - 1.0, size - 1.0))
     painter.restore()
 
 
 def check_icon(size=12):
     """The tick on a set marker (its dot would vanish in the chip colour)."""
-    pm = QPixmap(size, size)
-    pm.fill(Qt.transparent)
+    pm = _hidpi_pixmap(size)
     p = QPainter(pm)
     p.setRenderHint(QPainter.Antialiasing)
     pen = p.pen()
@@ -203,8 +223,7 @@ def check_icon(size=12):
 
 
 def marker_icon(color, size=12):
-    pm = QPixmap(size, size)
-    pm.fill(Qt.transparent)
+    pm = _hidpi_pixmap(size)
     p = QPainter(pm)
     marker_dot(p, 0, 0, size, color)
     p.end()
@@ -215,7 +234,12 @@ class MarkerDelegate(QStyledItemDelegate):
     """The markers column: one coloured dot per marker."""
 
     SIZE = 11
-    GAP = 3
+    GAP = 4
+    PAD = 6
+
+    @classmethod
+    def width_for(cls, count):
+        return cls.PAD * 2 + count * cls.SIZE + max(0, count - 1) * cls.GAP
 
     def __init__(self, view, proxy, model):
         super().__init__(view)
@@ -228,8 +252,8 @@ class MarkerDelegate(QStyledItemDelegate):
         if not row:
             return
         r = option.rect
-        x = r.x() + 5
-        y = r.y() + (r.height() - self.SIZE) // 2
+        x = r.x() + self.PAD
+        y = r.y() + (r.height() - self.SIZE) / 2
         painter.save()
         painter.setClipRect(r)
         for i in row["markers"]:
@@ -284,11 +308,11 @@ class DeviceProxy(QSortFilterProxyModel):
 class FlowLayout(QLayout):
     """Lays the widgets out in rows, wrapping like text."""
 
-    def __init__(self, parent=None, spacing=6):
+    def __init__(self, parent=None, spacing=6, margin=0):
         super().__init__(parent)
         self.items = []
         self.setSpacing(spacing)
-        self.setContentsMargins(0, 0, 0, 0)
+        self.setContentsMargins(margin, margin, margin, margin)
 
     def addItem(self, item):
         self.items.append(item)
@@ -344,6 +368,113 @@ def marker_chip_style(color):
         "QToolButton { border: 1px solid palette(mid); border-radius: 11px; padding: 3px 10px; }"
         f"QToolButton:checked {{ background: {c.name()}; border-color: {c.darker(150).name()}; color: #222; }}"
     )
+
+
+class MarkerField(QFrame):
+    """The markers of one laptop, like tags in Zotero: the set markers as
+    chips with a remove button, then a field to add one by name (from a
+    list, or a new name creates a marker). Clicking the row focuses it."""
+
+    changed = Signal(list)  # marker ids
+    create = Signal(str)  # name of a new marker
+
+    def __init__(self):
+        super().__init__()
+        self.setObjectName("marker_field")
+        self.setFrameShape(QFrame.StyledPanel)
+        self.setStyleSheet("QFrame#marker_field { background: palette(base); border: 1px solid palette(mid); border-radius: 3px; }")
+        self.setCursor(Qt.IBeamCursor)
+        self.flow = FlowLayout(self, margin=4, spacing=5)
+        self.defs = []
+        self.ids = []
+        self.chips = []
+        self.edit = QLineEdit()
+        self.edit.setFrame(False)
+        self.edit.setPlaceholderText(_("Add marker…"))
+        self.edit.setMinimumWidth(130)
+        self.edit.setStyleSheet("QLineEdit { background: transparent; padding: 3px 2px; }")
+        self.names = QStringListModel()
+        self.completer = QCompleter(self.names, self)
+        self.completer.setCaseSensitivity(Qt.CaseInsensitive)
+        self.completer.setFilterMode(Qt.MatchContains)
+        self.completer.setCompletionMode(QCompleter.PopupCompletion)
+        self.completer.activated.connect(self._picked)
+        self.edit.setCompleter(self.completer)
+        self.edit.returnPressed.connect(lambda: self._picked(self.edit.text()))
+        self.edit.installEventFilter(self)
+
+    def eventFilter(self, obj, event):
+        # show every marker to choose from on click or focus
+        if obj is self.edit and event.type() in (QEvent.FocusIn, QEvent.MouseButtonPress) and not self.edit.text():
+            QTimer.singleShot(0, self._popup)
+        return False
+
+    def _popup(self):
+        if self.edit.hasFocus() and self.names.rowCount():
+            self.completer.setCompletionPrefix("")
+            self.completer.complete()
+
+    def mousePressEvent(self, event):
+        self.edit.setFocus()
+        self._popup()
+
+    def set_markers(self, defs, ids):
+        self.defs = defs
+        self.ids = [i for i in ids if any(m["id"] == i for m in defs)]
+        while self.flow.count():
+            w = self.flow.takeAt(0).widget()
+            if w is not None and w is not self.edit:
+                w.deleteLater()
+        self.chips = []
+        by_id = {m["id"]: m for m in defs}
+        for i in self.ids:
+            chip = self._chip(by_id[i])
+            self.flow.addWidget(chip)
+            self.chips.append(chip)
+        self.flow.addWidget(self.edit)
+        self.names.setStringList([m["name"] for m in defs if m["id"] not in self.ids])
+        self.updateGeometry()
+
+    def _chip(self, m):
+        c = QColor(m["color"])
+        chip = QFrame()
+        chip.setObjectName("chip")
+        chip.setCursor(Qt.ArrowCursor)
+        chip.setStyleSheet(
+            f"QFrame#chip {{ background: {c.name()}; border: 1px solid {c.darker(140).name()}; border-radius: 11px; }}"
+            "QLabel { color: #222; background: transparent; }"
+            "QToolButton { border: none; color: #444; background: transparent; font-weight: bold; padding: 0 2px; }"
+            "QToolButton:hover { color: #000; }"
+        )
+        lay = QHBoxLayout(chip)
+        lay.setContentsMargins(10, 2, 4, 2)
+        lay.setSpacing(2)
+        label = QLabel(m["name"])
+        lay.addWidget(label)
+        x = QToolButton()
+        x.setText("×")
+        x.setToolTip(_("Remove this marker"))
+        x.setCursor(Qt.PointingHandCursor)
+        x.clicked.connect(lambda _c=False, i=m["id"]: self._remove(i))
+        lay.addWidget(x)
+        chip.setProperty("marker_id", m["id"])
+        chip.setProperty("marker_name", m["name"])
+        chip.remove_button = x
+        return chip
+
+    def _remove(self, mid):
+        self.changed.emit([i for i in self.ids if i != mid])
+
+    def _picked(self, text):
+        name = (text or "").strip()
+        QTimer.singleShot(0, self.edit.clear)  # after the completer filled it in
+        if not name:
+            return
+        m = next((m for m in self.defs if m["name"].casefold() == name.casefold()), None)
+        if m is None:
+            self.create.emit(name)
+        elif m["id"] not in self.ids:
+            self.changed.emit(self.ids + [m["id"]])
 
 
 class MarkerEditDialog(QDialog):
@@ -559,8 +690,14 @@ class DeviceModel(QAbstractTableModel):
 
     def headerData(self, section, orientation, role=Qt.DisplayRole):
         if orientation == Qt.Horizontal and role == Qt.DisplayRole:
-            return _(COLUMNS[section][1])
+            label = COLUMNS[section][1]
+            return _(label) if label else ""
+        if orientation == Qt.Horizontal and role == Qt.ToolTipRole and COLUMNS[section][0] == "markers":
+            return _("Markers")
         return None
+
+    def max_markers(self):
+        return max((len(r["markers"]) for r in self.rows), default=0)
 
     def data(self, index, role=Qt.DisplayRole):
         if not index.isValid():
@@ -574,6 +711,13 @@ class DeviceModel(QAbstractTableModel):
             if role == Qt.ToolTipRole:
                 return "\n".join(names) or None
             return None  # drawn by MarkerDelegate
+        if key == "wiped":
+            if role == Qt.UserRole:
+                order = {"ok": 3, "stopped": 1, "failed": 1}
+                return 2 if row["shredding"] else order.get(row["wiped"], 0)
+            if role == Qt.ToolTipRole:
+                return row["status"] if row["shredding"] else row["wiped_text"] or None
+            return None  # drawn by WipeDelegate
         if role == Qt.DisplayRole:
             return row[key]
         if role == Qt.UserRole:
@@ -600,8 +744,6 @@ class DeviceModel(QAbstractTableModel):
             if not row["connected"]:
                 return _("Imported from labdoo.org, not connected yet")
             tip = _("online") if row["online"] else _("offline")
-            if key == "status" and row["shredding"]:
-                tip = row["status"]  # the progress bar may cut it short
             if row["problems"]:
                 tip += "\n" + "\n".join(row["problems"])
             return tip
@@ -618,8 +760,47 @@ class DeviceModel(QAbstractTableModel):
 
 
 DOOTRONIC_URL = "https://platform.labdoo.org/de/node/add/laptop"
+REPO_URL = "https://github.com/sam-ln/labdoo-remote-toolkit"
 QUICK_START_URL = "https://github.com/sam-ln/labdoo-remote-toolkit#quick-start"
 MANUAL_URL = "https://github.com/sam-ln/labdoo-remote-toolkit/blob/main/docs/MANUAL.md"
+
+
+def version_tuple(v):
+    """'v0.16.0' -> (0, 16, 0); unknown parts count as 0."""
+    return tuple(int(x) if x.isdigit() else 0 for x in re.split(r"[.\-+]", (v or "").lstrip("v"))[:3])
+
+
+# libraries and assets in the programs, with their licences (README "Credits" too)
+CREDITS = (
+    ("Qt for Python (PySide6)", "The Qt Company", "LGPL-3.0"),
+    ("websockets", "Aymeric Augustin and contributors", "BSD-3-Clause"),
+    ("python-zeroconf", "Paul Scott-Murphy, William McVey and contributors", "LGPL-2.1"),
+    ("ifaddr", "Stefan C. Mueller", "MIT"),
+    ("psutil", "Giampaolo Rodola", "BSD-3-Clause"),
+    ("segno (QR codes)", "Lars Heuer", "BSD-3-Clause"),
+    ("Python", "Python Software Foundation", "PSF-2.0"),
+    ("PyInstaller (bootloader)", "PyInstaller Development Team", "GPL-2.0 with bootloader exception"),
+    ("Ventoy (downloaded when chosen)", "longpanda", "GPL-3.0"),
+)
+
+
+def about_text(cfg):
+    lines = [
+        f"Labdoo Remote Toolkit Server {__version__}",
+        _("Independent tool for Labdoo volunteers, not an official Labdoo product."),
+        _("By sam-ln. Published under the MIT license."),
+        REPO_URL,
+        "",
+        _("Config: {path}", path=cfg.path),
+        _("Database: {path}", path=cfg.db_path),
+        "",
+        _("Labtix by Labdoo volunteers (installers by thomsen, sanitize scripts by Javier Prieto Sabugo), based on antiX Linux by anticapitalista and the antiX team."),
+        _("Icon based on the Labdoo logo, © Labdoo.org, CC BY-SA 3.0 (globe removed, redrawn)."),
+        "",
+        _("Uses:"),
+    ]
+    lines += [f"  {name} - {who} - {lic}" for name, who, lic in CREDITS]
+    return "\n".join(lines)
 
 
 def extension_url(version=__version__):
@@ -647,8 +828,9 @@ def find_firefox():
     return None
 
 
-class StatusDelegate(QStyledItemDelegate):
-    """Draws a progress bar in the status column while a laptop is wiping."""
+class WipeDelegate(QStyledItemDelegate):
+    """The Wiped column: a tick when wiped, a spinner and the percentage
+    while wiping, a red cross when a wipe failed or was stopped."""
 
     def __init__(self, view, proxy, model):
         super().__init__(view)
@@ -656,38 +838,38 @@ class StatusDelegate(QStyledItemDelegate):
         self.model = model
 
     def paint(self, painter, option, index):
+        super().paint(painter, option, index)
         row = self.model.row_for(self.proxy.mapToSource(index).row())
-        if not row or not row["shredding"]:
-            return super().paint(painter, option, index)
-        if option.state & QStyle.State_Selected:
-            painter.fillRect(option.rect, option.palette.highlight())
-        # the online dot, as in the other rows, then the bar
-        icon = index.data(Qt.DecorationRole)
-        size = option.decorationSize.width() if option.decorationSize.isValid() else 16
-        left = 0
-        if isinstance(icon, QIcon):
-            r = option.rect
-            icon.paint(painter, r.x() + 4, r.y() + (r.height() - size) // 2, size, size)
-            left = size + 6
-        bar = QStyleOptionProgressBar()
-        bar.fontMetrics = option.fontMetrics
-        bar.palette = option.palette
-        bar.rect = option.rect.adjusted(2 + left, 3, -2, -3)
-        bar.minimum = 0
-        bar.textVisible = True
-        # the bar text is the whole status, so the test score stays visible;
-        # shortened to the cell, or it runs into the other columns
-        bar.text = option.fontMetrics.elidedText(row["status"], Qt.ElideRight, max(0, bar.rect.width() - 8))
-        if row["progress"] is None:
-            bar.maximum = 0  # busy indicator
-            bar.progress = 0
-        else:
-            bar.maximum = 1000
-            bar.progress = int(row["progress"] * 1000)
-        bar.state = QStyle.State_Enabled | QStyle.State_Horizontal
+        if not row:
+            return
+        r = option.rect
         painter.save()
-        painter.setClipRect(option.rect)
-        QApplication.style().drawControl(QStyle.CE_ProgressBar, bar, painter)
+        painter.setClipRect(r)
+        painter.setRenderHint(QPainter.Antialiasing)
+        if row["shredding"]:
+            size = min(14, r.height() - 6)
+            box = QRectF(r.x() + 6, r.y() + (r.height() - size) / 2, size, size)
+            pen = painter.pen()
+            pen.setWidthF(2.0)
+            pen.setCapStyle(Qt.RoundCap)
+            pen.setColor(QColor("#d0d0d0"))
+            painter.setPen(pen)
+            painter.drawEllipse(box)
+            pen.setColor(QColor(ORANGE))
+            painter.setPen(pen)
+            angle = int(time.monotonic() * 360) % 360  # one turn per second
+            painter.drawArc(box, -angle * 16, 100 * 16)
+            if row["progress"] is not None:
+                painter.setPen(option.palette.color(option.palette.ColorRole.Text))
+                text_rect = r.adjusted(int(size + 10), 0, -2, 0)
+                painter.drawText(text_rect, Qt.AlignVCenter | Qt.AlignLeft, f"{row['progress'] * 100:.0f} %")
+        elif row["wiped"]:
+            painter.setPen(GREEN if row["wiped"] == "ok" else RED)
+            f = QFont(option.font)
+            f.setBold(True)
+            f.setPointSizeF(f.pointSizeF() * 1.3)
+            painter.setFont(f)
+            painter.drawText(r.adjusted(6, 0, 0, 0), Qt.AlignVCenter | Qt.AlignLeft, "✔" if row["wiped"] == "ok" else "✘")
         painter.restore()
 
 
@@ -825,7 +1007,7 @@ class DetailPanel(QWidget):
     play_sound = Signal(str)  # serial
     speaker_result = Signal(str, str)  # serial, "ok" or "fail"
     markers_set = Signal(str, list)  # serial, marker ids
-    new_marker = Signal(str)  # serial: create a marker and set it on this laptop
+    new_marker = Signal(str, str)  # serial, name: create a marker and set it on this laptop
 
     def __init__(self):
         super().__init__()
@@ -840,8 +1022,6 @@ class DetailPanel(QWidget):
         outer.addWidget(self.title)
 
         btns = QHBoxLayout()
-        self.copy_all = QPushButton(_("Copy all"))
-        self.copy_json = QPushButton(_("Copy JSON"))
         self.labdoo_view = QPushButton(_("View on Labdoo website"))
         self.labdoo_view.hide()
         self.labdoo_view.clicked.connect(self._labdoo_open)
@@ -851,18 +1031,11 @@ class DetailPanel(QWidget):
         )
         self.labdoo_tag.hide()
         self.labdoo_tag.clicked.connect(lambda: self.dev and self.tag_requested.emit(self.dev["serial"]))
-        btns.addWidget(self.copy_all)
-        btns.addWidget(self.copy_json)
         btns.addWidget(self.labdoo_view)
         btns.addWidget(self.labdoo_tag)
         btns.addStretch(1)
         outer.addLayout(btns)
 
-        # the user's own markers: click to set or remove
-        self.marker_box = QWidget()
-        self.marker_flow = FlowLayout(self.marker_box, spacing=5)
-        self.marker_box.hide()
-        outer.addWidget(self.marker_box)
         self.marker_defs = []
         self.marker_sig = None
 
@@ -890,6 +1063,13 @@ class DetailPanel(QWidget):
         self.notes_box = QWidget()
         nl = QVBoxLayout(self.notes_box)
         nl.setContentsMargins(0, 0, 0, 0)
+        # the user's own markers, between the information and the notes
+        nl.addWidget(QLabel(_("Markers")))
+        self.marker_field = MarkerField()
+        self.marker_field.setToolTip(_("Type to add a marker, or a new name to create one. Edit all markers under File → Manage markers…"))
+        self.marker_field.changed.connect(lambda ids: self.dev and self.markers_set.emit(self.dev["serial"], ids))
+        self.marker_field.create.connect(lambda name: self.dev and self.new_marker.emit(self.dev["serial"], name))
+        nl.addWidget(self.marker_field)
         nl.addWidget(QLabel(_("Personal notes")))
         self.notes = QPlainTextEdit()
         self.notes.setPlaceholderText(_("Personal note, only stored on your computer"))
@@ -927,8 +1107,6 @@ class DetailPanel(QWidget):
         self.online = False
         self.signature = None
         self.expanded = set()  # keys of expanded rows, kept across devices
-        self.copy_all.clicked.connect(self._copy_all)
-        self.copy_json.clicked.connect(self._copy_json)
 
     def _notes_edited(self):
         if self.notes_serial:
@@ -1016,16 +1194,6 @@ class DetailPanel(QWidget):
         scroll.setWidget(inner)
         return scroll, lay
 
-    def _copy_all(self):
-        if self.dev:
-            QGuiApplication.clipboard().setText(present.as_text(self.dev, self.online, self.labdoo_on))
-            self.copied.emit(_("all details"))
-
-    def _copy_json(self):
-        if self.dev:
-            QGuiApplication.clipboard().setText(json.dumps(self.dev.get("report"), indent=2))
-            self.copied.emit(_("JSON report"))
-
     @staticmethod
     def _clear(layout):
         while layout.count() > 1:
@@ -1047,47 +1215,13 @@ class DetailPanel(QWidget):
 
     def _show_markers(self, dev):
         if dev is None:
-            self.marker_box.hide()
             self.marker_sig = None
             return
         sig = json.dumps([dev["serial"], dev.get("markers"), self.marker_defs])
-        self.marker_box.show()
         if sig == self.marker_sig:
             return
         self.marker_sig = sig
-        while self.marker_flow.count():
-            w = self.marker_flow.takeAt(0).widget()
-            if w:
-                w.deleteLater()
-        have = set(dev.get("markers") or [])
-        serial = dev["serial"]
-        self.marker_buttons = []
-        for m in self.marker_defs:
-            b = QToolButton()
-            b.setText(m["name"])
-            b.setToolButtonStyle(Qt.ToolButtonTextBesideIcon)
-            b.setCheckable(True)
-            b.setChecked(m["id"] in have)
-            dot, tick = marker_icon(m["color"], 12), check_icon(12)
-            b.setIcon(tick if b.isChecked() else dot)
-            b.toggled.connect(lambda on, b=b, dot=dot, tick=tick: b.setIcon(tick if on else dot))
-            b.setStyleSheet(marker_chip_style(m["color"]))
-            b.setToolTip(_("Click to set or remove this marker"))
-            b.setProperty("marker_id", m["id"])
-            b.toggled.connect(lambda _on, s=serial: self._markers_toggled(s))
-            self.marker_flow.addWidget(b)
-            self.marker_buttons.append(b)
-        add = QToolButton()
-        add.setText(_("New marker…"))
-        add.setAutoRaise(True)
-        add.setToolTip(_("Create a marker and set it on this laptop. Edit all markers under Markers → Manage markers…"))
-        add.clicked.connect(lambda: self.new_marker.emit(serial))
-        self.marker_flow.addWidget(add)
-        self.marker_box.updateGeometry()
-
-    def _markers_toggled(self, serial):
-        ids = [b.property("marker_id") for b in self.marker_buttons if b.isChecked()]
-        self.markers_set.emit(serial, ids)
+        self.marker_field.set_markers(self.marker_defs, dev.get("markers") or [])
 
     def show_device(self, dev, online, progress=None, eta=None):
         self.dev = dev
@@ -1714,21 +1848,106 @@ class LabdooImportDialog(QDialog):
         self.accept()
 
 
+class DevicePickDialog(QDialog):
+    """Choose laptops from the list, then one of several buttons
+    (Export as CSV / as JSON). After exec(): serials and choice."""
+
+    def __init__(self, parent, db, title, text, buttons, preselect=()):
+        super().__init__(parent)
+        self.setWindowTitle(title)
+        self.resize(820, 560)
+        self.serials = []
+        self.choice = None
+        lay = QVBoxLayout(self)
+        info = QLabel(text)
+        info.setWordWrap(True)
+        lay.addWidget(info)
+        devs = db.all()
+        self.table = QTableWidget(len(devs), 4)
+        self.table.setHorizontalHeaderLabels([_("Model"), _("Serial"), _("Labdoo ID"), _("Date added")])
+        self.table.setSelectionBehavior(QAbstractItemView.SelectRows)
+        self.table.setSelectionMode(QAbstractItemView.MultiSelection)
+        self.table.setEditTriggers(QAbstractItemView.NoEditTriggers)
+        self.table.verticalHeader().setVisible(False)
+        self.table.setAlternatingRowColors(True)
+        h = self.table.horizontalHeader()
+        h.setStretchLastSection(True)
+        for col, width in enumerate((260, 170, 100)):
+            h.resizeSection(col, width)
+        pre = set(preselect)
+        for r, d in enumerate(devs):
+            values = (
+                present.model(d),
+                d["serial"],
+                labdoo.short_id(d["labdoo_id"]) if d.get("labdoo_id") else "",
+                present.fmt_time(d.get("first_seen")) or "",
+            )
+            for c, v in enumerate(values):
+                item = QTableWidgetItem(v)
+                item.setData(Qt.UserRole, d["serial"])
+                self.table.setItem(r, c, item)
+            if d["serial"] in pre:
+                self.table.selectRow(r)
+        self.table.itemSelectionChanged.connect(self._update_buttons)
+        lay.addWidget(self.table, 1)
+        sel = QHBoxLayout()
+        for text_, fn in ((_("Select all"), self.table.selectAll), (_("Select none"), self.table.clearSelection)):
+            b = QPushButton(text_)
+            b.setAutoDefault(False)
+            b.clicked.connect(fn)
+            sel.addWidget(b)
+        sel.addStretch(1)
+        self.count = QLabel()
+        sel.addWidget(self.count)
+        lay.addLayout(sel)
+        bottom = QHBoxLayout()
+        bottom.addStretch(1)
+        self.choice_buttons = []
+        for label, key in buttons:
+            b = QPushButton(label)
+            b.clicked.connect(lambda _c=False, k=key: self._choose(k))
+            bottom.addWidget(b)
+            self.choice_buttons.append(b)
+        cancel = QPushButton(_("Cancel"))
+        cancel.setAutoDefault(False)
+        cancel.clicked.connect(self.reject)
+        bottom.addWidget(cancel)
+        lay.addLayout(bottom)
+        self._update_buttons()
+
+    def selected(self):
+        rows = sorted({i.row() for i in self.table.selectionModel().selectedRows()})
+        return [self.table.item(r, 0).data(Qt.UserRole) for r in rows]
+
+    def _update_buttons(self):
+        n = len(self.selected())
+        self.count.setText(_("{n} of {total} selected", n=n, total=self.table.rowCount()))
+        for b in self.choice_buttons:
+            b.setEnabled(n > 0)
+
+    def _choose(self, key):
+        self.serials = self.selected()
+        if self.serials:
+            self.choice = key
+            self.accept()
+
+
 class PrintLabelsDialog(QDialog):
     """Pick laptops with a Labdoo ID whose labels to print. After exec(),
-    ids holds the chosen Labdoo IDs."""
+    ids holds the chosen Labdoo IDs and choice "pdf" or "print"."""
 
     COLS = ("Labdoo ID", "Labdoo status", "Model", "Serial", "Date added")
 
-    def __init__(self, parent, db):
+    def __init__(self, parent, db, preselect=()):
         super().__init__(parent)
         self.ids = []
+        self.choice = None
         self.setWindowTitle(_("Print labels"))
         self.resize(820, 560)
         lay = QVBoxLayout(self)
         devs = db.all()
         tagged = [d for d in devs if d.get("labdoo_id")]
-        text = _("Select the laptops whose labels you want to print. The labels open on labdoo.org in the browser; print them from there.")
+        text = _("Select the laptops whose labels you want to print.")
         if len(tagged) < len(devs):
             text += " " + _("{n} laptop(s) without Labdoo ID are not listed.", n=len(devs) - len(tagged))
         info = QLabel(text)
@@ -1743,17 +1962,26 @@ class PrintLabelsDialog(QDialog):
             )
             for d in tagged
         ])
+        pre = set(preselect)
+        sel = QItemSelection()
+        for r in range(self.pick.table.rowCount()):
+            e = self.pick.entry_at(r)
+            if e and e["serial"] in pre:
+                sel.select(self.pick.table.model().index(r, 0), self.pick.table.model().index(r, len(self.COLS) - 1))
+        self.pick.table.selectionModel().select(sel, QItemSelectionModel.ClearAndSelect)
         self.pick.changed.connect(self._update_buttons)
-        self.pick.table.doubleClicked.connect(lambda *_a: self.do_print())
         lay.addWidget(self.pick, 1)
         bottom = QHBoxLayout()
         bottom.addStretch(1)
-        self.btn_print = QPushButton(_("Print labels"))
+        self.btn_pdf = QPushButton(_("Save as PDF…"))
+        self.btn_pdf.clicked.connect(lambda: self._choose("pdf"))
+        self.btn_print = QPushButton(_("Print…"))
         self.btn_print.setDefault(True)
-        self.btn_print.clicked.connect(self.do_print)
+        self.btn_print.clicked.connect(lambda: self._choose("print"))
         cancel = QPushButton(_("Cancel"))
         cancel.setAutoDefault(False)
         cancel.clicked.connect(self.reject)
+        bottom.addWidget(self.btn_pdf)
         bottom.addWidget(self.btn_print)
         bottom.addWidget(cancel)
         lay.addLayout(bottom)
@@ -1761,13 +1989,35 @@ class PrintLabelsDialog(QDialog):
 
     def _update_buttons(self):
         n = len(self.pick.selected_rows())
-        self.btn_print.setText(_("Print labels of {n}", n=n) if n else _("Print labels"))
-        self.btn_print.setEnabled(n > 0)
+        for b in (self.btn_pdf, self.btn_print):
+            b.setEnabled(n > 0)
 
-    def do_print(self):
+    def _choose(self, choice):
         self.ids = [e["id"] for e in self.pick.selected_entries()]
         if self.ids:
+            self.choice = choice
             self.accept()
+
+
+def label_document(labels, logo, page_size=None):
+    """QTextDocument with the label sheet (labels.sheet_html). With a page
+    size (points) Qt prints no page numbers."""
+    from PySide6.QtGui import QImage, QTextDocument
+
+    doc = QTextDocument()
+    if page_size is not None:
+        doc.setPageSize(page_size)
+    for name, data in label_resources(labels, logo).items():
+        doc.addResource(QTextDocument.ImageResource, QUrl(name), QImage.fromData(data))
+    doc.setHtml(labelsheet.sheet_html(labels, logo=bool(logo)))
+    return doc
+
+
+def label_resources(labels, logo):
+    res = labelsheet.resources(labels)
+    if logo:
+        res["logo.png"] = logo
+    return res
 
 
 def load_usb_state(path):
@@ -2243,14 +2493,32 @@ class UsbDialog(QDialog):
         return clicked in (b_replace, b_keep), clicked is b_replace
 
     def _start_flash(self, disk, iso, ventoy, add_only, replace=None):
+        def fetching(progress, label):
+            meter = flash.RateMeter()
+
+            def on_bytes(done, total):
+                rate, left = meter.update(done, total)
+                text = label
+                if rate:
+                    text += f" - {rate / 1e6:.1f} MB/s"
+                    if left is not None:
+                        text += " - " + _("{t} left", t=fmt.fmt_duration(left))
+                progress(text, done / total if total else -1)
+
+            return on_bytes
+
         def work(progress, cancel):
             path = iso
             if path is None:
-                path = flash.download_release_iso(lambda f: progress(_("downloading image"), f), cancel)
+                path = flash.download_release_iso(
+                    lambda f: progress(_("downloading image"), f), cancel,
+                    on_bytes=fetching(progress, _("downloading image")))
             if add_only:
                 return flash.ventoy_flash(None, path, disk, progress, cancel, install=False, replace=replace)
             if ventoy:
-                tool = flash.ventoy_cached() or flash.fetch_ventoy(lambda f: progress(_("downloading Ventoy"), f), cancel)
+                tool = flash.ventoy_cached() or flash.fetch_ventoy(
+                    lambda f: progress(_("downloading Ventoy"), f), cancel,
+                    on_bytes=fetching(progress, _("downloading Ventoy")))
                 return flash.ventoy_flash(tool, path, disk, progress, cancel)
             flash.write_image(path, disk, progress, cancel)
             return None
@@ -2565,21 +2833,33 @@ class MainWindow(QMainWindow):
         self.table.verticalHeader().setVisible(False)
         self.table.setAlternatingRowColors(True)
         self.table.setEditTriggers(QAbstractItemView.NoEditTriggers)
-        self.table.setItemDelegateForColumn(STATUS_COL, StatusDelegate(self.table, self.proxy, self.model))
+        self.table.setItemDelegateForColumn(WIPED_COL, WipeDelegate(self.table, self.proxy, self.model))
         self.table.setItemDelegateForColumn(MARKERS_COL, MarkerDelegate(self.table, self.proxy, self.model))
         h = self.table.horizontalHeader()
         h.setSectionResizeMode(QHeaderView.Interactive)
-        h.setStretchLastSection(True)
+        h.setStretchLastSection(False)
+        h.setSectionResizeMode(STATUS_COL, QHeaderView.Stretch)
+        h.setSectionResizeMode(MARKERS_COL, QHeaderView.Fixed)
+        h.setMinimumSectionSize(MarkerDelegate.width_for(1))
         for col, (key, _l) in enumerate(COLUMNS):
             if key in COLUMN_WIDTHS:
                 # at least as wide as the (translated) header
                 h.resizeSection(col, max(COLUMN_WIDTHS[key], h.sectionSizeFromContents(col).width() + 8))
+        self.table.setColumnHidden(MARKERS_COL, True)
+        self.table.setContextMenuPolicy(Qt.CustomContextMenu)
+        self.table.customContextMenuRequested.connect(self._context_menu)
+        # spins the wipe indicator while a laptop is wiping
+        self.spin_timer = QTimer(self)
+        self.spin_timer.setInterval(50)
+        self.spin_timer.timeout.connect(self._spin)
+        self.spin_timer.start()
 
         self.filter = QLineEdit()
         self.filter.setPlaceholderText(_("Filter (serial, model, status ...)"))
         self.filter.textChanged.connect(self.proxy.set_text)
         self.marker_filter = QComboBox()
         self.marker_filter.setToolTip(_("Show only laptops with this marker"))
+        self.marker_filter.setSizeAdjustPolicy(QComboBox.AdjustToContents)
         self.marker_filter.currentIndexChanged.connect(lambda _i: self.proxy.set_marker(self.marker_filter.currentData()))
 
         left = QWidget()
@@ -2595,7 +2875,7 @@ class MainWindow(QMainWindow):
         self.btn_labdoo_import.setToolTip(_("Add a laptop from labdoo.org by its Labdoo ID"))
         self.btn_labdoo_import.clicked.connect(self.import_labdoo)
         self.btn_labels = QPushButton(_("Print labels…"))
-        self.btn_labels.setToolTip(_("Print the Labdoo labels of the selected laptops. With none selected, choose them in a list."))
+        self.btn_labels.setToolTip(_("Print the Labdoo labels or save them as PDF"))
         self.btn_labels.clicked.connect(self.print_labels)
         top.addWidget(self.btn_labdoo_update)
         top.addWidget(self.btn_labdoo_import)
@@ -2720,10 +3000,19 @@ class MainWindow(QMainWindow):
         a.setShortcut(QKeySequence("Ctrl+G"))
         a.triggered.connect(self.generate_client_config)
         m.addAction(a)
-        a = QAction(_("Export CSV…"), self)
-        a.setShortcut(QKeySequence("Ctrl+E"))
-        a.triggered.connect(self.export_csv)
+        a = QAction(_("Manage markers…"), self)
+        a.triggered.connect(self.manage_markers)
         m.addAction(a)
+        m.addSeparator()
+        a = QAction(_("Export…"), self)
+        a.setShortcut(QKeySequence("Ctrl+E"))
+        a.triggered.connect(self.export)
+        m.addAction(a)
+        a = QAction(_("Import…"), self)
+        a.setShortcut(QKeySequence("Ctrl+I"))
+        a.triggered.connect(self.import_json)
+        m.addAction(a)
+        m.addSeparator()
         a = QAction(_("Open data folder"), self)
         a.triggered.connect(lambda: QDesktopServices.openUrl(QUrl.fromLocalFile(os.path.dirname(self.cfg.path))))
         m.addAction(a)
@@ -2746,11 +3035,6 @@ class MainWindow(QMainWindow):
         self.act_labdoo_online.setChecked(bool(getattr(self.cfg, "labdoo_online", False)))
         self.act_labdoo_online.toggled.connect(self.set_labdoo_online)
         st.addAction(self.act_labdoo_online)
-        mk = self.menuBar().addMenu(_("&Markers"))
-        a = QAction(_("Manage markers…"), self)
-        a.triggered.connect(self.manage_markers)
-        mk.addAction(a)
-        self.menuBar().insertMenu(st.menuAction(), mk)  # before Settings
         self.act_confirm_delete = QAction(_("Ask before deleting records"), self, checkable=True)
         self.act_confirm_delete.setChecked(bool(getattr(self.cfg, "confirm_delete", True)))
         self.act_confirm_delete.toggled.connect(self.set_confirm_delete)
@@ -2766,24 +3050,46 @@ class MainWindow(QMainWindow):
         a = QAction(_("Get browser extension…"), self)
         a.triggered.connect(self.get_extension)
         h.addAction(a)
-        a = QAction(_("About"), self)
-        a.triggered.connect(
-            lambda: QMessageBox.about(
-                self,
-                _("About"),
-                f"Labdoo Remote Toolkit Server {__version__}\n"
-                + _("Independent tool for Labdoo volunteers, not an official Labdoo product.")
-                + "\n\n"
-                + _("Config: {path}", path=self.cfg.path)
-                + "\n"
-                + _("Database: {path}", path=self.cfg.db_path)
-                + "\n\n"
-                + _("Labtix by Labdoo volunteers (installers by thomsen, sanitize scripts by Javier Prieto Sabugo), based on antiX Linux by anticapitalista and the antiX team.")
-                + "\n"
-                + _("Icon based on the Labdoo logo, © Labdoo.org, CC BY-SA 3.0 (globe removed, redrawn)."),
-            )
-        )
+        h.addSeparator()
+        a = QAction(_("Check for updates"), self)
+        a.triggered.connect(self.check_updates)
         h.addAction(a)
+        a = QAction(_("Source code on GitHub"), self)
+        a.triggered.connect(lambda: QDesktopServices.openUrl(QUrl(REPO_URL)))
+        h.addAction(a)
+        h.addSeparator()
+        a = QAction(_("About"), self)
+        a.triggered.connect(self.about)
+        h.addAction(a)
+
+    def about(self):
+        QMessageBox.about(self, _("About"), about_text(self.cfg))
+
+    def check_updates(self):
+        """Ask GitHub for the latest release and offer to open it."""
+        QGuiApplication.setOverrideCursor(Qt.WaitCursor)
+        try:
+            latest = flash.latest_release()
+        except Exception as exc:
+            latest, error = None, str(exc)
+        finally:
+            QGuiApplication.restoreOverrideCursor()
+        if latest is None:
+            QMessageBox.warning(self, _("Check for updates"), _("Could not reach GitHub: {error}", error=error))
+            return
+        tag, url = latest
+        if version_tuple(tag) <= version_tuple(__version__):
+            QMessageBox.information(
+                self, _("Check for updates"), _("You have the latest version ({version}).", version=__version__)
+            )
+            return
+        answer = QMessageBox.question(
+            self,
+            _("Check for updates"),
+            _("Version {new} is available (you have {old}). Open the download page on GitHub?", new=tag.lstrip("v"), old=__version__),
+        )
+        if answer == QMessageBox.Yes:
+            QDesktopServices.openUrl(QUrl(url))
 
     def show_intro(self):
         dlg = IntroDialog(self, lambda: self.generate_client_config(first_start=self.cfg.token_generated), self.get_extension)
@@ -2863,29 +3169,48 @@ class MainWindow(QMainWindow):
         self.detail.set_labdoo_on(on)
 
     def print_labels(self):
-        """Open Labdoo's label page for the selected laptops; with none
-        selected, choose them in a dialog first."""
-        serials = self.selected_serials()
-        if serials:
-            devs = [self.db.get(s) for s in serials]
-            ids = [d["labdoo_id"] for d in devs if d and d.get("labdoo_id")]
-            if not ids:
-                QMessageBox.information(
-                    self, _("Print labels"),
-                    _("None of the selected laptops has a Labdoo ID yet. Tag them on labdoo.org first."),
-                )
+        """Choose laptops (the selected ones preselected), load their labels
+        from labdoo.org and print them or save them as PDF."""
+        dlg = PrintLabelsDialog(self, self.db, self.selected_serials())
+        if not dlg.exec():
+            return
+        choice, ids = dlg.choice, dlg.ids
+        self._labdoo_run(
+            lambda progress, cancel: labelsheet.fetch(ids),
+            lambda result, error: self._labels_loaded(result, error, choice, len(ids)),
+            _("Loading the labels from labdoo.org …"),
+        )
+
+    def _labels_loaded(self, result, error, choice, wanted):
+        if error:
+            QMessageBox.warning(self, _("Print labels"), error)
+            return
+        labels, logo = result
+        if not labels:
+            QMessageBox.warning(self, _("Print labels"), _("labdoo.org returned no labels for these IDs."))
+            return
+        from PySide6.QtGui import QPageLayout, QPageSize
+        from PySide6.QtCore import QMarginsF
+        from PySide6.QtPrintSupport import QPrintDialog, QPrinter
+
+        printer = QPrinter(QPrinter.HighResolution)
+        printer.setPageLayout(QPageLayout(QPageSize(QPageSize.A4), QPageLayout.Portrait, QMarginsF(10, 10, 10, 10), QPageLayout.Millimeter))
+        if choice == "pdf":
+            name = "labdoo-labels.pdf" if len(labels) > 1 else f"labdoo-labels-{labels[0]['id']}.pdf"
+            path, _filter = QFileDialog.getSaveFileName(self, _("Save as PDF…"), name, "PDF (*.pdf)")
+            if not path:
                 return
-            skipped = len(serials) - len(ids)
-        else:
-            dlg = PrintLabelsDialog(self, self.db)
-            if not dlg.exec():
-                return
-            ids, skipped = dlg.ids, 0
-        for u in labdoo.labels_urls(ids):
-            QDesktopServices.openUrl(QUrl(u))
-        msg = _("Opened the labels of {n} laptop(s) in the browser. Print them from there.", n=len(ids))
-        if skipped:
-            msg += " " + _("{n} without Labdoo ID skipped.", n=skipped)
+            if not path.lower().endswith(".pdf"):
+                path += ".pdf"
+            printer.setOutputFormat(QPrinter.PdfFormat)
+            printer.setOutputFileName(path)
+        elif QPrintDialog(printer, self).exec() != QDialog.Accepted:
+            return
+        label_document(labels, logo, printer.pageRect(QPrinter.Point).size()).print_(printer)
+        msg = _("Saved the labels of {n} laptop(s) to {path}", n=len(labels), path=path) if choice == "pdf" else _(
+            "Sent the labels of {n} laptop(s) to the printer", n=len(labels))
+        if len(labels) < wanted:
+            msg += " " + _("{n} not found on labdoo.org.", n=wanted - len(labels))
         self.statusBar().showMessage(msg, 15000)
 
     def _open_on_labdoo(self, index):
@@ -3133,16 +3458,74 @@ class MainWindow(QMainWindow):
 
     def _update_buttons(self):
         serials = self.selected_serials()
-        any_online = any(self.backend.is_online(s) for s in serials)
-        for b in (self.btn_shred, self.btn_cmd, self.btn_recheck, self.btn_reboot, self.btn_shutdown):
-            b.setEnabled(any_online)
-        wiping = bool(self._wiping(serials))
-        self.btn_stop.setVisible(wiping)
+        n_online = sum(1 for s in serials if self.backend.is_online(s))
+        wiping = self._wiping(serials)
+        # with several laptops selected the buttons act on all online ones
+        for b, label, n in (
+            (self.btn_shred, "Wipe drives…", n_online),
+            (self.btn_stop, "Stop wipe", len(wiping)),
+            (self.btn_cmd, "Run command…", n_online),
+            (self.btn_recheck, "Re-run checks", n_online),
+            (self.btn_reboot, "Reboot", n_online),
+            (self.btn_shutdown, "Shut down", n_online),
+            (self.btn_delete, "Delete record", len(serials)),
+        ):
+            text = _(label)
+            b.setText(f"{text} ({n})" if n > 1 else text)
+            b.setEnabled(n > 0)
+        self.btn_stop.setVisible(bool(wiping))
         self.btn_shred.setVisible(not wiping)
-        self.btn_delete.setEnabled(bool(serials))
 
     def _wiping(self, serials):
         return [s for s in serials if self.backend.is_online(s) and self.backend.stages.get(s) == "shredding"]
+
+    def _context_menu(self, pos):
+        """Right click on the list: copy, the laptop actions, Labdoo page, remove."""
+        if not self.table.indexAt(pos).isValid():
+            return
+        menu = self.context_menu(self.selected_serials())
+        if menu is not None:
+            menu.exec(self.table.viewport().mapToGlobal(pos))
+
+    def context_menu(self, serials):
+        if not serials:
+            return None
+        menu = QMenu(self)
+        menu.addAction(_("Copy all information"), lambda: self.copy_info(serials))
+        menu.addAction(_("Copy as JSON"), lambda: self.copy_json(serials))
+        menu.addSeparator()
+        for b in (self.btn_shred, self.btn_stop, self.btn_cmd, self.btn_recheck, self.btn_reboot, self.btn_shutdown):
+            if b.isVisible() or b is self.btn_stop and self._wiping(serials):
+                a = menu.addAction(b.text(), b.click)
+                a.setEnabled(b.isEnabled())
+        if getattr(self.cfg, "labdoo_online", False) and len(serials) == 1:
+            dev = self.db.get(serials[0]) or {}
+            menu.addSeparator()
+            if dev.get("labdoo_id"):
+                menu.addAction(_("View on Labdoo website"), lambda: QDesktopServices.openUrl(QUrl(labdoo.url(dev["labdoo_id"]))))
+            else:
+                menu.addAction(_("Tag on labdoo.org"), lambda: self.tag_on_labdoo(serials[0]))
+        menu.addSeparator()
+        menu.addAction(self.btn_delete.text(), self.do_delete)
+        return menu
+
+    def copy_info(self, serials):
+        """All information of the laptops as text, one block each."""
+        on = bool(getattr(self.cfg, "labdoo_online", False))
+        blocks = []
+        for s in serials:
+            dev = self.db.get(s)
+            if dev is not None:
+                blocks.append(present.as_text(dev, self.backend.is_online(s), on))
+        QGuiApplication.clipboard().setText("\n\n".join(blocks))
+        self.statusBar().showMessage(_("Copied the information of {n} device(s)", n=len(blocks)), 4000)
+
+    def copy_json(self, serials):
+        """The reports as JSON: one object, or serial -> report for several."""
+        reports = {s: (self.db.get(s) or {}).get("report") for s in serials}
+        data = next(iter(reports.values())) if len(reports) == 1 else reports
+        QGuiApplication.clipboard().setText(json.dumps(data, indent=2))
+        self.statusBar().showMessage(_("Copied the report of {n} device(s) as JSON", n=len(reports)), 4000)
 
     def _online_selected(self):
         sel = self.selected_serials()
@@ -3162,10 +3545,6 @@ class MainWindow(QMainWindow):
         serials = self._online_selected()
         if not serials:
             return
-        if action != "recheck":
-            question = _("{action} {n} device(s)?", action=label, n=len(serials))
-            if QMessageBox.question(self, label, question + "\n\n" + "\n".join(serials)) != QMessageBox.Yes:
-                return
         self._send(serials, action)
 
     def do_shred(self):
@@ -3258,8 +3637,26 @@ class MainWindow(QMainWindow):
 
     # ---------------------------------------------------------- markers
 
+    def _spin(self):
+        if any(r["shredding"] for r in self.model.rows):
+            x = self.table.columnViewportPosition(WIPED_COL)
+            self.table.viewport().update(QRect(x, 0, self.table.columnWidth(WIPED_COL), self.table.viewport().height()))
+
+    def _marker_column(self):
+        """Markers column as wide as the most markers on one laptop, hidden
+        with the filter box when no laptop has one."""
+        n = self.model.max_markers()
+        self.table.setColumnHidden(MARKERS_COL, n == 0)
+        if n:
+            self.table.horizontalHeader().resizeSection(MARKERS_COL, MarkerDelegate.width_for(n))
+        used = n > 0
+        self.marker_filter.setVisible(used)
+        if not used and self.marker_filter.currentData() != DeviceProxy.ALL:
+            self.marker_filter.setCurrentIndex(0)
+
     def _markers_loaded(self):
         """Marker list changed or reloaded: filter box and details follow."""
+        self._marker_column()
         markers = list(self.model.markers.values())
         sig = json.dumps(markers)
         if sig == getattr(self, "_marker_sig", None):
@@ -3286,12 +3683,15 @@ class MainWindow(QMainWindow):
             return
         self.reload()
 
-    def new_marker_for(self, serial):
+    def new_marker_for(self, serial, name):
+        """A new name typed in the details: create it with the next pastel
+        colour and set it on the laptop."""
         markers = self.db.markers()
-        dlg = MarkerEditDialog(self, [m["name"] for m in markers], color=next_marker_color(markers))
-        if dlg.exec() != QDialog.Accepted:
+        try:
+            mid = self.db.add_marker(name, next_marker_color(markers))
+        except Exception as exc:
+            self.statusBar().showMessage(_("Could not save the markers: {error}", error=str(exc)), 10000)
             return
-        mid = self.db.add_marker(*dlg.value())
         dev = self.db.get(serial)
         if dev is not None:
             self.db.set_device_markers(serial, (dev.get("markers") or []) + [mid])
@@ -3325,8 +3725,27 @@ class MainWindow(QMainWindow):
         dlg = UsbDialog(self, self.cfg, first_start, state)
         dlg.exec()
 
-    def export_csv(self):
-        path, _filter = QFileDialog.getSaveFileName(self, _("Export CSV"), "labdoo-devices.csv", "CSV (*.csv)")
+    def export(self):
+        """Choose laptops (the selected ones preselected, else all), then
+        CSV or JSON. The JSON can be imported again (File → Import…)."""
+        pre = self.selected_serials() or [d["serial"] for d in self.db.all()]
+        dlg = DevicePickDialog(
+            self,
+            self.db,
+            _("Export"),
+            _("Choose the laptops to export. CSV is for spreadsheets; JSON keeps everything and can be imported again."),
+            [(_("Export as CSV"), "csv"), (_("Export as JSON"), "json")],
+            pre,
+        )
+        if not dlg.exec():
+            return
+        if dlg.choice == "csv":
+            self.export_csv(dlg.serials)
+        else:
+            self.export_json(dlg.serials)
+
+    def export_csv(self, serials):
+        path, _filter = QFileDialog.getSaveFileName(self, _("Export as CSV"), "labdoo-devices.csv", "CSV (*.csv)")
         if not path:
             return
         try:
@@ -3334,9 +3753,62 @@ class MainWindow(QMainWindow):
                 w = csv.DictWriter(f, fieldnames=present.CSV_COLUMNS, delimiter=";", extrasaction="ignore")
                 w.writeheader()
                 names = {m["id"]: m["name"] for m in self.db.markers()}
-                for d in self.db.all():
-                    w.writerow(present.csv_row(d, names))
+                for s in serials:
+                    d = self.db.get(s)
+                    if d is not None:
+                        w.writerow(present.csv_row(d, names))
         except OSError as exc:
-            QMessageBox.warning(self, _("Export CSV"), _("Could not write {path}:", path=path) + f"\n{exc}")
+            QMessageBox.warning(self, _("Export as CSV"), _("Could not write {path}:", path=path) + f"\n{exc}")
             return
         self.statusBar().showMessage(_("Exported to {path}", path=path), 5000)
+
+    def export_json(self, serials):
+        path, _filter = QFileDialog.getSaveFileName(self, _("Export as JSON"), "labdoo-devices.json", "JSON (*.json)")
+        if not path:
+            return
+        try:
+            with open(path, "w", encoding="utf-8") as f:
+                json.dump(transfer.export_devices(self.db, serials), f, indent=1, ensure_ascii=False)
+        except OSError as exc:
+            QMessageBox.warning(self, _("Export as JSON"), _("Could not write {path}:", path=path) + f"\n{exc}")
+            return
+        self.statusBar().showMessage(_("Exported to {path}", path=path), 5000)
+
+    def import_json(self):
+        """Add the laptops of a JSON export; asks before overwriting."""
+        path, _filter = QFileDialog.getOpenFileName(self, _("Import"), "", "JSON (*.json)")
+        if not path:
+            return
+        try:
+            data = transfer.read(path)
+        except (OSError, ValueError) as exc:
+            QMessageBox.warning(self, _("Import"), _("Could not read {path}:", path=path) + f"\n{exc}")
+            return
+        overwrite = False
+        known = transfer.existing(self.db, data)
+        if known:
+            box = QMessageBox(
+                QMessageBox.Question,
+                _("Import"),
+                _("{n} of the laptops are already in the list.", n=len(known))
+                + "\n\n"
+                + _("Do you want to overwrite the values of existing devices?"),
+                QMessageBox.Yes | QMessageBox.No | QMessageBox.Cancel,
+                self,
+            )
+            box.button(QMessageBox.Yes).setText(_("Overwrite"))
+            box.button(QMessageBox.No).setText(_("Keep existing"))
+            answer = box.exec()
+            if answer == QMessageBox.Cancel:
+                return
+            overwrite = answer == QMessageBox.Yes
+        try:
+            added, updated, skipped = transfer.import_devices(self.db, data, overwrite)
+        except Exception as exc:
+            QMessageBox.warning(self, _("Import"), _("Import failed: {error}", error=str(exc)))
+            return
+        self.reload()
+        self.statusBar().showMessage(
+            _("Imported: {added} added, {updated} updated, {skipped} skipped", added=added, updated=updated, skipped=skipped),
+            10000,
+        )

@@ -172,15 +172,18 @@ def test_stress_labdoo_limits():
     assert state(75)["state"] == present.PASS
     t = state(77)
     assert t["state"] == present.WARN and "more than 75" in t["summary"]
-    # an older client with a 95 °C limit passed it; Labdoo stops at 80 °C
+    # over Labdoo's 80 °C by up to 5 °C: tolerated with a warning
     t = state(83)
+    assert t["state"] == present.WARN and "tolerance" in t["summary"]
+    assert state(85)["state"] == present.WARN
+    t = state(86)
     assert t["state"] == present.FAIL and "limit 80" in t["summary"]
 
 
 def test_stress_client_limits(monkeypatch):
     from labdoo_rtk.client.collectors import stress
 
-    assert stress.WARN_TEMP == 75 and stress.STOP_TEMP == 80
+    assert stress.WARN_TEMP == 75 and stress.LIMIT_TEMP == 80 and stress.STOP_TEMP == 85
     assert stress._verdict(None, ["high temperature 77 C (over 75 C)"], True).startswith("WARNING")
 
 

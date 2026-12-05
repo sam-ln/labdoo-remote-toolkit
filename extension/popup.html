@@ -6,18 +6,31 @@
   <link rel="stylesheet" href="popup.css">
 </head>
 <body>
-  <header>
-    <strong>Labdoo RTK</strong>
-    <input id="search" type="search" data-i18n-placeholder="Search serial or model" placeholder="Search serial or model" autocomplete="off">
-  </header>
+  <nav id="tabs" role="tablist">
+    <button id="tab-data" type="button" role="tab" class="active" data-i18n="Import device data">Import device data</button>
+    <button id="tab-photo" type="button" role="tab" data-i18n="Smartphone image upload">Smartphone image upload</button>
+  </nav>
   <div id="message" hidden></div>
-  <section id="photo" hidden>
+
+  <section id="page-data">
+    <header>
+      <input id="search" type="search" data-i18n-placeholder="Search serial or model" placeholder="Search serial or model" autocomplete="off">
+      <span id="loading" class="spinner" data-i18n-title="Loading the laptops…" title="Loading the laptops…" hidden></span>
+    </header>
+    <ul id="list"></ul>
+    <div id="results" hidden></div>
+    <footer>
+      <button id="defaults" type="button" data-i18n="Default values…">Default values…</button>
+      <button id="save" type="button" data-i18n="Save form as defaults" data-i18n-title="Store the values of this form as defaults">Save form as defaults</button>
+    </footer>
+  </section>
+
+  <section id="page-photo" hidden>
     <div id="photo-ask" hidden>
-      <p data-i18n="This starts a web server on your computer, so your phone can send the picture. Other devices in your network can reach it while it runs, but only with the address in the QR code.">This starts a web server on your computer, so your phone can send the picture. Other devices in your network can reach it while it runs, but only with the address in the QR code.</p>
+      <p data-i18n="A web server is started that other devices in the network can reach with the address in the QR code.">A web server is started that other devices in the network can reach with the address in the QR code.</p>
       <label><input id="photo-noask" type="checkbox"> <span data-i18n="Don't ask again">Don't ask again</span></label>
       <div class="buttons">
         <button id="photo-ok" type="button" class="primary" data-i18n="Start">Start</button>
-        <button id="photo-cancel" type="button" data-i18n="Cancel">Cancel</button>
       </div>
     </div>
     <div id="photo-run" hidden>
@@ -25,21 +38,17 @@
       <div id="photo-model" class="model"></div>
       <img id="photo-qr" alt="">
       <div><a id="photo-url" target="_blank"></a></div>
-      <div id="photo-other" class="muted"></div>
+      <div id="photo-network" hidden>
+        <h3 data-i18n="Switch network">Switch network</h3>
+        <select id="photo-address"></select>
+      </div>
       <div id="photo-state"></div>
       <div class="buttons">
         <button id="photo-stop" type="button" data-i18n="Stop web server">Stop web server</button>
       </div>
     </div>
   </section>
-  <ul id="list"></ul>
-  <div id="results" hidden></div>
-  <footer>
-    <button id="defaults" type="button" data-i18n="Default values…">Default values…</button>
-    <button id="photo-btn" type="button" data-i18n="Photo with phone…" data-i18n-title="Take a photo of the laptop with your phone and put it into the image field">Photo with phone…</button>
-    <button id="save" type="button" data-i18n="Save form as defaults" data-i18n-title="Store the values of this form as defaults">Save form as defaults</button>
-    <span id="version" class="muted"></span>
-  </footer>
+  <div id="version" class="muted"></div>
   <script src="i18n.js"></script>
   <script src="popup.js"></script>
 </body>

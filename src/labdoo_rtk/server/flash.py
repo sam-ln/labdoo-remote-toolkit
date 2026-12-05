@@ -310,6 +310,15 @@ def iso_asset(release, version=__version__):
     return None
 
 
+def latest_release(get_json=_get_json):
+    """(tag, page URL) of the latest published release."""
+    try:
+        rel = get_json(f"{API}{REPO}/releases/latest")
+    except (urllib.error.URLError, OSError) as exc:
+        raise FlashError(f"cannot reach GitHub: {exc}") from exc
+    return rel.get("tag_name") or "", rel.get("html_url") or f"https://github.com/{REPO}/releases/latest"
+
+
 def find_release_iso(version=__version__, get_json=_get_json):
     """Return (tag, asset dict) of the ISO matching this server version."""
     for tag in release_tags(version):
@@ -345,9 +354,10 @@ def _sha256(path, progress=None, cancel=None):
     return h.hexdigest()
 
 
-def download(url, dest, size=None, sha256=None, progress=None, cancel=None):
+def download(url, dest, size=None, sha256=None, progress=None, cancel=None, on_bytes=None):
     """Download url to dest (via dest.part). Skips the download if dest
-    already exists with the right size/checksum. Returns dest."""
+    already exists with the right size/checksum. Returns dest.
+    on_bytes(done, total) is called per chunk (for rate and time left)."""
     if os.path.isfile(dest) and (size is None or os.path.getsize(dest) == size):
         if not sha256 or _sha256(dest, cancel=cancel) == sha256:
             log.info("using cached %s", dest)
@@ -368,7 +378,9 @@ def download(url, dest, size=None, sha256=None, progress=None, cancel=None):
                 f.write(buf)
                 h.update(buf)
                 done += len(buf)
-                if progress and total:
+                if on_bytes:
+                    on_bytes(done, total)
+                elif progress and total:
                     progress(min(1.0, done / total))
     except Cancelled:
         _remove(part)
@@ -398,10 +410,31 @@ def _digest(asset):
     return d[7:] if d.startswith("sha256:") else None
 
 
-def download_release_iso(progress=None, cancel=None, version=__version__):
+def download_release_iso(progress=None, cancel=None, version=__version__, on_bytes=None):
     tag, asset = find_release_iso(version)
     dest = os.path.join(data_dir("images"), asset["name"])
-    return download(asset["browser_download_url"], dest, asset.get("size"), _digest(asset), progress, cancel)
+    return download(asset["browser_download_url"], dest, asset.get("size"), _digest(asset), progress, cancel, on_bytes)
+
+
+class RateMeter:
+    """Download rate (smoothed over a few seconds) and time left."""
+
+    def __init__(self, clock=time.monotonic):
+        self.clock = clock
+        self.samples = []  # (time, bytes)
+
+    def update(self, done, total):
+        """Returns (bytes per second, seconds left), each None until known."""
+        now = self.clock()
+        self.samples.append((now, done))
+        while len(self.samples) > 2 and now - self.samples[0][0] > 5:
+            self.samples.pop(0)
+        t0, d0 = self.samples[0]
+        if now - t0 < 1 or done <= d0:
+            return None, None
+        rate = (done - d0) / (now - t0)
+        left = (total - done) / rate if total and total > done else None
+        return rate, left
 
 
 # ------------------------------------------------------------------ disk access
@@ -608,7 +641,7 @@ def ventoy_cached():
     return found[-1] if found else None
 
 
-def fetch_ventoy(progress=None, cancel=None, get_json=_get_json):
+def fetch_ventoy(progress=None, cancel=None, get_json=_get_json, on_bytes=None):
     """Download and unpack the latest Ventoy release for this platform.
     Returns the path of Ventoy2Disk.exe / Ventoy2Disk.sh."""
     try:
@@ -626,7 +659,7 @@ def fetch_ventoy(progress=None, cancel=None, get_json=_get_json):
         if sums:
             with urllib.request.urlopen(_request(sums["browser_download_url"], "application/octet-stream"), timeout=30) as r:
                 sha = parse_sha256_list(r.read().decode("utf-8", "replace")).get(asset["name"])
-    archive = download(asset["browser_download_url"], os.path.join(base, asset["name"]), asset.get("size"), sha, progress, cancel)
+    archive = download(asset["browser_download_url"], os.path.join(base, asset["name"]), asset.get("size"), sha, progress, cancel, on_bytes)
     unpack(archive, base)
     exe = "Ventoy2Disk.exe" if IS_WINDOWS else "Ventoy2Disk.sh"
     found = glob.glob(os.path.join(base, "ventoy-*", exe))

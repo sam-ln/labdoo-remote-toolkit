@@ -251,3 +251,11 @@ def test_checks_skip_tests_when_tested_before(monkeypatch):
     checks.run_all(cfg, ("S", "dmi"), None, lambda s, d="": stages.append((s, d)), report.update, tests=False)
     assert not started and "stress" not in report and "checks_done" not in report
     assert stages[-1] == ("done", "information read, tested before")
+
+
+def test_manufacture_year_imports():
+    """Regression: a wrong relative import made the check fail on the laptop."""
+    from labdoo_rtk.client.collectors import system
+
+    r = system.manufacture_year("2017-03-01", None, "Intel(R) Core(TM) i5-7200U CPU @ 2.50GHz")
+    assert r["estimate"] and r["sources"]["bios_date"] == 2017

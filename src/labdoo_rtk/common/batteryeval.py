@@ -50,5 +50,5 @@ def evaluate(b):
     if defect:
         return "defect", defect + notes
     if not seen_working(b):
-        return "unverified", ["not seen charging or discharging yet"] + notes
+        return "unverified", ["unplug the charged laptop from the power adapter to test the battery"] + notes
     return "ok", notes

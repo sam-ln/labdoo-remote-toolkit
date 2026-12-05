@@ -1,6 +1,7 @@
 """Smoke test of the server window, rendered offscreen."""
 
 import copy
+import json
 import os
 
 import pytest
@@ -109,6 +110,32 @@ def test_main_window(app, tmp_path, monkeypatch):
     assert backend.sent[-1][:2] == ("WIPING", "stop_shred")
     select("PF0ABCDE")
     assert w.btn_shred.isVisibleTo(w) and not w.btn_stop.isVisibleTo(w)
+
+    # the Wiped column: spinner and percentage while wiping, no wipe in the status
+    statuses = {r["serial"]: r for r in w.model.rows}
+    assert statuses["WIPING"]["status"].startswith("Wiping - ") and "%" not in statuses["WIPING"]["status"]
+    assert statuses["PF0ABCDE"]["wiped"] is None
+    w._spin()
+    w.grab()
+
+    # several selected: the buttons act on all of them, without asking
+    w.table.selectAll()
+    app.processEvents()
+    assert w.btn_reboot.text() == "Reboot (2)" and w.btn_delete.text() == "Delete record (2)"
+    monkeypatch.setattr(gui.QMessageBox, "question", lambda *a, **k: pytest.fail("asked"))
+    n = len(backend.sent)
+    w.btn_reboot.click()
+    assert sorted(x[0] for x in backend.sent[n:]) == ["PF0ABCDE", "WIPING"] and backend.sent[-1][1] == "reboot"
+
+    # right click: copy, actions, remove
+    w.table.selectRow(0)
+    app.processEvents()
+    shown = [x.text() for x in w.context_menu(w.selected_serials()).actions() if x.text()]
+    assert shown[:2] == ["Copy all information", "Copy as JSON"] and shown[-1] == "Delete record" and "Reboot" in shown
+    w.copy_info(["PF0ABCDE"])
+    assert "PF0ABCDE" in gui.QGuiApplication.clipboard().text()
+    w.copy_json(["PF0ABCDE", "WIPING"])
+    assert set(json.loads(gui.QGuiApplication.clipboard().text())) == {"PF0ABCDE", "WIPING"}
 
 
 def test_shred_dialog(app):
@@ -451,31 +478,60 @@ def test_print_labels(app, tmp_path, monkeypatch):
     monkeypatch.setattr(gui.QDesktopServices, "openUrl", lambda u: opened.append(u.toString()))
     assert not w.btn_labels.isHidden()
 
-    # selected laptops: their labels on one page, untagged ones skipped
-    w.table.selectAll()
-    w.print_labels()
-    assert len(opened) == 1 and opened[0].count("id=") == 3 and "id=000067212" in opened[0]
-    assert "1 without Labdoo ID skipped" in w.statusBar().currentMessage()
+    page = open(os.path.join(os.path.dirname(__file__), "data", "labels_tables.html"), encoding="utf-8").read()
+    asked = []
 
-    # nothing selected: choose in the dialog
-    w.table.clearSelection()
-    picked = {}
+    def fetch(ids):
+        asked.append(list(ids))
+        return [dict(e, id=i) for e, i in zip(gui.labdoo.parse_labels(page) * 3, ids)], None
+
+    monkeypatch.setattr(gui.labelsheet, "fetch", fetch)
+    seen = {}
 
     def fake_exec(dlg):
-        picked["rows"] = dlg.pick.table.rowCount()
+        seen["rows"] = dlg.pick.table.rowCount()
+        seen["pre"] = [e["serial"] for e in dlg.pick.selected_entries()]
         assert "1 laptop(s) without Labdoo ID" in dlg.findChildren(QtWidgets.QLabel)[0].text()
-        assert not dlg.btn_print.isEnabled()
-        dlg.pick.table.setCurrentCell(1, 0)  # 67211, sorted newest first
-        dlg.pick.select_from(newer=False)
-        assert dlg.btn_print.text() == "Print labels of 2"
-        dlg.do_print()
+        dlg.btn_pdf.click()
         return dlg.result()
 
     monkeypatch.setattr(gui.PrintLabelsDialog, "exec", fake_exec)
-    opened.clear()
-    w.print_labels()
-    assert picked["rows"] == 3
-    assert opened == ["https://platform.labdoo.org/content/tag-one-dooject?id=000067211&id=000067210"]
+    pdf = tmp_path / "labels"
+    monkeypatch.setattr(gui.QFileDialog, "getSaveFileName", lambda *a, **k: (str(pdf), ""))
+
+    def run():
+        w.print_labels()
+        if w.labdoo_job:
+            w.labdoo_job.wait()
+        for _i in range(20):
+            app.processEvents()
+
+    # the selected laptops preselected, always in the dialog; saved as PDF
+    for serial in ("A1", "B2"):
+        for row in range(w.proxy.rowCount()):
+            if w.model.serial_at(w.proxy.mapToSource(w.proxy.index(row, 0)).row()) == serial:
+                w.table.selectionModel().select(w.proxy.index(row, 0), gui.QItemSelectionModel.Select | gui.QItemSelectionModel.Rows)
+    run()
+    assert seen["rows"] == 3 and sorted(seen["pre"]) == ["A1", "B2"]
+    assert sorted(asked[-1]) == ["000067210", "000067211"]
+    out = tmp_path / "labels.pdf"
+    assert out.read_bytes().startswith(b"%PDF") and "labels of 2 laptop(s)" in w.statusBar().currentMessage()
+    assert not opened  # no browser
+
+    # nothing selected: nothing preselected, buttons off until chosen
+    w.table.clearSelection()
+    dlg = gui.PrintLabelsDialog(w, db, [])
+    assert not dlg.btn_print.isEnabled() and not dlg.btn_pdf.isEnabled()
+    dlg.pick.table.setCurrentCell(1, 0)
+    dlg.pick.select_from(newer=False)
+    assert dlg.btn_print.isEnabled()
+
+    # the sheet: no website around it, a QR code per laptop
+    labels = gui.labdoo.parse_labels(page)
+    html = gui.labelsheet.sheet_html(labels)
+    assert "Device&nbsp;tag" in html and "qr-000067220.png" in html and "Not available" in html and "<header" not in html
+    assert set(gui.label_resources(labels, b"x")) == {"qr-000067212.png", "qr-000067220.png", "logo.png"}
+    assert gui.label_document(labels, None).pageCount() >= 1
 
 
 def test_delete_key_and_dont_ask(app, tmp_path, monkeypatch):
@@ -624,18 +680,35 @@ def test_markers(app, tmp_path, monkeypatch):
     assert [w.marker_filter.itemText(i) for i in range(w.marker_filter.count())] == [
         "All markers", "Waiting for pickup", "Needs power adapter", "Without marker"]
 
-    # set in the details: the chips
+    # no laptop has a marker: no column, no filter box
+    assert w.table.isColumnHidden(gui.MARKERS_COL) and w.marker_filter.isHidden()
+    assert w.model.headerData(gui.MARKERS_COL, gui.Qt.Horizontal) == ""
+
+    # set in the details: only the set markers show, added by name
     w.select_serial("A1")
-    chips = {b.text(): b for b in w.detail.marker_buttons}
-    assert set(chips) == {"Waiting for pickup", "Needs power adapter"} and not w.detail.marker_box.isHidden()
-    chips["Needs power adapter"].click()
+    field = w.detail.marker_field
+    assert field.chips == [] and not field.isHidden()
+    assert field.names.stringList() == ["Waiting for pickup", "Needs power adapter"]
+    field.edit.setText("needs power ADAPTER")
+    field.edit.returnPressed.emit()
     assert db.get("A1")["markers"] == [adapter]
+    assert [c.property("marker_name") for c in w.detail.marker_field.chips] == ["Needs power adapter"]
+    assert w.detail.marker_field.names.stringList() == ["Waiting for pickup"]
+    assert not w.table.isColumnHidden(gui.MARKERS_COL) and not w.marker_filter.isHidden()
+    one = w.table.columnWidth(gui.MARKERS_COL)
     w.select_serial("B2")
-    {b.text(): b for b in w.detail.marker_buttons}["Waiting for pickup"].click()
-    {b.text(): b for b in w.detail.marker_buttons}["Needs power adapter"].click()
+    w.detail.marker_field.completer.activated.emit("Waiting for pickup")
+    w.detail.marker_field._picked("Needs power adapter")
     assert db.get("B2")["markers"] == sorted([pickup, adapter])
+    assert w.table.columnWidth(gui.MARKERS_COL) == gui.MarkerDelegate.width_for(2) > one
+    # remove with the chip's x, and add again
+    chip = next(c for c in w.detail.marker_field.chips if c.property("marker_name") == "Waiting for pickup")
+    chip.remove_button.click()
+    assert db.get("B2")["markers"] == [adapter]
+    w.detail.marker_field._picked("Waiting for pickup")
+    assert db.get("B2")["markers"] == sorted([adapter, pickup])
     rows = {r["serial"]: r for r in w.model.rows}
-    assert rows["B2"]["markers"] == sorted([pickup, adapter]) and rows["C3"]["markers"] == []
+    assert sorted(rows["B2"]["markers"]) == sorted([pickup, adapter]) and rows["C3"]["markers"] == []
     w.grab()  # dots drawn
 
     def shown():
@@ -662,25 +735,13 @@ def test_markers(app, tmp_path, monkeypatch):
     names = {m["id"]: m["name"] for m in db.markers()}
     assert gui.present.csv_row(db.get("B2"), names)["markers"] == "Waiting for pickup; Needs power adapter"
 
-    # new marker from the details: created and set on this laptop
-    class Accept:
-        def __init__(self, parent, existing, name="", color=None, title=None):
-            assert "Waiting for pickup" in existing
-            self.color = color
-
-        def exec(self):
-            return gui.QDialog.Accepted
-
-        def value(self):
-            return "Needs keyboard", self.color
-
-    monkeypatch.setattr(gui, "MarkerEditDialog", Accept)
+    # a new name in the details: created with the first unused colour and set
     w.select_serial("C3")
-    w.detail.new_marker.emit("C3")
+    w.detail.marker_field._picked("Needs keyboard")
     kb = next(m for m in db.markers() if m["name"] == "Needs keyboard")
-    assert db.get("C3")["markers"] == [kb["id"]] and kb["color"] == gui.MARKER_COLORS[0]  # first unused colour
+    assert db.get("C3")["markers"] == [kb["id"]] and kb["color"] == gui.MARKER_COLORS[0]
     assert w.marker_filter.findText("Needs keyboard") > 0
-    assert "Needs keyboard" in [b.text() for b in w.detail.marker_buttons]
+    assert [c.property("marker_name") for c in w.detail.marker_field.chips] == ["Needs keyboard"]
 
     # edit and delete: the laptops follow
     db.update_marker(adapter, "Netzteil fehlt", "#123456")
@@ -733,3 +794,64 @@ def test_example_markers_in_german_stay_german(tmp_path):
     finally:
         i18n.set_language(old)
     assert [m["name"] for m in db.markers()] == ["Wartet auf Abholung", "Benötigt Netzteil", "Benötigt Ersatzakku"]
+
+
+def test_export_import_and_help(app, tmp_path, monkeypatch):
+    db = Database(str(tmp_path / "d.sqlite3"))
+    for s in ("A1", "B2"):
+        db.touch(s, "h", "10.0.0.5")
+        db.update_report(s, copy.deepcopy(SAMPLE))
+    monkeypatch.setattr(gui.MainWindow, "_startup_labdoo", lambda self: None)
+    w = gui.MainWindow(Cfg(), db, FakeBackend(), gui.Bridge())
+    menus = {a.text(): [x.text() for x in a.menu().actions()] for a in w.menuBar().actions()}
+    assert "&Markers" not in menus and "Manage markers…" in menus["&File"]
+    assert {"Export…", "Import…"} <= set(menus["&File"])
+    assert {"Check for updates", "Source code on GitHub"} <= set(menus["&Help"])
+    assert "sam-ln" in gui.about_text(Cfg()) and "MIT" in gui.about_text(Cfg()) and "segno" in gui.about_text(Cfg())
+
+    # the selection dialog: preselected from the list, CSV or JSON
+    dlg = gui.DevicePickDialog(w, db, "Export", "", [("Export as CSV", "csv"), ("Export as JSON", "json")], ["B2"])
+    assert dlg.selected() == ["B2"] and dlg.choice_buttons[0].isEnabled()
+    dlg.table.clearSelection()
+    assert not dlg.choice_buttons[1].isEnabled()
+    dlg.table.selectAll()
+    dlg.choice_buttons[1].click()
+    assert dlg.choice == "json" and sorted(dlg.serials) == ["A1", "B2"]
+
+    out = tmp_path / "x.json"
+    monkeypatch.setattr(gui.QFileDialog, "getSaveFileName", lambda *a, **k: (str(out), ""))
+    w.export_json(["A1"])
+    assert [d["serial"] for d in json.loads(out.read_text())["devices"]] == ["A1"]
+    csv_out = tmp_path / "x.csv"
+    monkeypatch.setattr(gui.QFileDialog, "getSaveFileName", lambda *a, **k: (str(csv_out), ""))
+    w.export_csv(["A1", "B2"])
+    assert csv_out.read_text(encoding="utf-8-sig").count("\n") == 3
+
+    # import: an existing laptop asks whether to overwrite
+    db.set_notes("A1", "local")
+    data = json.loads(out.read_text())
+    data["devices"][0]["notes"] = "imported"
+    data["devices"].append({"serial": "NEW1", "report": {"system": {"model": "X"}}})
+    out.write_text(json.dumps(data))
+    monkeypatch.setattr(gui.QFileDialog, "getOpenFileName", lambda *a, **k: (str(out), ""))
+    asked = []
+    monkeypatch.setattr(gui.QMessageBox, "exec", lambda self: asked.append(self.text()) or gui.QMessageBox.No)
+    w.import_json()
+    assert "overwrite" in asked[-1] and db.get("A1")["notes"] == "local" and db.get("NEW1")
+    monkeypatch.setattr(gui.QMessageBox, "exec", lambda self: gui.QMessageBox.Yes)
+    w.import_json()
+    assert db.get("A1")["notes"] == "imported"
+
+    # update check
+    seen = []
+    monkeypatch.setattr(gui.QDesktopServices, "openUrl", lambda u: seen.append(u.toString()))
+    monkeypatch.setattr(gui.QMessageBox, "information", lambda *a, **k: seen.append("latest"))
+    monkeypatch.setattr(gui.QMessageBox, "question", lambda *a, **k: gui.QMessageBox.Yes)
+    monkeypatch.setattr(gui.flash, "latest_release", lambda: (f"v{gui.__version__}", "u"))
+    w.check_updates()
+    assert seen[-1] == "latest"
+    monkeypatch.setattr(gui.flash, "latest_release", lambda: ("v99.0.0", "https://example.org/r"))
+    w.check_updates()
+    assert seen[-1] == "https://example.org/r"
+    assert gui.version_tuple("v0.16.0") > gui.version_tuple("0.9.9")
+    w.close()
