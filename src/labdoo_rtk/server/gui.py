@@ -812,6 +812,21 @@ def about_text(cfg):
     return "\n".join(lines)
 
 
+def about_box(parent):
+    """About dialog: wide enough that the credit lines don't wrap."""
+    box = QMessageBox(QMessageBox.Information, _("About"), "", parent=parent)
+    if parent is not None and not parent.windowIcon().isNull():
+        box.setIconPixmap(parent.windowIcon().pixmap(64, 64))
+    title, rest = about_text(parent.cfg).split("\n", 1)
+    box.setText(f"<b>{title}</b>")
+    box.setInformativeText(rest)
+    label = box.findChild(QLabel, "qt_msgbox_informativelabel")
+    if label is not None:
+        label.setMinimumWidth(label.fontMetrics().horizontalAdvance("x" * 90))
+        label.setTextInteractionFlags(Qt.TextSelectableByMouse)
+    return box
+
+
 def extension_url(version=__version__):
     from .flash import REPO
 
@@ -2877,6 +2892,8 @@ class MainWindow(QMainWindow):
         self.marker_filter = QComboBox()
         self.marker_filter.setToolTip(_("Show only laptops with this marker"))
         self.marker_filter.setSizeAdjustPolicy(QComboBox.AdjustToContents)
+        # as wide as its longest entry, never cut off by the buttons next to it
+        self.marker_filter.setSizePolicy(QSizePolicy.Fixed, QSizePolicy.Fixed)
         self.marker_filter.currentIndexChanged.connect(lambda _i: self.proxy.set_marker(self.marker_filter.currentData()))
 
         left = QWidget()
@@ -3080,7 +3097,7 @@ class MainWindow(QMainWindow):
         h.addAction(a)
 
     def about(self):
-        QMessageBox.about(self, _("About"), about_text(self.cfg))
+        about_box(self).exec()
 
     def check_updates(self):
         """Ask GitHub for the latest release and offer to open it."""

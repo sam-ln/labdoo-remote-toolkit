@@ -258,3 +258,16 @@ def test_marker_chips_spacing_and_height(app):
     assert b.x() - a.right() > f.flow.spacing() - 1  # gap between chips
     assert f.sizePolicy().hasHeightForWidth()  # never squeezed below its rows
     f.close()
+
+
+def test_marker_filter_and_about_not_squeezed(win):
+    w = win
+    w.db.seed_markers([("A very long marker name", gui.MARKER_COLORS[0])])
+    w.db.set_device_markers("IDLE", [w.db.markers()[0]["id"]])
+    w.reload()
+    QtWidgets.QApplication.processEvents()
+    f = w.marker_filter
+    assert f.isVisibleTo(w) and f.width() >= f.sizeHint().width()
+    box = gui.about_box(w)
+    label = box.findChild(QtWidgets.QLabel, "qt_msgbox_informativelabel")
+    assert "MIT" in label.text() and label.minimumWidth() > 400

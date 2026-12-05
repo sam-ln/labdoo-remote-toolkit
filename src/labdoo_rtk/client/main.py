@@ -338,7 +338,7 @@ class Client:
                     self.wifi_iface = iface
             if attempt == 1:
                 await self.loop.run_in_executor(None, wait_for_network, 60)
-            if first:
+            if first and self.cfg.discovery:
                 step("Find server")
             candidates = await self.loop.run_in_executor(None, self.resolve_server)
             if first:
