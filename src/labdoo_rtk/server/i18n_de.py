@@ -12,6 +12,8 @@ DE = {
     "Prepare USB Boot Device": "USB-Bootmedium vorbereiten",
     "Wipe drives…": "Laufwerke löschen…",
     "Stop wipe": "Löschen abbrechen",
+    "Run": "Ausführen",
+    "{path} is not an export of the Labdoo Remote Toolkit.": "{path} ist kein Export des Labdoo Remote Toolkit.",
     "Run command…": "Befehl ausführen…",
     "Re-run checks": "Tests wiederholen",
     "Re-run all checks": "Alle Tests wiederholen",
@@ -155,7 +157,7 @@ DE = {
     "Ventoy found: writing directly erases it and all its ISOs.": (
         "Ventoy gefunden: Direktes Schreiben löscht Ventoy und alle ISOs darauf."
     ),
-    "no USB stick found - plug one in and press Refresh": "kein USB-Stick gefunden – einstecken und Aktualisieren drücken",
+    "no USB stick found - plug one in and press Refresh": "kein USB-Stick gefunden - einstecken und Aktualisieren drücken",
     "Select an ISO file first.": "Zuerst eine ISO-Datei auswählen.",
     'Needs administrator rights. Use "Restart as administrator".': (
         'Braucht Administratorrechte. "Als Administrator neu starten" verwenden.'
@@ -230,7 +232,14 @@ DE = {
     "Timeout:": "Zeitlimit:",
     # status
     "connected": "verbunden",
-    "testing": "testet",
+    "testing": "Test läuft",
+    "system information": "Systeminformationen",
+    "drives and SMART": "Laufwerke und SMART",
+    "Wi-Fi and Bluetooth": "WLAN und Bluetooth",
+    "drive self-test": "Laufwerks-Selbsttest",
+    "drive self-test {pct} %": "Laufwerks-Selbsttest {pct} %",
+    "all checks finished": "alle Prüfungen fertig",
+    "information read, tested before": "Informationen gelesen, schon getestet",
     "stress test": "Belastungstest",
     "tests done": "Tests fertig",
     "wiping": "löscht",

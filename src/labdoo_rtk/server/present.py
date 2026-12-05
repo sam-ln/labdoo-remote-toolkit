@@ -552,7 +552,7 @@ def _stress_test(dev, online):
         if _lost_during(dev, "stress_test") and not (online and dev.get("stage") == "stress_test"):
             return _test("stress", name, FAIL, _("connection lost during the stress test (crash or overheating?)"))
         if online and dev.get("stage") == "stress_test":
-            return _test("stress", name, RUNNING, (_("running") + " " + (dev.get("stage_detail") or "")).strip())
+            return _test("stress", name, RUNNING, (_("running") + " " + stage_detail(dev.get("stage_detail"))).strip())
         state, text = _missing(dev, online, name)
         return _test("stress", name, state, text)
     details = [
@@ -670,6 +670,26 @@ STAGE_TEXT = {
 }
 
 
+def stage_detail(detail):
+    """What the (English) client reports during the checks, in the
+    server's language when it is a known text."""
+    detail = detail or ""
+    known = {
+        "system information": _("system information"),
+        "drives and SMART": _("drives and SMART"),
+        "Wi-Fi and Bluetooth": _("Wi-Fi and Bluetooth"),
+        "drive self-test": _("drive self-test"),
+        "all checks finished": _("all checks finished"),
+        "information read, tested before": _("information read, tested before"),
+    }
+    if detail in known:
+        return known[detail]
+    m = re.fullmatch(r"drive self-test (\d+) %", detail)
+    if m:
+        return _("drive self-test {pct} %", pct=m.group(1))
+    return detail
+
+
 def status_text_with_online(dev, online, progress=None):
     """Status text for the details and copied text, where no dot shows
     whether the laptop is online."""
@@ -705,7 +725,7 @@ def status(dev, online, progress=None, eta=None, wipe=True):
             lost = _("Connection lost during {stage}", stage=_(STAGE_TEXT.get(dev["lost_during"], dev["lost_during"])))
             text = f"{lost} - {score}"
     elif stage in ("collecting", "stress_test"):
-        detail = dev.get("stage_detail") or ""
+        detail = stage_detail(dev.get("stage_detail"))
         text = f"{_(STAGE_TEXT[stage])}{': ' + detail if detail else ''} - {score}"
     elif stage == "shutting_down":
         text = _("shutting down")

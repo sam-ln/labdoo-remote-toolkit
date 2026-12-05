@@ -391,7 +391,8 @@ class MarkerField(QFrame):
         self.edit = QLineEdit()
         self.edit.setFrame(False)
         self.edit.setPlaceholderText(_("Add marker…"))
-        self.edit.setMinimumWidth(130)
+        # the whole placeholder, also in longer translations
+        self.edit.setMinimumWidth(max(130, self.edit.fontMetrics().horizontalAdvance(self.edit.placeholderText()) + 24))
         self.edit.setStyleSheet("QLineEdit { background: transparent; padding: 3px 2px; }")
         self.names = QStringListModel()
         self.completer = QCompleter(self.names, self)
@@ -1446,6 +1447,7 @@ class ShredDialog(QDialog):
         lay.addLayout(form)
         self.buttons = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel)
         self.buttons.button(QDialogButtonBox.Ok).setText(_("Wipe"))
+        self.buttons.button(QDialogButtonBox.Cancel).setText(_("Cancel"))
         self.buttons.button(QDialogButtonBox.Ok).setEnabled(False)
         self.buttons.accepted.connect(self.accept)
         self.buttons.rejected.connect(self.reject)
@@ -2797,6 +2799,11 @@ class CommandDialog(QDialog):
         self.timeout.setSuffix(" s")
         lay.addRow(_("Timeout:"), self.timeout)
         b = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel)
+        b.button(QDialogButtonBox.Cancel).setText(_("Cancel"))
+        ok = b.button(QDialogButtonBox.Ok)
+        ok.setText(_("Run"))
+        ok.setEnabled(False)
+        self.cmd.textChanged.connect(lambda t: ok.setEnabled(bool(t.strip())))
         b.accepted.connect(self.accept)
         b.rejected.connect(self.reject)
         lay.addRow(b)
@@ -2856,6 +2863,8 @@ class MainWindow(QMainWindow):
 
         self.filter = QLineEdit()
         self.filter.setPlaceholderText(_("Filter (serial, model, status ...)"))
+        self.filter.setMinimumWidth(180)
+        self.filter.setClearButtonEnabled(True)
         self.filter.textChanged.connect(self.proxy.set_text)
         self.marker_filter = QComboBox()
         self.marker_filter.setToolTip(_("Show only laptops with this marker"))
@@ -2888,9 +2897,9 @@ class MainWindow(QMainWindow):
 
         actions = QHBoxLayout()
         self.btn_shred = QPushButton(_("Wipe drives…"))
-        self.btn_shred.setStyleSheet("QPushButton { color: #c62828; font-weight: bold; }")
+        self.btn_shred.setStyleSheet("QPushButton { color: #c62828; font-weight: bold; } QPushButton:disabled { color: palette(mid); }")
         self.btn_stop = QPushButton(_("Stop wipe"))
-        self.btn_stop.setStyleSheet("QPushButton { color: #c62828; font-weight: bold; }")
+        self.btn_stop.setStyleSheet("QPushButton { color: #c62828; font-weight: bold; } QPushButton:disabled { color: palette(mid); }")
         self.btn_stop.setVisible(False)
         self.btn_cmd = QPushButton(_("Run command…"))
         self.btn_recheck = QPushButton(_("Re-run checks"))
@@ -3462,7 +3471,7 @@ class MainWindow(QMainWindow):
         wiping = self._wiping(serials)
         # with several laptops selected the buttons act on all online ones
         for b, label, n in (
-            (self.btn_shred, "Wipe drives…", n_online),
+            (self.btn_shred, "Wipe drives…", n_online - len(wiping)),
             (self.btn_stop, "Stop wipe", len(wiping)),
             (self.btn_cmd, "Run command…", n_online),
             (self.btn_recheck, "Re-run checks", n_online),
@@ -3473,8 +3482,9 @@ class MainWindow(QMainWindow):
             text = _(label)
             b.setText(f"{text} ({n})" if n > 1 else text)
             b.setEnabled(n > 0)
+        # both while some selected laptops wipe and others could
         self.btn_stop.setVisible(bool(wiping))
-        self.btn_shred.setVisible(not wiping)
+        self.btn_shred.setVisible(not wiping or n_online > len(wiping))
 
     def _wiping(self, serials):
         return [s for s in serials if self.backend.is_online(s) and self.backend.stages.get(s) == "shredding"]
@@ -3494,8 +3504,17 @@ class MainWindow(QMainWindow):
         menu.addAction(_("Copy all information"), lambda: self.copy_info(serials))
         menu.addAction(_("Copy as JSON"), lambda: self.copy_json(serials))
         menu.addSeparator()
-        for b in (self.btn_shred, self.btn_stop, self.btn_cmd, self.btn_recheck, self.btn_reboot, self.btn_shutdown):
-            if b.isVisible() or b is self.btn_stop and self._wiping(serials):
+        wiping = self._wiping(serials)
+        n_online = sum(1 for s in serials if self.backend.is_online(s))
+        for b, shown in (
+            (self.btn_shred, not wiping or n_online > len(wiping)),
+            (self.btn_stop, bool(wiping)),
+            (self.btn_cmd, True),
+            (self.btn_recheck, True),
+            (self.btn_reboot, True),
+            (self.btn_shutdown, True),
+        ):
+            if shown:
                 a = menu.addAction(b.text(), b.click)
                 a.setEnabled(b.isEnabled())
         if getattr(self.cfg, "labdoo_online", False) and len(serials) == 1:
@@ -3548,7 +3567,8 @@ class MainWindow(QMainWindow):
         self._send(serials, action)
 
     def do_shred(self):
-        serials = self._online_selected()
+        wiping = set(self._wiping(self.selected_serials()))
+        serials = [s for s in self._online_selected() if s not in wiping]  # not twice
         if not serials:
             return
         targets = []
@@ -3781,6 +3801,9 @@ class MainWindow(QMainWindow):
             return
         try:
             data = transfer.read(path)
+        except transfer.ImportError_:
+            QMessageBox.warning(self, _("Import"), _("{path} is not an export of the Labdoo Remote Toolkit.", path=path))
+            return
         except (OSError, ValueError) as exc:
             QMessageBox.warning(self, _("Import"), _("Could not read {path}:", path=path) + f"\n{exc}")
             return

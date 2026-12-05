@@ -259,3 +259,19 @@ def test_manufacture_year_imports():
 
     r = system.manufacture_year("2017-03-01", None, "Intel(R) Core(TM) i5-7200U CPU @ 2.50GHz")
     assert r["estimate"] and r["sources"]["bios_date"] == 2017
+
+
+def test_log_lines():
+    from labdoo_rtk.client import main
+
+    assert main._stage_line("collecting", "drives and SMART") == "drives and SMART"
+    assert main._stage_line("stress_test", "0/60s") == "stress test: 0/60s"
+    assert main._stage_line("done", "") == "done"
+    assert main._summary("system", {"model": None}) == "model      unknown"
+    assert main._summary("wifi", {"working": True, "detail": "wlan0"}) == "Wi-Fi      works (wlan0)"
+    disks = {"disks": [{"name": "sda", "size": "128 GB", "type": "SSD", "is_boot_device": False, "smart": {}}]}
+    assert main._summary("storage", disks) == "drives     sda 128 GB SSD"
+    import logging
+
+    rec = logging.LogRecord("x", logging.WARNING, "", 0, "no token", None, None)
+    assert main.LogFormatter(color=False).format(rec).endswith("  ! no token")
