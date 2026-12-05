@@ -74,17 +74,18 @@ var LRTK_DE = {
   "form filled": "Formular ausgefüllt",
   "(empty)": "(leer)",
   // photos from the phone (popup, photo.js)
-  "Photo with phone…": "Foto mit dem Handy…",
-  "Take a photo of the laptop with your phone and put it into the image field": "Mit dem Handy ein Foto des Laptops machen und in das Bildfeld einfügen",
-  "This starts a web server on your computer, so your phone can send the picture. Other devices in your network can reach it while it runs, but only with the address in the QR code.":
-    "Dadurch startet ein Webserver auf deinem Computer, damit dein Handy das Bild senden kann. Andere Geräte in deinem Netzwerk erreichen ihn, solange er läuft, aber nur mit der Adresse im QR-Code.",
+  "Import device data": "Gerätedaten importieren",
+  "Smartphone image upload": "Bild per Smartphone hochladen",
+  "A web server is started that other devices in the network can reach with the address in the QR code.":
+    "Ein Webserver wird gestartet, der von anderen Geräten im Netzwerk mit der Adresse im QR-Code erreichbar ist.",
+  "Switch network": "Netzwerk wechseln",
+  "Loading the laptops…": "Laptops werden geladen…",
   "Don't ask again": "Nicht mehr fragen",
   Start: "Starten",
   Cancel: "Abbrechen",
   "Scan with your phone and take a photo of": "Mit dem Handy scannen und ein Foto machen von",
   "Stop web server": "Webserver beenden",
   "the laptop in this form (model not filled in yet)": "dem Laptop in diesem Formular (Modell noch nicht eingetragen)",
-  "Phone in another network? Other addresses:": "Handy in einem anderen Netzwerk? Andere Adressen:",
   "Picture added to the form.": "Bild in das Formular eingefügt.",
   "Open the “Create Dootronic” page or the edit page of a dootronic first.": "Zuerst die Seite „Dootronic erstellen“ oder die Bearbeiten-Seite eines Dootronics öffnen.",
   "The form has no free image field. Remove the picture that is there first.": "Das Formular hat kein freies Bildfeld. Zuerst das vorhandene Bild entfernen.",

@@ -6,6 +6,8 @@ const $ = (id) => document.getElementById(id);
 let tabId = null;
 let onForm = false;
 let devices = [];
+let loaded = false; // the list came from the helper (not only from the cache)
+let listError = null; // message parts when the helper failed
 
 // parts: strings, or [text, href] for a link, or [text, null, cls] for styled text
 function message(...parts) {
@@ -87,7 +89,11 @@ async function probe() {
   return !!found;
 }
 
+let ready = false; // the first tab is shown; before that no messages
+
 function render() {
+  const messages = ready && !$("page-data").hidden;
+  if (messages) dataMessage();
   const q = $("search").value.trim().toLowerCase();
   const list = $("list");
   list.textContent = "";
@@ -113,10 +119,35 @@ function render() {
     li.onkeydown = (e) => e.key === "Enter" && fill(d);
     list.append(li);
   }
-  if (!onForm) return;
-  if (!devices.length) message(lrtkT("No laptops in the database yet."));
-  else if (!shown.length) message(lrtkT("No match."));
+  if (!messages || !onForm || listError) return;
+  if (!devices.length && loaded) message(lrtkT("No laptops in the database yet."));
+  else if (devices.length && !shown.length) message(lrtkT("No match."));
+}
+
+// the message on the data tab: no form, helper error, or nothing
+function dataMessage() {
+  if (listError) message(...listError);
+  else if (!onForm) message(lrtkT("Open the "), [lrtkT("“Create Dootronic” page"), FORM_URL], lrtkT(" first."));
   else message("");
+}
+
+// ------------------------------------------------------------ tabs
+
+function switchTab(name) {
+  ready = true;
+  const photo = name === "photo";
+  $("tab-data").classList.toggle("active", !photo);
+  $("tab-photo").classList.toggle("active", photo);
+  $("tab-data").setAttribute("aria-selected", String(!photo));
+  $("tab-photo").setAttribute("aria-selected", String(photo));
+  show("page-data", !photo);
+  show("page-photo", photo);
+  message("");
+  if (photo) openPhoto();
+  else {
+    render();
+    $("search").focus();
+  }
 }
 
 async function fill(device) {
@@ -170,30 +201,29 @@ function photoTargetText(t) {
   return [t.model, t.serial].filter(Boolean).join(" - ") || lrtkT("the laptop in this form (model not filled in yet)");
 }
 
-function showQr(st, index = 0) {
-  show("photo", true);
+let addressIndex = 0; // the network chosen in "Switch network"
+
+function showQr(st, index = addressIndex) {
+  if (index >= st.urls.length) index = 0;
+  addressIndex = index;
   show("photo-ask", false);
   show("photo-run", true);
   $("photo-model").textContent = photoTargetText(st.target);
   $("photo-qr").src = st.qr[index];
   $("photo-url").href = st.urls[index];
   $("photo-url").textContent = st.urls[index];
-  const other = $("photo-other");
-  other.textContent = "";
-  if (st.urls.length > 1) {
-    other.append(lrtkT("Phone in another network? Other addresses:"));
-    st.urls.forEach((u, i) => {
-      if (i === index) return;
-      const a = document.createElement("a");
-      a.href = "#";
-      a.textContent = new URL(u).hostname;
-      a.onclick = (e) => {
-        e.preventDefault();
-        showQr(st, i);
-      };
-      other.append(" ", a);
-    });
-  }
+  // several networks: choose the one the phone is in
+  const select = $("photo-address");
+  select.textContent = "";
+  st.urls.forEach((u, i) => {
+    const o = document.createElement("option");
+    o.value = String(i);
+    o.textContent = new URL(u).hostname;
+    o.selected = i === index;
+    select.append(o);
+  });
+  select.onchange = () => showQr(st, Number(select.value));
+  show("photo-network", st.urls.length > 1);
   const state = $("photo-state");
   state.textContent = "";
   state.className = "";
@@ -218,15 +248,14 @@ async function startPhoto(refresh = false) {
   }
   if (!info || !info.form) {
     message([lrtkT("Open the “Create Dootronic” page or the edit page of a dootronic first."), null, "bad"]);
-    show("photo", false);
+    show("photo-run", false);
     return;
   }
   if (!info.slot && !refresh) {
     message([lrtkT("The form has no free image field. Remove the picture that is there first."), null, "bad"]);
-    show("photo", false);
+    show("photo-run", false);
     return;
   }
-  show("photo", true);
   show("photo-run", true);
   $("photo-model").textContent = photoTargetText(info.target);
   if (!refresh) state.textContent = lrtkT("Starting the web server…");
@@ -242,31 +271,79 @@ async function startPhoto(refresh = false) {
 async function askPhoto() {
   const { photoNoAsk } = await browser.storage.local.get("photoNoAsk");
   if (photoNoAsk) return startPhoto();
-  show("photo", true);
   show("photo-run", false);
   show("photo-ask", true);
   $("photo-noask").checked = false;
   $("photo-ok").focus();
 }
 
+// the photo tab opened: the running server, or start it (after asking)
+async function openPhoto() {
+  const st = await browser.runtime.sendMessage({ cmd: "photo_status" }).catch(() => null);
+  if (st && st.running) {
+    showQr(st);
+    if (onForm) startPhoto(true);
+    return;
+  }
+  show("photo-run", false);
+  if (!onForm) {
+    show("photo-ask", false);
+    message(lrtkT("Open the "), [lrtkT("“Create Dootronic” page"), FORM_URL], lrtkT(" first."));
+    return;
+  }
+  askPhoto();
+}
+
 async function initPhoto() {
-  $("photo-btn").disabled = !onForm;
-  $("photo-btn").onclick = askPhoto;
-  $("photo-cancel").onclick = () => show("photo", false);
   $("photo-ok").onclick = async () => {
     if ($("photo-noask").checked) await browser.storage.local.set({ photoNoAsk: true });
     startPhoto();
   };
   $("photo-stop").onclick = async () => {
     await browser.runtime.sendMessage({ cmd: "photo_stop" });
-    show("photo", false);
+    show("photo-run", false);
+    switchTab("data");
   };
-  // still running: show the code again (with the laptop in this tab's form)
+  // still running: open on the photo tab
   const st = await browser.runtime.sendMessage({ cmd: "photo_status" }).catch(() => null);
-  if (st && st.running) {
-    showQr(st);
-    if (onForm) startPhoto(true);
+  return !!(st && st.running);
+}
+
+// tolerate entries from other helper versions: keep what has a serial
+function validDevices(list) {
+  return (Array.isArray(list) ? list : []).filter((d) => d && d.serial);
+}
+
+async function loadDevices() {
+  // the last list at once, so the popup does not start empty
+  const { deviceCache } = await browser.storage.local.get("deviceCache").catch(() => ({}));
+  if (deviceCache && !loaded) {
+    devices = validDevices(deviceCache.devices);
+    if (deviceCache.version) versionHint(deviceCache.version);
+    render();
   }
+  show("loading", true);
+  let r;
+  try {
+    r = await browser.runtime.sendNativeMessage(HOST, { cmd: "list" });
+  } catch (e) {
+    r = { error: e };
+  }
+  show("loading", false);
+  if (!r || !r.ok) {
+    listError = r && r.error instanceof Error
+      ? [lrtkT("No laptop data. Start the Labdoo RTK server once on this computer, then restart Firefox."),
+          [String(r.error.message || r.error), null, "muted"]]
+      : [[String((r && r.error) || lrtkT("The helper gave no answer.")), null, "bad"]];
+    render();
+    return;
+  }
+  loaded = true;
+  listError = null;
+  versionHint(r.version);
+  devices = validDevices(r.devices);
+  render();
+  await browser.storage.local.set({ deviceCache: { devices, version: r.version, time: Date.now() } }).catch(() => null);
 }
 
 async function init() {
@@ -275,33 +352,15 @@ async function init() {
   $("defaults").onclick = () => browser.runtime.openOptionsPage().then(() => window.close());
   $("save").onclick = saveDefaults;
   $("search").oninput = render;
+  $("tab-data").onclick = () => switchTab("data");
+  $("tab-photo").onclick = () => switchTab("photo");
 
+  const devicesLoaded = loadDevices();
   onForm = await probe();
   $("save").disabled = !onForm;
-  await initPhoto();
-  if (!onForm) {
-    message(lrtkT("Open the "), [lrtkT("“Create Dootronic” page"), FORM_URL], lrtkT(" first."));
-  }
-
-  let r;
-  try {
-    r = await browser.runtime.sendNativeMessage(HOST, { cmd: "list" });
-  } catch (e) {
-    message(
-      lrtkT("No laptop data. Start the Labdoo RTK server once on this computer, then restart Firefox."),
-      [String(e.message || e), null, "muted"]
-    );
-    return;
-  }
-  if (!r || !r.ok) {
-    message([String((r && r.error) || lrtkT("The helper gave no answer.")), null, "bad"]);
-    return;
-  }
-  versionHint(r.version);
-  // tolerate entries from other helper versions: keep what has a serial
-  devices = (Array.isArray(r.devices) ? r.devices : []).filter((d) => d && d.serial);
-  render();
-  $("search").focus();
+  const photoRunning = await initPhoto();
+  switchTab(photoRunning ? "photo" : "data");
+  await devicesLoaded;
 }
 
 init();
