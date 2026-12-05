@@ -19,8 +19,6 @@ DE = {
     "Shut down": "Herunterfahren",
     "Delete record": "Eintrag löschen",
     "&File": "&Datei",
-    "Export CSV…": "CSV exportieren…",
-    "Export CSV": "CSV exportieren",
     "Open data folder": "Datenordner öffnen",
     "Quit": "Beenden",
     "&Settings": "&Einstellungen",
@@ -471,6 +469,33 @@ DE = {
     # markers (the user's own, only local)
     "Markers": "Markierungen",
     "Wiped": "Gelöscht",
+    "By sam-ln. Published under the MIT license.": "Von sam-ln. Veröffentlicht unter der MIT-Lizenz.",
+    "Check for updates": "Nach Aktualisierungen suchen",
+    "Choose the laptops to export. CSV is for spreadsheets; JSON keeps everything and can be imported again.": (
+        "Laptops für den Export auswählen. CSV ist für Tabellen, JSON enthält alles und kann wieder importiert werden."
+    ),
+    "Could not reach GitHub: {error}": "GitHub nicht erreichbar: {error}",
+    "Could not read {path}:": "{path} konnte nicht gelesen werden:",
+    "Do you want to overwrite the values of existing devices?": "Möchtest du die Werte bestehender Geräte überschreiben?",
+    "Export": "Exportieren",
+    "Export as CSV": "Als CSV exportieren",
+    "Export as JSON": "Als JSON exportieren",
+    "Export…": "Exportieren…",
+    "Import failed: {error}": "Import fehlgeschlagen: {error}",
+    "Imported: {added} added, {updated} updated, {skipped} skipped": (
+        "Importiert: {added} hinzugefügt, {updated} aktualisiert, {skipped} übersprungen"
+    ),
+    "Import…": "Importieren…",
+    "Keep existing": "Bestehende behalten",
+    "Overwrite": "Überschreiben",
+    "Source code on GitHub": "Quellcode auf GitHub",
+    "Uses:": "Verwendet:",
+    "Version {new} is available (you have {old}). Open the download page on GitHub?": (
+        "Version {new} ist verfügbar (installiert: {old}). Downloadseite auf GitHub öffnen?"
+    ),
+    "You have the latest version ({version}).": "Die neueste Version ist installiert ({version}).",
+    "{n} of the laptops are already in the list.": "{n} der Laptops sind schon in der Liste.",
+    "{n} of {total} selected": "{n} von {total} ausgewählt",
     "Add marker…": "Markierung hinzufügen…",
     "Remove this marker": "Markierung entfernen",
     "Type to add a marker, or a new name to create one. Edit all markers under File → Manage markers…": (

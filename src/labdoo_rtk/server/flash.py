@@ -310,6 +310,15 @@ def iso_asset(release, version=__version__):
     return None
 
 
+def latest_release(get_json=_get_json):
+    """(tag, page URL) of the latest published release."""
+    try:
+        rel = get_json(f"{API}{REPO}/releases/latest")
+    except (urllib.error.URLError, OSError) as exc:
+        raise FlashError(f"cannot reach GitHub: {exc}") from exc
+    return rel.get("tag_name") or "", rel.get("html_url") or f"https://github.com/{REPO}/releases/latest"
+
+
 def find_release_iso(version=__version__, get_json=_get_json):
     """Return (tag, asset dict) of the ISO matching this server version."""
     for tag in release_tags(version):

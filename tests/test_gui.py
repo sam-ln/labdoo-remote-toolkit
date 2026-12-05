@@ -765,3 +765,64 @@ def test_example_markers_in_german_stay_german(tmp_path):
     finally:
         i18n.set_language(old)
     assert [m["name"] for m in db.markers()] == ["Wartet auf Abholung", "Benötigt Netzteil", "Benötigt Ersatzakku"]
+
+
+def test_export_import_and_help(app, tmp_path, monkeypatch):
+    db = Database(str(tmp_path / "d.sqlite3"))
+    for s in ("A1", "B2"):
+        db.touch(s, "h", "10.0.0.5")
+        db.update_report(s, copy.deepcopy(SAMPLE))
+    monkeypatch.setattr(gui.MainWindow, "_startup_labdoo", lambda self: None)
+    w = gui.MainWindow(Cfg(), db, FakeBackend(), gui.Bridge())
+    menus = {a.text(): [x.text() for x in a.menu().actions()] for a in w.menuBar().actions()}
+    assert "&Markers" not in menus and "Manage markers…" in menus["&File"]
+    assert {"Export…", "Import…"} <= set(menus["&File"])
+    assert {"Check for updates", "Source code on GitHub"} <= set(menus["&Help"])
+    assert "sam-ln" in gui.about_text(Cfg()) and "MIT" in gui.about_text(Cfg()) and "segno" in gui.about_text(Cfg())
+
+    # the selection dialog: preselected from the list, CSV or JSON
+    dlg = gui.DevicePickDialog(w, db, "Export", "", [("Export as CSV", "csv"), ("Export as JSON", "json")], ["B2"])
+    assert dlg.selected() == ["B2"] and dlg.choice_buttons[0].isEnabled()
+    dlg.table.clearSelection()
+    assert not dlg.choice_buttons[1].isEnabled()
+    dlg.table.selectAll()
+    dlg.choice_buttons[1].click()
+    assert dlg.choice == "json" and sorted(dlg.serials) == ["A1", "B2"]
+
+    out = tmp_path / "x.json"
+    monkeypatch.setattr(gui.QFileDialog, "getSaveFileName", lambda *a, **k: (str(out), ""))
+    w.export_json(["A1"])
+    assert [d["serial"] for d in json.loads(out.read_text())["devices"]] == ["A1"]
+    csv_out = tmp_path / "x.csv"
+    monkeypatch.setattr(gui.QFileDialog, "getSaveFileName", lambda *a, **k: (str(csv_out), ""))
+    w.export_csv(["A1", "B2"])
+    assert csv_out.read_text(encoding="utf-8-sig").count("\n") == 3
+
+    # import: an existing laptop asks whether to overwrite
+    db.set_notes("A1", "local")
+    data = json.loads(out.read_text())
+    data["devices"][0]["notes"] = "imported"
+    data["devices"].append({"serial": "NEW1", "report": {"system": {"model": "X"}}})
+    out.write_text(json.dumps(data))
+    monkeypatch.setattr(gui.QFileDialog, "getOpenFileName", lambda *a, **k: (str(out), ""))
+    asked = []
+    monkeypatch.setattr(gui.QMessageBox, "exec", lambda self: asked.append(self.text()) or gui.QMessageBox.No)
+    w.import_json()
+    assert "overwrite" in asked[-1] and db.get("A1")["notes"] == "local" and db.get("NEW1")
+    monkeypatch.setattr(gui.QMessageBox, "exec", lambda self: gui.QMessageBox.Yes)
+    w.import_json()
+    assert db.get("A1")["notes"] == "imported"
+
+    # update check
+    seen = []
+    monkeypatch.setattr(gui.QDesktopServices, "openUrl", lambda u: seen.append(u.toString()))
+    monkeypatch.setattr(gui.QMessageBox, "information", lambda *a, **k: seen.append("latest"))
+    monkeypatch.setattr(gui.QMessageBox, "question", lambda *a, **k: gui.QMessageBox.Yes)
+    monkeypatch.setattr(gui.flash, "latest_release", lambda: (f"v{gui.__version__}", "u"))
+    w.check_updates()
+    assert seen[-1] == "latest"
+    monkeypatch.setattr(gui.flash, "latest_release", lambda: ("v99.0.0", "https://example.org/r"))
+    w.check_updates()
+    assert seen[-1] == "https://example.org/r"
+    assert gui.version_tuple("v0.16.0") > gui.version_tuple("0.9.9")
+    w.close()

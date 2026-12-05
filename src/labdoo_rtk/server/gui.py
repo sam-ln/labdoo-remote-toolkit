@@ -93,7 +93,7 @@ from .. import __version__
 from ..common import fmt
 from ..common import version as versions
 from ..common.discovery import local_ipv4_addresses
-from . import clientconfig, firefox, flash, labdoo, present, stick
+from . import clientconfig, firefox, flash, labdoo, present, stick, transfer
 from . import config as server_config
 from . import i18n
 from .i18n import _
@@ -759,8 +759,47 @@ class DeviceModel(QAbstractTableModel):
 
 
 DOOTRONIC_URL = "https://platform.labdoo.org/de/node/add/laptop"
+REPO_URL = "https://github.com/sam-ln/labdoo-remote-toolkit"
 QUICK_START_URL = "https://github.com/sam-ln/labdoo-remote-toolkit#quick-start"
 MANUAL_URL = "https://github.com/sam-ln/labdoo-remote-toolkit/blob/main/docs/MANUAL.md"
+
+
+def version_tuple(v):
+    """'v0.16.0' -> (0, 16, 0); unknown parts count as 0."""
+    return tuple(int(x) if x.isdigit() else 0 for x in re.split(r"[.\-+]", (v or "").lstrip("v"))[:3])
+
+
+# libraries and assets in the programs, with their licences (README "Credits" too)
+CREDITS = (
+    ("Qt for Python (PySide6)", "The Qt Company", "LGPL-3.0"),
+    ("websockets", "Aymeric Augustin and contributors", "BSD-3-Clause"),
+    ("python-zeroconf", "Paul Scott-Murphy, William McVey and contributors", "LGPL-2.1"),
+    ("ifaddr", "Stefan C. Mueller", "MIT"),
+    ("psutil", "Giampaolo Rodola", "BSD-3-Clause"),
+    ("segno (QR codes)", "Lars Heuer", "BSD-3-Clause"),
+    ("Python", "Python Software Foundation", "PSF-2.0"),
+    ("PyInstaller (bootloader)", "PyInstaller Development Team", "GPL-2.0 with bootloader exception"),
+    ("Ventoy (downloaded when chosen)", "longpanda", "GPL-3.0"),
+)
+
+
+def about_text(cfg):
+    lines = [
+        f"Labdoo Remote Toolkit Server {__version__}",
+        _("Independent tool for Labdoo volunteers, not an official Labdoo product."),
+        _("By sam-ln. Published under the MIT license."),
+        REPO_URL,
+        "",
+        _("Config: {path}", path=cfg.path),
+        _("Database: {path}", path=cfg.db_path),
+        "",
+        _("Labtix by Labdoo volunteers (installers by thomsen, sanitize scripts by Javier Prieto Sabugo), based on antiX Linux by anticapitalista and the antiX team."),
+        _("Icon based on the Labdoo logo, © Labdoo.org, CC BY-SA 3.0 (globe removed, redrawn)."),
+        "",
+        _("Uses:"),
+    ]
+    lines += [f"  {name} - {who} - {lic}" for name, who, lic in CREDITS]
+    return "\n".join(lines)
 
 
 def extension_url(version=__version__):
@@ -1808,6 +1847,90 @@ class LabdooImportDialog(QDialog):
         self.accept()
 
 
+class DevicePickDialog(QDialog):
+    """Choose laptops from the list, then one of several buttons
+    (Export as CSV / as JSON). After exec(): serials and choice."""
+
+    def __init__(self, parent, db, title, text, buttons, preselect=()):
+        super().__init__(parent)
+        self.setWindowTitle(title)
+        self.resize(820, 560)
+        self.serials = []
+        self.choice = None
+        lay = QVBoxLayout(self)
+        info = QLabel(text)
+        info.setWordWrap(True)
+        lay.addWidget(info)
+        devs = db.all()
+        self.table = QTableWidget(len(devs), 4)
+        self.table.setHorizontalHeaderLabels([_("Model"), _("Serial"), _("Labdoo ID"), _("Date added")])
+        self.table.setSelectionBehavior(QAbstractItemView.SelectRows)
+        self.table.setSelectionMode(QAbstractItemView.MultiSelection)
+        self.table.setEditTriggers(QAbstractItemView.NoEditTriggers)
+        self.table.verticalHeader().setVisible(False)
+        self.table.setAlternatingRowColors(True)
+        h = self.table.horizontalHeader()
+        h.setStretchLastSection(True)
+        for col, width in enumerate((260, 170, 100)):
+            h.resizeSection(col, width)
+        pre = set(preselect)
+        for r, d in enumerate(devs):
+            values = (
+                present.model(d),
+                d["serial"],
+                labdoo.short_id(d["labdoo_id"]) if d.get("labdoo_id") else "",
+                present.fmt_time(d.get("first_seen")) or "",
+            )
+            for c, v in enumerate(values):
+                item = QTableWidgetItem(v)
+                item.setData(Qt.UserRole, d["serial"])
+                self.table.setItem(r, c, item)
+            if d["serial"] in pre:
+                self.table.selectRow(r)
+        self.table.itemSelectionChanged.connect(self._update_buttons)
+        lay.addWidget(self.table, 1)
+        sel = QHBoxLayout()
+        for text_, fn in ((_("Select all"), self.table.selectAll), (_("Select none"), self.table.clearSelection)):
+            b = QPushButton(text_)
+            b.setAutoDefault(False)
+            b.clicked.connect(fn)
+            sel.addWidget(b)
+        sel.addStretch(1)
+        self.count = QLabel()
+        sel.addWidget(self.count)
+        lay.addLayout(sel)
+        bottom = QHBoxLayout()
+        bottom.addStretch(1)
+        self.choice_buttons = []
+        for label, key in buttons:
+            b = QPushButton(label)
+            b.clicked.connect(lambda _c=False, k=key: self._choose(k))
+            bottom.addWidget(b)
+            self.choice_buttons.append(b)
+        cancel = QPushButton(_("Cancel"))
+        cancel.setAutoDefault(False)
+        cancel.clicked.connect(self.reject)
+        bottom.addWidget(cancel)
+        lay.addLayout(bottom)
+        self._update_buttons()
+
+    def selected(self):
+        rows = sorted({i.row() for i in self.table.selectionModel().selectedRows()})
+        return [self.table.item(r, 0).data(Qt.UserRole) for r in rows]
+
+    def _update_buttons(self):
+        n = len(self.selected())
+        self.count.setText(_("{n} of {total} selected", n=n, total=self.table.rowCount()))
+        for b in self.choice_buttons:
+            b.setEnabled(n > 0)
+
+    def _choose(self, key):
+        self.serials = self.selected()
+        if self.serials:
+            self.choice = key
+            self.accept()
+
+
 class PrintLabelsDialog(QDialog):
     """Pick laptops with a Labdoo ID whose labels to print. After exec(),
     ids holds the chosen Labdoo IDs."""
@@ -2844,10 +2967,19 @@ class MainWindow(QMainWindow):
         a.setShortcut(QKeySequence("Ctrl+G"))
         a.triggered.connect(self.generate_client_config)
         m.addAction(a)
-        a = QAction(_("Export CSV…"), self)
-        a.setShortcut(QKeySequence("Ctrl+E"))
-        a.triggered.connect(self.export_csv)
+        a = QAction(_("Manage markers…"), self)
+        a.triggered.connect(self.manage_markers)
         m.addAction(a)
+        m.addSeparator()
+        a = QAction(_("Export…"), self)
+        a.setShortcut(QKeySequence("Ctrl+E"))
+        a.triggered.connect(self.export)
+        m.addAction(a)
+        a = QAction(_("Import…"), self)
+        a.setShortcut(QKeySequence("Ctrl+I"))
+        a.triggered.connect(self.import_json)
+        m.addAction(a)
+        m.addSeparator()
         a = QAction(_("Open data folder"), self)
         a.triggered.connect(lambda: QDesktopServices.openUrl(QUrl.fromLocalFile(os.path.dirname(self.cfg.path))))
         m.addAction(a)
@@ -2870,11 +3002,6 @@ class MainWindow(QMainWindow):
         self.act_labdoo_online.setChecked(bool(getattr(self.cfg, "labdoo_online", False)))
         self.act_labdoo_online.toggled.connect(self.set_labdoo_online)
         st.addAction(self.act_labdoo_online)
-        mk = self.menuBar().addMenu(_("&Markers"))
-        a = QAction(_("Manage markers…"), self)
-        a.triggered.connect(self.manage_markers)
-        mk.addAction(a)
-        self.menuBar().insertMenu(st.menuAction(), mk)  # before Settings
         self.act_confirm_delete = QAction(_("Ask before deleting records"), self, checkable=True)
         self.act_confirm_delete.setChecked(bool(getattr(self.cfg, "confirm_delete", True)))
         self.act_confirm_delete.toggled.connect(self.set_confirm_delete)
@@ -2890,24 +3017,46 @@ class MainWindow(QMainWindow):
         a = QAction(_("Get browser extension…"), self)
         a.triggered.connect(self.get_extension)
         h.addAction(a)
-        a = QAction(_("About"), self)
-        a.triggered.connect(
-            lambda: QMessageBox.about(
-                self,
-                _("About"),
-                f"Labdoo Remote Toolkit Server {__version__}\n"
-                + _("Independent tool for Labdoo volunteers, not an official Labdoo product.")
-                + "\n\n"
-                + _("Config: {path}", path=self.cfg.path)
-                + "\n"
-                + _("Database: {path}", path=self.cfg.db_path)
-                + "\n\n"
-                + _("Labtix by Labdoo volunteers (installers by thomsen, sanitize scripts by Javier Prieto Sabugo), based on antiX Linux by anticapitalista and the antiX team.")
-                + "\n"
-                + _("Icon based on the Labdoo logo, © Labdoo.org, CC BY-SA 3.0 (globe removed, redrawn)."),
-            )
-        )
+        h.addSeparator()
+        a = QAction(_("Check for updates"), self)
+        a.triggered.connect(self.check_updates)
         h.addAction(a)
+        a = QAction(_("Source code on GitHub"), self)
+        a.triggered.connect(lambda: QDesktopServices.openUrl(QUrl(REPO_URL)))
+        h.addAction(a)
+        h.addSeparator()
+        a = QAction(_("About"), self)
+        a.triggered.connect(self.about)
+        h.addAction(a)
+
+    def about(self):
+        QMessageBox.about(self, _("About"), about_text(self.cfg))
+
+    def check_updates(self):
+        """Ask GitHub for the latest release and offer to open it."""
+        QGuiApplication.setOverrideCursor(Qt.WaitCursor)
+        try:
+            latest = flash.latest_release()
+        except Exception as exc:
+            latest, error = None, str(exc)
+        finally:
+            QGuiApplication.restoreOverrideCursor()
+        if latest is None:
+            QMessageBox.warning(self, _("Check for updates"), _("Could not reach GitHub: {error}", error=error))
+            return
+        tag, url = latest
+        if version_tuple(tag) <= version_tuple(__version__):
+            QMessageBox.information(
+                self, _("Check for updates"), _("You have the latest version ({version}).", version=__version__)
+            )
+            return
+        answer = QMessageBox.question(
+            self,
+            _("Check for updates"),
+            _("Version {new} is available (you have {old}). Open the download page on GitHub?", new=tag.lstrip("v"), old=__version__),
+        )
+        if answer == QMessageBox.Yes:
+            QDesktopServices.openUrl(QUrl(url))
 
     def show_intro(self):
         dlg = IntroDialog(self, lambda: self.generate_client_config(first_start=self.cfg.token_generated), self.get_extension)
@@ -3524,8 +3673,27 @@ class MainWindow(QMainWindow):
         dlg = UsbDialog(self, self.cfg, first_start, state)
         dlg.exec()
 
-    def export_csv(self):
-        path, _filter = QFileDialog.getSaveFileName(self, _("Export CSV"), "labdoo-devices.csv", "CSV (*.csv)")
+    def export(self):
+        """Choose laptops (the selected ones preselected, else all), then
+        CSV or JSON. The JSON can be imported again (File → Import…)."""
+        pre = self.selected_serials() or [d["serial"] for d in self.db.all()]
+        dlg = DevicePickDialog(
+            self,
+            self.db,
+            _("Export"),
+            _("Choose the laptops to export. CSV is for spreadsheets; JSON keeps everything and can be imported again."),
+            [(_("Export as CSV"), "csv"), (_("Export as JSON"), "json")],
+            pre,
+        )
+        if not dlg.exec():
+            return
+        if dlg.choice == "csv":
+            self.export_csv(dlg.serials)
+        else:
+            self.export_json(dlg.serials)
+
+    def export_csv(self, serials):
+        path, _filter = QFileDialog.getSaveFileName(self, _("Export as CSV"), "labdoo-devices.csv", "CSV (*.csv)")
         if not path:
             return
         try:
@@ -3533,9 +3701,62 @@ class MainWindow(QMainWindow):
                 w = csv.DictWriter(f, fieldnames=present.CSV_COLUMNS, delimiter=";", extrasaction="ignore")
                 w.writeheader()
                 names = {m["id"]: m["name"] for m in self.db.markers()}
-                for d in self.db.all():
-                    w.writerow(present.csv_row(d, names))
+                for s in serials:
+                    d = self.db.get(s)
+                    if d is not None:
+                        w.writerow(present.csv_row(d, names))
         except OSError as exc:
-            QMessageBox.warning(self, _("Export CSV"), _("Could not write {path}:", path=path) + f"\n{exc}")
+            QMessageBox.warning(self, _("Export as CSV"), _("Could not write {path}:", path=path) + f"\n{exc}")
             return
         self.statusBar().showMessage(_("Exported to {path}", path=path), 5000)
+
+    def export_json(self, serials):
+        path, _filter = QFileDialog.getSaveFileName(self, _("Export as JSON"), "labdoo-devices.json", "JSON (*.json)")
+        if not path:
+            return
+        try:
+            with open(path, "w", encoding="utf-8") as f:
+                json.dump(transfer.export_devices(self.db, serials), f, indent=1, ensure_ascii=False)
+        except OSError as exc:
+            QMessageBox.warning(self, _("Export as JSON"), _("Could not write {path}:", path=path) + f"\n{exc}")
+            return
+        self.statusBar().showMessage(_("Exported to {path}", path=path), 5000)
+
+    def import_json(self):
+        """Add the laptops of a JSON export; asks before overwriting."""
+        path, _filter = QFileDialog.getOpenFileName(self, _("Import"), "", "JSON (*.json)")
+        if not path:
+            return
+        try:
+            data = transfer.read(path)
+        except (OSError, ValueError) as exc:
+            QMessageBox.warning(self, _("Import"), _("Could not read {path}:", path=path) + f"\n{exc}")
+            return
+        overwrite = False
+        known = transfer.existing(self.db, data)
+        if known:
+            box = QMessageBox(
+                QMessageBox.Question,
+                _("Import"),
+                _("{n} of the laptops are already in the list.", n=len(known))
+                + "\n\n"
+                + _("Do you want to overwrite the values of existing devices?"),
+                QMessageBox.Yes | QMessageBox.No | QMessageBox.Cancel,
+                self,
+            )
+            box.button(QMessageBox.Yes).setText(_("Overwrite"))
+            box.button(QMessageBox.No).setText(_("Keep existing"))
+            answer = box.exec()
+            if answer == QMessageBox.Cancel:
+                return
+            overwrite = answer == QMessageBox.Yes
+        try:
+            added, updated, skipped = transfer.import_devices(self.db, data, overwrite)
+        except Exception as exc:
+            QMessageBox.warning(self, _("Import"), _("Import failed: {error}", error=str(exc)))
+            return
+        self.reload()
+        self.statusBar().showMessage(
+            _("Imported: {added} added, {updated} updated, {skipped} skipped", added=added, updated=updated, skipped=skipped),
+            10000,
+        )

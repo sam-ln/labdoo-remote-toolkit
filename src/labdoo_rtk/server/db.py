@@ -211,6 +211,42 @@ class Database:
             self.conn.commit()
             return True
 
+    def put_device(self, serial, fields, marker_ids=()):
+        """Insert or replace a laptop's stored values (import of an export).
+        fields: hostname, ip, first_seen, last_seen, report, labdoo_*,
+        notes, manual; missing ones are left empty."""
+        def js(v):
+            return json.dumps(v) if v else None
+
+        values = (
+            fields.get("hostname"),
+            fields.get("ip"),
+            fields.get("first_seen") or time.time(),
+            fields.get("last_seen"),
+            json.dumps(fields.get("report") or {}),
+            fields.get("labdoo_id"),
+            fields.get("labdoo_status"),
+            fields.get("labdoo_model"),
+            fields.get("notes"),
+            js(fields.get("manual")),
+            js(sorted(set(int(i) for i in marker_ids))),
+        )
+        with self.lock:
+            self.conn.execute(
+                """INSERT INTO devices(serial, hostname, ip, first_seen, last_seen, report,
+                       labdoo_id, labdoo_status, labdoo_model, notes, manual, markers)
+                   VALUES(?,?,?,?,?,?,?,?,?,?,?,?)
+                   ON CONFLICT(serial) DO UPDATE SET
+                     hostname=excluded.hostname, ip=excluded.ip, first_seen=excluded.first_seen,
+                     last_seen=excluded.last_seen, report=excluded.report,
+                     labdoo_id=excluded.labdoo_id, labdoo_status=excluded.labdoo_status,
+                     labdoo_model=excluded.labdoo_model, notes=excluded.notes,
+                     manual=excluded.manual, markers=excluded.markers,
+                     stage=NULL, stage_detail=NULL, lost_during=NULL""",
+                (serial,) + values,
+            )
+            self.conn.commit()
+
     def data_version(self):
         """Changes when another program (the Firefox helper) wrote."""
         with self.lock:

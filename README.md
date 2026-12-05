@@ -49,7 +49,10 @@ The server and the extension are in English and German.
 
 - [Labtix](https://platform.labdoo.org/node/135938), the system on the USB stick, is made by Labdoo volunteers: the Labdoo installers in Labtix 3 by thomsen, the sanitize and content scripts by Javier Prieto Sabugo (Labdoo Hub München).
 - Labtix is based on [antiX Linux](https://antixlinux.com) by anticapitalista and the antiX team, which is based on Debian.
+- Libraries in the programs: [Qt for Python (PySide6)](https://doc.qt.io/qtforpython/) (LGPL-3.0), [websockets](https://github.com/python-websockets/websockets) (BSD-3-Clause), [python-zeroconf](https://github.com/python-zeroconf/python-zeroconf) (LGPL-2.1), [ifaddr](https://github.com/ifaddr/ifaddr) (MIT), [psutil](https://github.com/giampaolo/psutil) (BSD-3-Clause), [segno](https://github.com/heuer/segno) (BSD-3-Clause, QR codes), [Python](https://www.python.org) (PSF License), bundled with [PyInstaller](https://pyinstaller.org) (GPL-2.0 with bootloader exception).
+- [Ventoy](https://www.ventoy.net) (GPL-3.0) is downloaded from its GitHub releases only when chosen in the USB dialog.
+- The ISO adds Debian packages to Labtix: bluez, nvme-cli and firmware-atheros, under their own licences.
 
 ## License
 
-MIT (`LICENSE`). The icon is based on the Labdoo logo, © Labdoo.org, [CC BY-SA 3.0](https://creativecommons.org/licenses/by-sa/3.0/), with the globe removed and redrawn; the icon files are CC BY-SA 3.0 as well. "Labdoo" is a trademark of Labdoo, Inc.
+MIT (`LICENSE`), by sam-ln. The icon is based on the Labdoo logo, © Labdoo.org, [CC BY-SA 3.0](https://creativecommons.org/licenses/by-sa/3.0/), with the globe removed and redrawn; the icon files are CC BY-SA 3.0 as well. "Labdoo" is a trademark of Labdoo, Inc.
