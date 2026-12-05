@@ -61,9 +61,19 @@ db.finish_command("a1", 0, None)
 # introduction
 save(gui.IntroDialog(None, lambda: None, lambda: None), "intro.png")
 
+# markers on two laptops
+db.seed_markers(gui.example_markers())
+pickup, adapter, battery = (m["id"] for m in db.markers())
+db.set_device_markers("PF0KX3LM", [pickup, adapter])
+db.set_device_markers("CN0X7K2D", [battery])
+
 w = gui.MainWindow(cfg, db, backend, gui.Bridge())
 w.resize(1440, 800)
 w.show()
+
+# markers: dots in the list, the field in the details
+select(w, "PF0KX3LM")
+save(w, "markers.png")
 
 # tests of a laptop with a failed battery
 select(w, "CN0X7K2D")
