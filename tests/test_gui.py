@@ -1,6 +1,7 @@
 """Smoke test of the server window, rendered offscreen."""
 
 import copy
+import json
 import os
 
 import pytest
@@ -109,6 +110,32 @@ def test_main_window(app, tmp_path, monkeypatch):
     assert backend.sent[-1][:2] == ("WIPING", "stop_shred")
     select("PF0ABCDE")
     assert w.btn_shred.isVisibleTo(w) and not w.btn_stop.isVisibleTo(w)
+
+    # the Wiped column: spinner and percentage while wiping, no wipe in the status
+    statuses = {r["serial"]: r for r in w.model.rows}
+    assert statuses["WIPING"]["status"].startswith("Wiping - ") and "%" not in statuses["WIPING"]["status"]
+    assert statuses["PF0ABCDE"]["wiped"] is None
+    w._spin()
+    w.grab()
+
+    # several selected: the buttons act on all of them, without asking
+    w.table.selectAll()
+    app.processEvents()
+    assert w.btn_reboot.text() == "Reboot (2)" and w.btn_delete.text() == "Delete record (2)"
+    monkeypatch.setattr(gui.QMessageBox, "question", lambda *a, **k: pytest.fail("asked"))
+    n = len(backend.sent)
+    w.btn_reboot.click()
+    assert sorted(x[0] for x in backend.sent[n:]) == ["PF0ABCDE", "WIPING"] and backend.sent[-1][1] == "reboot"
+
+    # right click: copy, actions, remove
+    w.table.selectRow(0)
+    app.processEvents()
+    shown = [x.text() for x in w.context_menu(w.selected_serials()).actions() if x.text()]
+    assert shown[:2] == ["Copy all information", "Copy as JSON"] and shown[-1] == "Delete record" and "Reboot" in shown
+    w.copy_info(["PF0ABCDE"])
+    assert "PF0ABCDE" in gui.QGuiApplication.clipboard().text()
+    w.copy_json(["PF0ABCDE", "WIPING"])
+    assert set(json.loads(gui.QGuiApplication.clipboard().text())) == {"PF0ABCDE", "WIPING"}
 
 
 def test_shred_dialog(app):
@@ -624,18 +651,35 @@ def test_markers(app, tmp_path, monkeypatch):
     assert [w.marker_filter.itemText(i) for i in range(w.marker_filter.count())] == [
         "All markers", "Waiting for pickup", "Needs power adapter", "Without marker"]
 
-    # set in the details: the chips
+    # no laptop has a marker: no column, no filter box
+    assert w.table.isColumnHidden(gui.MARKERS_COL) and w.marker_filter.isHidden()
+    assert w.model.headerData(gui.MARKERS_COL, gui.Qt.Horizontal) == ""
+
+    # set in the details: only the set markers show, added by name
     w.select_serial("A1")
-    chips = {b.text(): b for b in w.detail.marker_buttons}
-    assert set(chips) == {"Waiting for pickup", "Needs power adapter"} and not w.detail.marker_box.isHidden()
-    chips["Needs power adapter"].click()
+    field = w.detail.marker_field
+    assert field.chips == [] and not field.isHidden()
+    assert field.names.stringList() == ["Waiting for pickup", "Needs power adapter"]
+    field.edit.setText("needs power ADAPTER")
+    field.edit.returnPressed.emit()
     assert db.get("A1")["markers"] == [adapter]
+    assert [c.property("marker_name") for c in w.detail.marker_field.chips] == ["Needs power adapter"]
+    assert w.detail.marker_field.names.stringList() == ["Waiting for pickup"]
+    assert not w.table.isColumnHidden(gui.MARKERS_COL) and not w.marker_filter.isHidden()
+    one = w.table.columnWidth(gui.MARKERS_COL)
     w.select_serial("B2")
-    {b.text(): b for b in w.detail.marker_buttons}["Waiting for pickup"].click()
-    {b.text(): b for b in w.detail.marker_buttons}["Needs power adapter"].click()
+    w.detail.marker_field.completer.activated.emit("Waiting for pickup")
+    w.detail.marker_field._picked("Needs power adapter")
     assert db.get("B2")["markers"] == sorted([pickup, adapter])
+    assert w.table.columnWidth(gui.MARKERS_COL) == gui.MarkerDelegate.width_for(2) > one
+    # remove with the chip's x, and add again
+    chip = next(c for c in w.detail.marker_field.chips if c.property("marker_name") == "Waiting for pickup")
+    chip.remove_button.click()
+    assert db.get("B2")["markers"] == [adapter]
+    w.detail.marker_field._picked("Waiting for pickup")
+    assert db.get("B2")["markers"] == sorted([adapter, pickup])
     rows = {r["serial"]: r for r in w.model.rows}
-    assert rows["B2"]["markers"] == sorted([pickup, adapter]) and rows["C3"]["markers"] == []
+    assert sorted(rows["B2"]["markers"]) == sorted([pickup, adapter]) and rows["C3"]["markers"] == []
     w.grab()  # dots drawn
 
     def shown():
@@ -662,25 +706,13 @@ def test_markers(app, tmp_path, monkeypatch):
     names = {m["id"]: m["name"] for m in db.markers()}
     assert gui.present.csv_row(db.get("B2"), names)["markers"] == "Waiting for pickup; Needs power adapter"
 
-    # new marker from the details: created and set on this laptop
-    class Accept:
-        def __init__(self, parent, existing, name="", color=None, title=None):
-            assert "Waiting for pickup" in existing
-            self.color = color
-
-        def exec(self):
-            return gui.QDialog.Accepted
-
-        def value(self):
-            return "Needs keyboard", self.color
-
-    monkeypatch.setattr(gui, "MarkerEditDialog", Accept)
+    # a new name in the details: created with the first unused colour and set
     w.select_serial("C3")
-    w.detail.new_marker.emit("C3")
+    w.detail.marker_field._picked("Needs keyboard")
     kb = next(m for m in db.markers() if m["name"] == "Needs keyboard")
-    assert db.get("C3")["markers"] == [kb["id"]] and kb["color"] == gui.MARKER_COLORS[0]  # first unused colour
+    assert db.get("C3")["markers"] == [kb["id"]] and kb["color"] == gui.MARKER_COLORS[0]
     assert w.marker_filter.findText("Needs keyboard") > 0
-    assert "Needs keyboard" in [b.text() for b in w.detail.marker_buttons]
+    assert [c.property("marker_name") for c in w.detail.marker_field.chips] == ["Needs keyboard"]
 
     # edit and delete: the laptops follow
     db.update_marker(adapter, "Netzteil fehlt", "#123456")

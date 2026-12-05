@@ -679,8 +679,9 @@ def status_text_with_online(dev, online, progress=None):
     return text
 
 
-def status(dev, online, progress=None, eta=None):
-    """Values for the status column: text, overall state, shred progress."""
+def status(dev, online, progress=None, eta=None, wipe=True):
+    """Values for the status column: text, overall state, shred progress.
+    wipe=False: leave the wipe out of the text (the list has its own column)."""
     results = tests(dev, online)
     passed, counted, failed, running = test_counts(results)
     unverified = any(t["state"] == UNVERIFIED for t in results)
@@ -692,7 +693,7 @@ def status(dev, online, progress=None, eta=None):
         text = _("not connected yet")
     elif shredding:
         pct = progress if isinstance(progress, (int, float)) else None
-        text = _("Wiping {pct} %", pct=f"{pct * 100:.0f}") if pct is not None else _("Wiping")
+        text = _("Wiping {pct} %", pct=f"{pct * 100:.0f}") if pct is not None and wipe else _("Wiping")
         left = fmt.fmt_duration(eta)
         if left:
             text += " - " + _("{t} left", t=left)
@@ -710,7 +711,7 @@ def status(dev, online, progress=None, eta=None):
         text = _("shutting down")
     else:
         text = score
-    if shred and not shredding:
+    if shred and not shredding and wipe:
         text += " - " + wipe_text(shred, upper=True)
     if failed or (shred and not shred.get("ok")) or dev.get("lost_during"):
         state = FAIL
@@ -768,8 +769,8 @@ def labdoo_values(dev):
     })
 def summary(dev, online, progress=None, eta=None):
     """Values for the device list."""
-    r = dev.get("report") or {}
-    st = status(dev, online, progress, eta)
+    shred = (dev.get("report") or {}).get("shred")
+    st = status(dev, online, progress, eta, wipe=False)
     return {
         "online": online,
         "serial": dev["serial"],
@@ -780,6 +781,9 @@ def summary(dev, online, progress=None, eta=None):
         "shredding": st["shredding"],
         "progress": st["progress"],
         "eta": eta if st["shredding"] else None,
+        # the Wiped column: "ok", "stopped", "failed" or None
+        "wiped": (("ok" if shred.get("ok") else "stopped" if shred.get("stopped") else "failed") if shred else None),
+        "wiped_text": wipe_text(shred) if shred else "",
         "added": dev.get("first_seen") or 0,
     }
 

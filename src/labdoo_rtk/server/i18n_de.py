@@ -54,7 +54,6 @@ DE = {
     "{n} selected device(s) are offline and are skipped": "{n} ausgewählte(s) Gerät(e) offline, werden übersprungen",
     "Not sent": "Nicht gesendet",
     "Could not send to:": "Konnte nicht senden an:",
-    "{action} {n} device(s)?": "{action}: {n} Gerät(e)?",
     "Stop the wipe on {n} device(s)?": "Löschen auf {n} Gerät(en) abbrechen?",
     "The drives are left partly wiped. A running built-in SSD erase finishes first.": (
         "Die Laufwerke bleiben teilweise gelöscht. Ein laufendes SSD-internes Löschen läuft noch zu Ende."
@@ -68,13 +67,9 @@ DE = {
     # detail panel
     "No device selected": "Kein Gerät ausgewählt",
     "Unknown model": "Unbekanntes Modell",
-    "Copy all": "Alles kopieren",
-    "Copy JSON": "JSON kopieren",
     "Copy": "Kopieren",
     "Copy value": "Wert kopieren",
     "Copied": "Kopiert",
-    "all details": "alle Angaben",
-    "JSON report": "JSON-Bericht",
     "Information": "Informationen",
     "Tests": "Tests",
     "Events": "Ereignisse",
@@ -475,6 +470,17 @@ DE = {
     "Personal notes": "Persönliche Notizen",
     # markers (the user's own, only local)
     "Markers": "Markierungen",
+    "Wiped": "Gelöscht",
+    "Add marker…": "Markierung hinzufügen…",
+    "Remove this marker": "Markierung entfernen",
+    "Type to add a marker, or a new name to create one. Edit all markers under File → Manage markers…": (
+        "Tippen, um eine Markierung hinzuzufügen, oder einen neuen Namen, um eine anzulegen. "
+        "Alle Markierungen unter Datei → Markierungen verwalten… bearbeiten"
+    ),
+    "Copy all information": "Alle Informationen kopieren",
+    "Copy as JSON": "Als JSON kopieren",
+    "Copied the information of {n} device(s)": "Informationen von {n} Gerät(en) kopiert",
+    "Copied the report of {n} device(s) as JSON": "Bericht von {n} Gerät(en) als JSON kopiert",
     "&Markers": "&Markierungen",
     "Manage markers": "Markierungen verwalten",
     "Manage markers…": "Markierungen verwalten…",
