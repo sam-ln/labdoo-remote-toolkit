@@ -1,0 +1,457 @@
+"""Network installer: partclone restore with resume, content layout,
+content store with a fake FTP server, the content web server, estimate."""
+
+import os
+import threading
+import time
+import urllib.error
+import urllib.request
+
+import pytest
+
+from labdoo_rtk.client import install
+from labdoo_rtk.common import clonezilla
+from labdoo_rtk.common import content as layout
+from labdoo_rtk.server import backend, content, estimate, present
+
+from content_fixture import IMAGE, FakeFtp, make_root, partclone_image, partition, pigz_like
+
+
+class Disk:
+    def __init__(self, size):
+        self.data = bytearray(size)
+
+    def write(self, off, data):
+        self.data[off:off + len(data)] = data
+
+
+def used_equal(disk, blocks, used, bs=4096):
+    return all(disk.data[b * bs:(b + 1) * bs] == blocks[b * bs:(b + 1) * bs] for b in used)
+
+
+# ---------------------------------------------------------------- partclone and gzip
+
+
+def test_restore_writes_the_used_blocks():
+    blocks, used = partition(96)
+    gz = pigz_like(partclone_image(blocks, used))
+    disk = Disk(len(blocks))
+    pc = clonezilla.Partclone(disk.write, size=len(blocks))
+    st = clonezilla.Stream(pc)
+    for i in range(0, len(gz), 777):
+        st.feed(gz[i:i + 777])
+    assert st.finished and pc.done
+    assert used_equal(disk, blocks, used)
+    assert pc.written == len(used) * 4096
+    # unused blocks are left alone
+    unused = next(b for b in range(96) if b not in used)
+    assert disk.data[unused * 4096:(unused + 1) * 4096] == bytes(4096)
+
+
+def test_restore_resumes_from_a_checkpoint():
+    blocks, used = partition(96, seed=7)
+    gz = pigz_like(partclone_image(blocks, used), every=8192)
+    disk = Disk(len(blocks))
+    pc = clonezilla.Partclone(disk.write, size=len(blocks))
+    st = clonezilla.Stream(pc)
+    st.feed(gz[: len(gz) * 2 // 3])
+    cp = st.checkpoint()
+    assert cp and cp["c"] > 0 and cp["sink"]["u"] >= pc.header.data_start
+    head = pc.head_bytes()
+
+    # a fresh start (e.g. after the laptop restarted), from the checkpoint,
+    # onto the same disk; scramble what came after the checkpoint first
+    end = pc.written
+    for b in sorted(used)[-3:]:
+        disk.data[b * 4096:(b + 1) * 4096] = b"\xaa" * 4096
+    pc2 = clonezilla.Partclone(disk.write, size=len(blocks), head=head, state=cp["sink"])
+    st2 = clonezilla.Stream(pc2, resume=cp)
+    st2.feed(gz[cp["c"]:])
+    assert st2.finished and pc2.done
+    assert used_equal(disk, blocks, used)
+    assert 0 < pc2.written < len(used) * 4096 and end > 0  # only the rest was written again
+
+
+def test_damaged_image_is_detected():
+    blocks, used = partition(64)
+    raw = bytearray(partclone_image(blocks, used))
+    raw[-10] ^= 0xFF  # inside the last block group
+    pc = clonezilla.Partclone(Disk(len(blocks)).write)
+    with pytest.raises(clonezilla.ImageError, match="checksum"):
+        pc.feed(bytes(raw))
+
+
+def test_partition_too_small_is_refused():
+    blocks, used = partition(64)
+    used.add(63)
+    pc = clonezilla.Partclone(Disk(len(blocks)).write, size=10 * 4096)
+    with pytest.raises(clonezilla.ImageError, match="too small"):
+        pc.feed(partclone_image(blocks, used))
+
+
+def test_damaged_gzip_is_detected():
+    blocks, used = partition(32)
+    gz = bytearray(pigz_like(partclone_image(blocks, used)))
+    gz[-6] ^= 1  # gzip CRC in the trailer
+    st = clonezilla.Stream(clonezilla.Partclone(Disk(len(blocks)).write))
+    with pytest.raises(clonezilla.ImageError, match="gzip"):
+        st.feed(bytes(gz))
+
+
+def test_names():
+    assert clonezilla.part_number("sda2", "sda") == "2"
+    assert clonezilla.part_number("nvme0n1p3", "nvme0n1") == "3"
+    assert clonezilla.partition_device("/dev/sdb", 2) == "/dev/sdb2"
+    assert clonezilla.partition_device("/dev/nvme0n1", 2) == "/dev/nvme0n1p2"
+    assert clonezilla.partition_device("/dev/mmcblk0", 1) == "/dev/mmcblk0p1"
+    parts = clonezilla.image_parts(["sda1.vfat-ptcl-img.gz.aa", "sda2.ext4-ptcl-img.gz.ab", "sda2.ext4-ptcl-img.gz.aa", "MD5SUM"])
+    assert parts == {"sda1": {"fs": "vfat", "slices": ["sda1.vfat-ptcl-img.gz.aa"]},
+                     "sda2": {"fs": "ext4", "slices": ["sda2.ext4-ptcl-img.gz.aa", "sda2.ext4-ptcl-img.gz.ab"]}}
+    assert clonezilla.parse_md5sum("0123456789abcdef0123456789ABCDEF  disk\n") == {"disk": "0123456789abcdef0123456789abcdef"}
+
+
+# ---------------------------------------------------------------- layout
+
+
+LIST = """####lang_1
+EN
+
+####wikis_1
+en-afristory.tar.gz
+# a comment
+en-books.tar.gz
+
+####kiwix_1
+wikipedia_en_for_schools_*.zim
+
+####homepages_1
+file:///a|file:///b
+
+####lang_2
+DE
+
+####wikis_2
+de-wiki.tar.gz
+
+####info
+Needs 250 GB
+"""
+
+
+def test_parse_and_resolve_list():
+    parsed = layout.parse_list(LIST)
+    assert [x["lang"] for x in parsed["langs"]] == ["EN", "DE"]
+    assert parsed["langs"][0]["wikis"] == ["en-afristory.tar.gz", "en-books.tar.gz"]
+    assert parsed["langs"][0]["homepages"] == "file:///a|file:///b"
+    assert parsed["info"] == "Needs 250 GB"
+    wikis = {"EN": {"en-afristory.tar.gz": 10, "en-books.tar.gz": 20}}
+    kiwix = {"EN": {"wikipedia_en_for_schools_2024-01.zim": 30, "other.zim": 1}}
+    langs, missing = layout.resolve_list(parsed, wikis, kiwix)
+    assert missing == ["DE/de-wiki.tar.gz"]
+    items = [i["path"] for i in langs[0]["items"]]
+    assert items == ["wiki-archive/wikis/EN/en-afristory.tar.gz", "wiki-archive/wikis/EN/en-books.tar.gz",
+                     "wiki-archive/kiwix/wikis/EN/wikipedia_en_for_schools_2024-01.zim"]
+    assert layout.min_disk_gb("EN_DE_250") == 250
+    assert layout.min_disk_gb("EN") is None
+
+
+def test_image_plan_and_fragments(tmp_path):
+    data = make_root(str(tmp_path))
+    rel = f"GENERIC_images/{IMAGE}"
+    files = {n: len(v) for k, v in data["files"].items() if k.startswith(rel + "/") for n in [k.rsplit("/", 1)[1]]}
+    plan = layout.image_plan(rel, files)
+    assert plan["name"] == IMAGE
+    assert [p["part"] for p in plan["parts"]] == ["sda1", "sda2"]
+    assert "MD5SUM" in plan["meta"] and "disk" in plan["meta"]
+    full = {"image": plan, "content": None}
+    total = layout.plan_bytes(full)
+    assert total == sum(s["size"] for p in plan["parts"] for s in p["slices"])
+    # one fragment per slice when the fragment is larger than a slice
+    assert layout.plan_fragments(full, 1 << 30) == sum(len(p["slices"]) for p in plan["parts"])
+    assert layout.plan_fragments(full, 4096) > layout.plan_fragments(full, 1 << 30)
+    with pytest.raises(clonezilla.ImageError):
+        layout.image_plan("x", {"readme.txt": 1})
+
+
+def test_zim_check(tmp_path):
+    data = make_root(str(tmp_path))
+    rel = "wiki-archive/kiwix/wikis/EN/wikipedia_en_test_2026-01.zim"
+    p = tmp_path.joinpath(*rel.split("/"))
+    assert layout.zim_ok(str(p)) is True
+    raw = bytearray(data["files"][rel])
+    raw[100] ^= 1
+    p.write_bytes(bytes(raw))
+    assert layout.zim_ok(str(p)) is False
+    other = tmp_path / "x.zim"
+    other.write_bytes(b"not a zim file at all" * 10)
+    assert layout.zim_ok(str(other)) is None
+
+
+# ---------------------------------------------------------------- content store
+
+
+def wait_jobs(store, timeout=20):
+    t0 = time.time()
+    while store.jobs.busy():
+        assert time.time() - t0 < timeout, "content job did not finish"
+        time.sleep(0.05)
+
+
+@pytest.fixture
+def ftp(tmp_path):
+    data = make_root(str(tmp_path / "ftp"))
+    return FakeFtp(data["files"])
+
+
+@pytest.fixture
+def store(tmp_path, ftp):
+    events = []
+    s = content.Store(str(tmp_path / "content"), notify=lambda kind, info: events.append((kind, info)), get=ftp.get,
+                      opener=ftp.opener)
+    s.events = events
+    return s
+
+
+def test_store_downloads_checks_and_plans(store, ftp):
+    store.check_updates()
+    wait_jobs(store)
+    images, lists = store.overview()
+    assert [(r["name"], r["state"]) for r in images] == [(IMAGE, "missing")]
+    assert [(r["name"], r["state"]) for r in lists] == [("EN_1", "missing")]
+    assert "English" in lists[0]["languages"] or "EN" in lists[0]["languages"]
+
+    store.download("image", IMAGE)
+    store.download("list", "EN_1")
+    wait_jobs(store)
+    finished = [i for k, i in store.events if k == "finished"]
+    assert [f["error"] for f in finished] == [None, None, None]
+    assert finished[-1]["last"]
+    images, lists = store.overview()
+    assert images[0]["state"] == "complete" and lists[0]["state"] == "complete"
+
+    plan = store.plan(IMAGE, "EN_1")
+    assert [p["part"] for p in plan["image"]["parts"]] == ["sda1", "sda2"]
+    # the size of the data on the partitions, read from the partclone headers
+    assert plan["image"]["data_bytes"] == 4096 * sum(len(u) for _b, u in make_parts().values())
+    assert [i["kind"] for i in plan["content"]["langs"][0]["items"]] == ["wiki", "kiwix"]
+    assert not plan["content"]["missing"]
+    with pytest.raises(ValueError):
+        store.plan("other")
+
+
+def make_parts():
+    from content_fixture import partition as part
+
+    return {"sda1": part(32, seed=2), "sda2": part(96, seed=3)}
+
+
+def test_store_update_and_delete(store, ftp):
+    store.check_updates()
+    store.download("list", "EN_1")
+    wait_jobs(store)
+    assert store.overview()[1][0]["state"] == "complete"
+    # a newer file on the server
+    ftp_date = "2026-02-01 08:00"
+    import content_fixture
+
+    content_fixture.DATE = ftp_date
+    try:
+        store.check_updates()
+        wait_jobs(store)
+        assert store.overview()[1][0]["state"] == "update"
+        store.update_all()
+        wait_jobs(store)
+        assert store.overview()[1][0]["state"] == "complete"
+    finally:
+        content_fixture.DATE = "2026-01-10 12:00"
+    store.delete("list", "EN_1")
+    wait_jobs(store)
+    assert store.overview()[1][0]["state"] == "missing"
+    assert not os.path.exists(store.path("wiki-archive/wikis/EN/en-test.tar.gz"))
+
+
+def test_damaged_download_is_deleted(store, ftp):
+    ftp.files["wiki-archive/wikis/EN/en-test.tar.gz"] = b"\x1f\x8b\x08\x00broken"
+    store.check_updates()
+    store.download("list", "EN_1")
+    wait_jobs(store)
+    errors = [i["error"] for k, i in store.events if k == "finished" and i["error"]]
+    assert errors and "damaged" in errors[0]
+    assert store.overview()[1][0]["state"] in ("missing", "partial")
+
+
+def test_relocate_and_write_to_drive(store, tmp_path, monkeypatch):
+    store.check_updates()
+    store.download("list", "EN_1")
+    wait_jobs(store)
+    new = str(tmp_path / "moved")
+    store.relocate(new, "move")
+    wait_jobs(store)
+    assert store.root == new
+    assert store.overview()[1][0]["state"] == "complete"
+    assert not os.path.exists(str(tmp_path / "content"))
+
+    drive = tmp_path / "drive"
+    drive.mkdir()
+    store.write_to_drive(str(drive), [], ["EN_1"])
+    wait_jobs(store)
+    assert (drive / "wiki-archive" / "content_list" / "EN_1.txt").exists()
+    assert (drive / "wiki-archive" / "kiwix" / "wikis" / "EN" / "wikipedia_en_test_2026-01.zim").exists()
+    monkeypatch.setattr(content, "is_fat", lambda p: True)
+    with pytest.raises(ValueError, match="FAT"):
+        store.write_to_drive(str(drive), [], ["EN_1"])
+
+
+# ---------------------------------------------------------------- content web server and sources
+
+
+@pytest.fixture
+def served(tmp_path):
+    data = make_root(str(tmp_path / "root"))
+    srv = content.ContentServer(lambda: str(tmp_path / "root"), "tok", "127.0.0.1", 0)
+    assert srv.start()
+    port = srv.httpd.server_address[1]
+    yield data, port
+    srv.stop()
+
+
+def get(port, path, token="tok", rng=None):
+    req = urllib.request.Request(f"http://127.0.0.1:{port}/{path}", headers={content.TOKEN_HEADER: token})
+    if rng:
+        req.add_header("Range", rng)
+    opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+    with opener.open(req, timeout=5) as r:
+        return r.status, r.read()
+
+
+def test_content_server_token_range_and_paths(served):
+    data, port = served
+    rel = "wiki-archive/content_list/EN_1.txt"
+    assert get(port, rel) == (200, data["files"][rel])
+    assert get(port, rel, rng="bytes=4-9") == (206, data["files"][rel][4:10])
+    for bad in (dict(token="wrong"), dict(path="../etc/passwd"), dict(path=".labdoo-rtk/manifest.json"),
+                dict(path="wiki-archive"), dict(path="nothing.txt")):
+        with pytest.raises(urllib.error.HTTPError) as exc:
+            get(port, bad.get("path", rel), token=bad.get("token", "tok"))
+        assert exc.value.code in (403, 404)
+
+
+def test_sources_and_fragments_restore_a_partition(served, tmp_path):
+    data, port = served
+    stop = threading.Event()
+    blocks, used = data["parts"]["sda2"]
+    for source in (install.HttpSource(f"http://127.0.0.1:{port}/", "tok", stop), install.DirSource(str(tmp_path / "root"), stop)):
+        disk = Disk(len(blocks))
+        pc = clonezilla.Partclone(disk.write)
+        st = clonezilla.Stream(pc)
+        frags = install.Fragments.__new__(install.Fragments)  # without the RAM check
+        frags.size = 8192
+        frags.buf = bytearray(8192)
+        names = sorted(k for k in data["files"] if "/sda2." in k)
+        for rel in names:
+            size = len(data["files"][rel])
+            for start in range(0, size, 8192):
+                for b in frags.read(source, rel, start, min(size, start + 8192)):
+                    st.feed(b)
+        assert st.finished and pc.done
+        assert used_equal(disk, blocks, used)
+
+
+def test_http_source_refuses_wrong_token(served):
+    _data, port = served
+    src = install.HttpSource(f"http://127.0.0.1:{port}/", "bad", threading.Event())
+    with pytest.raises(install.InstallError, match="403"):
+        list(src.chunks("wiki-archive/content_list/EN_1.txt", 0, 10))
+
+
+def test_fragment_must_fit_in_ram(monkeypatch):
+    monkeypatch.setattr(install, "mem_available", lambda: 512 * 1024 * 1024)
+    install.check_fragment_fits(128 * 1024 * 1024)
+    with pytest.raises(install.InstallError, match="RAM"):
+        install.check_fragment_fits(1 << 30)
+
+
+def test_scan_root_finds_images_and_lists(tmp_path):
+    make_root(str(tmp_path / "drive" / "labdoo"))
+    roots = install.find_roots(str(tmp_path / "drive"))
+    assert roots == [str(tmp_path / "drive" / "labdoo")]
+    found = install.scan_root(roots[0])
+    assert [i["name"] for i in found["images"]] == [IMAGE]
+    assert [x["list"] for x in found["lists"]] == ["EN_1"] and not found["lists"][0]["missing"]
+
+
+# ---------------------------------------------------------------- estimate
+
+
+def test_network_rates():
+    cable = {"kind": "ethernet", "speed_mbit": 1000}
+    wifi5 = {"kind": "wifi", "band": "5"}
+    wifi24 = {"kind": "wifi", "band": "2.4"}
+    rate, _s, _c = estimate.network_rate(cable, wifi5)
+    assert rate == estimate.WIFI_BAND_RATE["5"]
+    both, _s, _c = estimate.network_rate(wifi5, wifi5)
+    assert both == pytest.approx(estimate.WIFI_BAND_RATE["5"] / 2)  # every byte twice over the air
+    slow, _s, _c = estimate.network_rate(cable, wifi24)
+    assert slow < rate
+    shared, _s, _c = estimate.network_rate({"kind": "ethernet", "speed_mbit": 100}, cable, laptops=4)
+    assert shared == pytest.approx(100 * 0.94 / 8 * 1e6 / 4)
+
+
+def test_estimate_names_the_bottleneck():
+    plan = {"image": {"parts": [{"slices": [{"size": 4e9}]}], "data_bytes": 8e9}, "content": None}
+    hdd = {"name": "sda", "type": "HDD"}
+    report = {"cpu": {"max_ghz": 2.5}}
+    slow = estimate.estimate(plan, hdd, report, "server", {"kind": "ethernet", "speed_mbit": 1000}, {"kind": "wifi", "band": "2.4"})
+    assert slow["bottleneck"] == "the network"
+    fast = estimate.estimate(plan, hdd, report, "server", {"kind": "ethernet", "speed_mbit": 1000}, {"kind": "ethernet", "speed_mbit": 1000})
+    assert fast["bottleneck"] == "the laptop's disk"
+    assert fast["seconds"] < slow["seconds"]
+    usb2 = estimate.estimate(plan, {"name": "sda", "type": "SSD"}, report, "drive", media={"usb_mbit": 480})
+    usb3 = estimate.estimate(plan, {"name": "sda", "type": "SSD"}, report, "drive", media={"usb_mbit": 5000})
+    assert usb2["bottleneck"] == "the drive" and usb3["seconds"] < usb2["seconds"]
+    # the speed measured while wiping counts
+    wiped = {"shred": {"disks": [{"disk": "sda", "mb_per_s": 20}]}}
+    measured = estimate.estimate(plan, hdd, wiped, "server", {"kind": "ethernet"}, {"kind": "ethernet"})
+    assert measured["seconds"] > fast["seconds"]
+    assert any("20 MB/s" in line for line in measured["lines"])
+
+
+# ---------------------------------------------------------------- what is installed
+
+
+def test_installed_after():
+    img = {"plan": {"image": {"name": IMAGE}, "content": {"list": "EN_1"}}, "os": "Linux Mint 22 MATE"}
+    first = backend.installed_after(None, img)
+    assert first["image"] == IMAGE and first["content"] == ["EN_1"] and first["os"] == "Linux Mint 22 MATE"
+    more = backend.installed_after(first, {"plan": {"image": None, "content": {"list": "DE_1"}}})
+    assert more["content"] == ["EN_1", "DE_1"] and more["image"] == IMAGE
+    again = backend.installed_after(more, img)
+    assert again["content"] == ["EN_1"]
+
+
+def test_present_install_texts():
+    dev = {"serial": "S", "installed": {"os": "Linux Mint 22 MATE", "image": IMAGE, "content": ["EN_1", "DE_1"]}}
+    assert present.installed_text(dev) == "Linux Mint 22 MATE (EN_1, DE_1)"
+    assert present.install_status(dev) == "installed"
+    dev["install_state"] = {"finished": False, "error": "stopped", "plan": {"image": {"name": IMAGE}}, "done": ["partition"]}
+    assert present.install_status(dev) == "installation interrupted"
+    sections = dict(present.info_sections(dev, False))
+    rows = {r["label"]: r for r in sections["Installation"]}
+    assert rows["Installed"]["value"] == "Linux Mint 22 MATE (EN_1, DE_1)"
+    assert IMAGE in rows["Interrupted"]["value"]
+    assert present.install_step_text({"step": "writing sda2"}) == "Writing partition sda2"
+    assert present.csv_row(dev)["installed"] == "Linux Mint 22 MATE (EN_1, DE_1)"
+    st = present.status({"serial": "S", "stage": "installing", "last_seen": 1}, True, 0.25, 600)
+    assert st["installing"] and "Installing 25 %" in st["text"] and st["state"] == present.RUNNING
+
+
+def test_extension_gets_the_installed_system():
+    import copy
+
+    from labdoo_rtk.server import firefox
+
+    from sample_report import SAMPLE
+
+    dev = {"serial": "S", "report": copy.deepcopy(SAMPLE),
+           "installed": {"os": "Linux Mint 22 MATE", "image": IMAGE, "content": ["EN_DE_250"]}}
+    assert firefox.form_values(dev)["os"] == "Linux Mint 22 MATE (EN_DE_250)"

@@ -36,8 +36,11 @@
     <div id="photo-run" hidden>
       <div class="muted" data-i18n="Scan with your phone and take a photo of">Scan with your phone and take a photo of</div>
       <div id="photo-model" class="model"></div>
-      <img id="photo-qr" alt="">
-      <div><a id="photo-url" target="_blank"></a></div>
+      <div id="photo-qr-box">
+        <img id="photo-qr" alt="">
+        <span id="photo-wait" class="spinner big" hidden></span>
+      </div>
+      <div id="photo-link"><a id="photo-url" target="_blank"></a></div>
       <div id="photo-network" hidden>
         <h3 data-i18n="Switch network">Switch network</h3>
         <select id="photo-address"></select>

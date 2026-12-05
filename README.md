@@ -2,7 +2,7 @@
 
 The Labdoo Remote Toolkit helps you check, wipe and register several laptops donated to [Labdoo](https://www.labdoo.org) at the same time.
 
-You run the server on your own computer. Each laptop starts from a USB stick with a modified version of Labtix, connects to the server on its own and reports its model, serial number, hardware and test results. From the server you wipe the laptops' drives remotely and follow the progress. A Firefox extension then copies each laptop's data into the Labdoo form.
+You run the server on your own computer. Each laptop starts from a USB stick with a modified version of Labtix, connects to the server on its own and reports its model, serial number, hardware and test results. From the server you wipe the laptops' drives remotely, install the Labdoo system with its learning content, and follow the progress. A Firefox extension then copies each laptop's data into the Labdoo form.
 
 The server also prepares the USB stick. The stick is only needed to start a laptop: once it is running, pull the stick and start the next one, so one stick is enough for many laptops at once.
 
@@ -12,7 +12,7 @@ An independent tool by and for Labdoo volunteers, not officially endorsed by Lab
 
 ### Server
 
-The program you run on your own computer (Windows, macOS or Linux). It prepares the USB stick, lists every laptop that boots from it with its hardware and test results (drives, battery, Wi-Fi, Bluetooth, stress test), and wipes the laptops' drives remotely. Your own markers ("Waiting for pickup", "Needs power adapter", ...) show what is left to do.
+The program you run on your own computer (Windows, macOS or Linux). It prepares the USB stick, lists every laptop that boots from it with its hardware and test results (drives, battery, Wi-Fi, Bluetooth, stress test), wipes the laptops' drives remotely and installs Labdoo's base system and language packages over the network (downloaded once from the Labdoo FTP server). Your own markers ("Waiting for pickup", "Needs power adapter", ...) show what is left to do.
 
 ![Server window with laptops, their test results and one laptop being wiped](docs/server.png)
 

@@ -102,9 +102,18 @@ def main(argv=None):
     if cfg.token_generated:
         logging.info("generated a new token in %s", cfg.path)
 
-    win = MainWindow(cfg, db, backend, bridge, usb_state=args.usb_dialog)
+    # educational content: the store and the web server the laptops install from
+    from .content import ContentServer, Store
+
+    store = Store(cfg.content_dir, notify=lambda kind, info: bridge.notify("content_" + kind, "", info))
+    content_server = ContentServer(lambda: store.root, cfg.token, cfg.bind, cfg.content_port)
+    content_server.start()
+
+    win = MainWindow(cfg, db, backend, bridge, usb_state=args.usb_dialog, store=store)
     win.show()
     rc = app.exec()
+    store.jobs.cancel()
+    content_server.stop()
     backend.stop()
     return rc
 

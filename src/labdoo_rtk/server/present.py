@@ -667,6 +667,8 @@ STAGE_TEXT = {
     "shredding": "wiping",
     "shred_done": "wiped",
     "shutting_down": "shutting down",
+    "installing": "installing",
+    "install_done": "installation",
 }
 
 
@@ -709,8 +711,16 @@ def status(dev, online, progress=None, eta=None, wipe=True):
     stage = dev.get("stage") or ""
     shred = (dev.get("report") or {}).get("shred")
     shredding = online and stage == "shredding"
+    installing = online and stage == "installing"
     if not online and not dev.get("last_seen") and not dev.get("report"):
         text = _("not connected yet")
+    elif installing:
+        pct = progress if isinstance(progress, (int, float)) else None
+        text = _("Installing {pct} %", pct=f"{pct * 100:.0f}") if pct is not None else _("Installing")
+        left = fmt.fmt_duration(eta)
+        if left:
+            text += " - " + _("{t} left", t=left)
+        text += f" - {score}"
     elif shredding:
         pct = progress if isinstance(progress, (int, float)) else None
         text = _("Wiping {pct} %", pct=f"{pct * 100:.0f}") if pct is not None and wipe else _("Wiping")
@@ -733,9 +743,13 @@ def status(dev, online, progress=None, eta=None, wipe=True):
         text = score
     if shred and not shredding and wipe:
         text += " - " + wipe_text(shred, upper=True)
+    if not installing:
+        inst = install_status(dev)
+        if inst:
+            text += " - " + inst
     if failed or (shred and not shred.get("ok")) or dev.get("lost_during"):
         state = FAIL
-    elif running or (online and stage in RUNNING_STAGES):
+    elif running or (online and stage in RUNNING_STAGES + ("installing",)):
         state = RUNNING
     elif passed == counted and counted:
         state = PASS
@@ -747,10 +761,63 @@ def status(dev, online, progress=None, eta=None, wipe=True):
         "text": text,
         "state": state,
         "shredding": shredding,
+        "installing": installing,
         "progress": progress if shredding else None,
         "passed": passed,
         "counted": counted,
     }
+
+
+def installed_text(dev):
+    """"Linux Mint 22.3 MATE (EN_DE_250)": what the installer put on the
+    laptop, for the details and the extension's operating system field."""
+    inst = dev.get("installed") or {}
+    name = inst.get("os") or inst.get("image")
+    if not name:
+        return ""
+    content = [c for c in inst.get("content") or [] if c]
+    return f"{name} ({', '.join(content)})" if content else name
+
+
+def install_interrupted(dev):
+    """The stored checkpoint of an installation that did not finish, or None."""
+    st = dev.get("install_state")
+    if isinstance(st, dict) and not st.get("finished"):
+        return st
+    return None
+
+
+def install_status(dev):
+    """Short text for the status column after an installation."""
+    st = dev.get("install_state")
+    if install_interrupted(dev):
+        return _("installation interrupted")
+    if dev.get("stage") == "install_done" and isinstance(st, dict) and st.get("error"):
+        return _("installation failed")
+    if dev.get("installed"):
+        return _("installed")
+    return ""
+
+
+def install_step_text(info):
+    """What the installer does right now, from its progress message."""
+    step = (info or {}).get("step") or ""
+    m = re.match(r"^(writing|checking) (\S+)$", step)
+    if m:
+        return (_("Writing partition {part}", part=m.group(2)) if m.group(1) == "writing"
+                else _("Checking partition {part}", part=m.group(2)))
+    return {
+        "partition table": _("Creating the partition table"),
+        "resize": _("Resizing the partitions"),
+        "boot entry": _("Setting the boot entry"),
+        "system": _("Setting the hostname"),
+        "unpacking": _("Unpacking"),
+        "copying": _("Copying"),
+        "checking": _("Checking"),
+        "permissions": _("Setting permissions"),
+        "done": _("Finished"),
+        "starting": _("Starting"),
+    }.get(step, step)
 
 
 def model(dev):
@@ -1000,6 +1067,33 @@ def info_sections(dev, online, progress=None, labdoo_on=False):
             )
         )
 
+    inst = dev.get("installed") or {}
+    rows = []
+    if inst:
+        rows.append(
+            row(
+                _("Installed"),
+                installed_text(dev),
+                [(_("Image"), inst.get("image")), (_("Language packages"), ", ".join(inst.get("content") or []) or None),
+                 (_("Finished"), inst.get("finished_at"))],
+            )
+        )
+    st = install_interrupted(dev)
+    if st and not (online and dev.get("stage") == "installing"):
+        plan = st.get("plan") or {}
+        what = " + ".join(x for x in ((plan.get("image") or {}).get("name"), (plan.get("content") or {}).get("list")) if x)
+        rows.append(
+            row(
+                _("Interrupted"),
+                _("{what} - can be resumed", what=what),
+                [(_("Reason"), st.get("error") or _("connection lost")),
+                 (_("Done"), ", ".join(st.get("done") or []) or None),
+                 (_("Disk"), (st.get("disk") or {}).get("name"))],
+            )
+        )
+    if rows:
+        out.append((_("Installation"), rows))
+
     return [(title, [x for x in rows if x["value"] is not None]) for title, rows in out]
 
 
@@ -1065,6 +1159,7 @@ CSV_COLUMNS = [
     "labdoo_status",
     "notes",
     "markers",
+    "installed",
 ]
 
 
@@ -1112,4 +1207,5 @@ def csv_row(dev, marker_names=None):
         "labdoo_status": dev.get("labdoo_status") or "",
         "notes": dev.get("notes") or "",
         "markers": "; ".join((marker_names or {})[i] for i in dev.get("markers") or [] if i in (marker_names or {})),
+        "installed": installed_text(dev),
     }

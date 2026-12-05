@@ -203,13 +203,33 @@ function photoTargetText(t) {
 
 let addressIndex = 0; // the network chosen in "Switch network"
 
+// spinner in the place of the QR code while the web server starts
+function photoWaiting(on) {
+  show("photo-wait", on);
+  show("photo-qr", !on);
+  if (on) {
+    show("photo-link", false);
+    show("photo-network", false);
+  }
+}
+
 function showQr(st, index = addressIndex) {
   if (index >= st.urls.length) index = 0;
   addressIndex = index;
   show("photo-ask", false);
   show("photo-run", true);
   $("photo-model").textContent = photoTargetText(st.target);
-  $("photo-qr").src = st.qr[index];
+  show("photo-qr-box", true);
+  const qr = $("photo-qr");
+  if (qr.getAttribute("src") !== st.qr[index]) {
+    // keep the spinner until the picture is drawn
+    qr.onload = () => photoWaiting(false);
+    qr.src = st.qr[index];
+    if (qr.complete && qr.naturalWidth) photoWaiting(false);
+  } else {
+    photoWaiting(false);
+  }
+  show("photo-link", true);
   $("photo-url").href = st.urls[index];
   $("photo-url").textContent = st.urls[index];
   // several networks: choose the one the phone is in
@@ -258,9 +278,20 @@ async function startPhoto(refresh = false) {
   }
   show("photo-run", true);
   $("photo-model").textContent = photoTargetText(info.target);
-  if (!refresh) state.textContent = lrtkT("Starting the web server…");
-  const r = await browser.runtime.sendMessage({ cmd: "photo_start", tabId, target: info.target, lang: LRTK_LANG });
+  if (!refresh) {
+    state.textContent = lrtkT("Starting the web server…");
+    state.className = "";
+    photoWaiting(true);
+  }
+  let r;
+  try {
+    r = await browser.runtime.sendMessage({ cmd: "photo_start", tabId, target: info.target, lang: LRTK_LANG });
+  } catch (e) {
+    r = { ok: false, error: e.message || String(e) };
+  }
   if (!r || !r.ok) {
+    show("photo-wait", false);
+    show("photo-qr-box", false);
     state.textContent = lrtkT("Could not start the web server: {error}", { error: (r && r.error) || "?" });
     state.className = "bad";
     return;

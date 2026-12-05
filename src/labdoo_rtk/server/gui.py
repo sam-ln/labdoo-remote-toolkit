@@ -74,6 +74,7 @@ from PySide6.QtWidgets import (
     QPushButton,
     QRadioButton,
     QScrollArea,
+    QSizePolicy,
     QSpinBox,
     QSplitter,
     QStyle,
@@ -93,7 +94,8 @@ from .. import __version__
 from ..common import fmt
 from ..common import version as versions
 from ..common.discovery import local_ipv4_addresses
-from . import clientconfig, firefox, flash, labdoo, present, stick, transfer
+from . import clientconfig, contentgui, firefox, flash, labdoo, present, stick, transfer
+from . import content as content_store
 from . import config as server_config
 from . import labels as labelsheet
 from . import i18n
@@ -347,6 +349,9 @@ class FlowLayout(QLayout):
         return size + QSize(m.left() + m.right(), m.top() + m.bottom())
 
     def _layout(self, rect, test):
+        m = self.contentsMargins()
+        outer = rect
+        rect = rect.adjusted(m.left(), m.top(), -m.right(), -m.bottom())
         x, y, line = rect.x(), rect.y(), 0
         sp = self.spacing()
         for item in self.items:
@@ -359,7 +364,7 @@ class FlowLayout(QLayout):
                 item.setGeometry(QRect(QPoint(x, y), hint))
             x += hint.width() + sp
             line = max(line, hint.height())
-        return y + line - rect.y()
+        return y + line + m.bottom() - outer.y()
 
 
 def marker_chip_style(color):
@@ -384,7 +389,11 @@ class MarkerField(QFrame):
         self.setFrameShape(QFrame.StyledPanel)
         self.setStyleSheet("QFrame#marker_field { background: palette(base); border: 1px solid palette(mid); border-radius: 3px; }")
         self.setCursor(Qt.IBeamCursor)
-        self.flow = FlowLayout(self, margin=4, spacing=5)
+        self.flow = FlowLayout(self, margin=6, spacing=6)
+        # as high as the rows of chips need, never squeezed by the notes below
+        policy = QSizePolicy(QSizePolicy.Preferred, QSizePolicy.Fixed)
+        policy.setHeightForWidth(True)
+        self.setSizePolicy(policy)
         self.defs = []
         self.ids = []
         self.chips = []
@@ -804,6 +813,21 @@ def about_text(cfg):
     return "\n".join(lines)
 
 
+def about_box(parent):
+    """About dialog: wide enough that the credit lines don't wrap."""
+    box = QMessageBox(QMessageBox.Information, _("About"), "", parent=parent)
+    if parent is not None and not parent.windowIcon().isNull():
+        box.setIconPixmap(parent.windowIcon().pixmap(64, 64))
+    title, rest = about_text(parent.cfg).split("\n", 1)
+    box.setText(f"<b>{title}</b>")
+    box.setInformativeText(rest)
+    label = box.findChild(QLabel, "qt_msgbox_informativelabel")
+    if label is not None:
+        label.setMinimumWidth(label.fontMetrics().horizontalAdvance("x" * 90))
+        label.setTextInteractionFlags(Qt.TextSelectableByMouse)
+    return box
+
+
 def extension_url(version=__version__):
     from .flash import REPO
 
@@ -1052,6 +1076,20 @@ class DetailPanel(QWidget):
         self.wipe_box.hide()
         outer.addWidget(self.wipe_box)
 
+        # the running installation: step, item, fragments, rate, time left
+        self.install_box = QWidget()
+        il = QVBoxLayout(self.install_box)
+        il.setContentsMargins(0, 4, 0, 4)
+        self.install_bar = QProgressBar()
+        self.install_bar.setRange(0, 1000)
+        self.install_label = QLabel()
+        self.install_label.setWordWrap(True)
+        self.install_label.setTextInteractionFlags(Qt.TextSelectableByMouse)
+        il.addWidget(self.install_bar)
+        il.addWidget(self.install_label)
+        self.install_box.hide()
+        outer.addWidget(self.install_box)
+
         split = QSplitter(Qt.Vertical)
         self.tabs = QTabWidget()
         self.info_scroll, self.info_layout = self._scroll_page()
@@ -1224,7 +1262,7 @@ class DetailPanel(QWidget):
         self.marker_sig = sig
         self.marker_field.set_markers(self.marker_defs, dev.get("markers") or [])
 
-    def show_device(self, dev, online, progress=None, eta=None):
+    def show_device(self, dev, online, progress=None, eta=None, install=None):
         self.dev = dev
         self.online = online
         self._show_markers(dev)
@@ -1238,10 +1276,12 @@ class DetailPanel(QWidget):
             self._clear(self.info_layout)
             self._clear(self.tests_layout)
             self.wipe_box.hide()
+            self.install_box.hide()
             self.title.setText(_("No device selected"))
             return
         self._show_wipe(dev, online, progress, eta)
-        shredding = online and dev.get("stage") == "shredding"
+        self._show_install(dev, online, progress, eta, install)
+        shredding = online and dev.get("stage") in ("shredding", "installing")
         sig = json.dumps(
             [
                 dev["serial"],
@@ -1350,6 +1390,35 @@ class DetailPanel(QWidget):
             )
         else:
             self.wipe_box.hide()
+
+    def _show_install(self, dev, online, progress, eta, info):
+        if not (online and dev.get("stage") == "installing"):
+            self.install_box.hide()
+            return
+        self.install_box.show()
+        info = info or {}
+        if progress is None:
+            self.install_bar.setRange(0, 0)
+            self.install_bar.setFormat(_("Installing"))
+        else:
+            self.install_bar.setRange(0, 1000)
+            self.install_bar.setValue(int(progress * 1000))
+            self.install_bar.setFormat(_("Installing {pct} %", pct=f"{progress * 100:.1f}"))
+        lines = []
+        step = present.install_step_text(info) or dev.get("stage_detail") or ""
+        lines.append(" - ".join(x for x in (step, info.get("item")) if x))
+        if info.get("fragment") and info.get("fragments"):
+            lines.append(_("Fragment {n} of {total} - {left} to go", n=info["fragment"], total=info["fragments"],
+                           left=info.get("fragments_left", 0)))
+        bits = []
+        if info.get("bytes_total"):
+            bits.append(_("{done} of {total}", done=fmt.fmt_bytes(info.get("bytes_done") or 0), total=fmt.fmt_bytes(info["bytes_total"])))
+        if info.get("rate"):
+            bits.append(f"{info['rate'] / 1e6:.1f} MB/s")
+        left = fmt.fmt_duration(eta)
+        bits.append(_("{t} left", t=left) if left else _("about to estimate the time left"))
+        lines.append(" - ".join(bits))
+        self.install_label.setText("\n".join(x for x in lines if x))
 
     def show_log(self, commands):
         self.log.clear()
@@ -2813,11 +2882,19 @@ class CommandDialog(QDialog):
 
 
 class MainWindow(QMainWindow):
-    def __init__(self, cfg, db, backend, bridge, usb_state=None):
+    def __init__(self, cfg, db, backend, bridge, usb_state=None, store=None):
         super().__init__()
         self.cfg = cfg
         self.db = db
         self.backend = backend
+        # educational content (images, language packages) and its jobs
+        self.store = store or content_store.Store(
+            getattr(cfg, "content_dir", "") or server_config.default_content_dir(cfg.path),
+            notify=lambda kind, info: bridge.notify("content_" + kind, "", info),
+        )
+        self.waiters = {}  # command id -> callback(result, error) for install_probe
+        self.content_dialog = None
+        self.tray = None
         self.setWindowTitle(f"Labdoo Remote Toolkit Server {__version__}")
         self.resize(1400, 820)
 
@@ -2869,6 +2946,8 @@ class MainWindow(QMainWindow):
         self.marker_filter = QComboBox()
         self.marker_filter.setToolTip(_("Show only laptops with this marker"))
         self.marker_filter.setSizeAdjustPolicy(QComboBox.AdjustToContents)
+        # as wide as its longest entry, never cut off by the buttons next to it
+        self.marker_filter.setSizePolicy(QSizePolicy.Fixed, QSizePolicy.Fixed)
         self.marker_filter.currentIndexChanged.connect(lambda _i: self.proxy.set_marker(self.marker_filter.currentData()))
 
         left = QWidget()
@@ -2901,13 +2980,18 @@ class MainWindow(QMainWindow):
         self.btn_stop = QPushButton(_("Stop wipe"))
         self.btn_stop.setStyleSheet("QPushButton { color: #c62828; font-weight: bold; } QPushButton:disabled { color: palette(mid); }")
         self.btn_stop.setVisible(False)
+        self.btn_install = QPushButton(_("Install content…"))
+        self.btn_install.setToolTip(_("Install Educational Content: the Labdoo system and a language package"))
+        self.btn_stop_install = QPushButton(_("Stop installation"))
+        self.btn_stop_install.setVisible(False)
         self.btn_cmd = QPushButton(_("Run command…"))
         self.btn_recheck = QPushButton(_("Re-run checks"))
         self.btn_reboot = QPushButton(_("Reboot"))
         self.btn_shutdown = QPushButton(_("Shut down"))
         self.btn_delete = QPushButton(_("Delete record"))
         self.btn_delete.setToolTip(_("Removes the selected laptops from the list (Del key)"))
-        for b in (self.btn_shred, self.btn_stop, self.btn_cmd, self.btn_recheck, self.btn_reboot, self.btn_shutdown):
+        for b in (self.btn_shred, self.btn_stop, self.btn_install, self.btn_stop_install, self.btn_cmd, self.btn_recheck,
+                  self.btn_reboot, self.btn_shutdown):
             actions.addWidget(b)
         actions.addStretch(1)
         actions.addWidget(self.btn_delete)
@@ -2936,12 +3020,20 @@ class MainWindow(QMainWindow):
         self.version_label.setStyleSheet("color: #b9770e")
         self.version_label.hide()
         self.statusBar().addPermanentWidget(self.version_label)
+        self.content_label = QLabel()
+        self.content_label.setStyleSheet("color: palette(dark);")
+        self.content_label.hide()
+        self.statusBar().addPermanentWidget(self.content_label)
         self.statusBar().addPermanentWidget(self.server_label)
+        self._content_timer = QTimer(self)
+        self._content_timer.timeout.connect(self._show_content_job)
 
         self.table.selectionModel().selectionChanged.connect(self._selection_changed)
         self.table.doubleClicked.connect(self._open_on_labdoo)
         self.btn_shred.clicked.connect(self.do_shred)
         self.btn_stop.clicked.connect(self.do_stop_shred)
+        self.btn_install.clicked.connect(self.do_install)
+        self.btn_stop_install.clicked.connect(self.do_stop_install)
         self.btn_cmd.clicked.connect(self.do_command)
         self.btn_recheck.clicked.connect(lambda: self._simple("recheck", _("Re-run all checks")))
         self.btn_reboot.clicked.connect(lambda: self._simple("reboot", _("Reboot")))
@@ -3009,6 +3101,9 @@ class MainWindow(QMainWindow):
         a.setShortcut(QKeySequence("Ctrl+G"))
         a.triggered.connect(self.generate_client_config)
         m.addAction(a)
+        a = QAction(_("Educational Content Manager…"), self)
+        a.triggered.connect(self.open_content_manager)
+        m.addAction(a)
         a = QAction(_("Manage markers…"), self)
         a.triggered.connect(self.manage_markers)
         m.addAction(a)
@@ -3072,7 +3167,7 @@ class MainWindow(QMainWindow):
         h.addAction(a)
 
     def about(self):
-        QMessageBox.about(self, _("About"), about_text(self.cfg))
+        about_box(self).exec()
 
     def check_updates(self):
         """Ask GitHub for the latest release and offer to open it."""
@@ -3419,11 +3514,18 @@ class MainWindow(QMainWindow):
                 cur.insertText(payload.get("text", ""))
                 self.detail.log.ensureCursorVisible()
             return
+        if kind.startswith("content_"):
+            self._content_event(kind[len("content_"):], payload or {})
+            return
+        if kind == "command_done" and (payload or {}).get("id") in self.waiters:
+            self.waiters.pop(payload["id"])(payload.get("result"), payload.get("error"))
         if kind in ("command_sent", "command_done") and serial == self.current:
             self.detail.show_log(self.db.commands(serial))
         if kind == "command_done" and payload.get("error"):
             self.statusBar().showMessage(f"{serial}: {payload['error']}", 8000)
-        if kind in ("stage", "online", "offline"):
+        if kind == "install_state" and (payload or {}).get("finished"):
+            self.statusBar().showMessage(_("{serial}: installation finished", serial=serial), 10000)
+        if kind in ("stage", "online", "offline", "install_state"):
             self._update_buttons()  # "Stop wipe" while wiping
         self.schedule_reload()
 
@@ -3460,7 +3562,8 @@ class MainWindow(QMainWindow):
             self.detail.show_device(None, False)
             return
         self.detail.show_device(
-            dev, self.backend.is_online(serial), self.backend.progress.get(serial), getattr(self.backend, "eta", {}).get(serial)
+            dev, self.backend.is_online(serial), self.backend.progress.get(serial), getattr(self.backend, "eta", {}).get(serial),
+            install=getattr(self.backend, "install", {}).get(serial),
         )
         if not keep_log:
             self.detail.show_log(self.db.commands(serial))
@@ -3469,10 +3572,13 @@ class MainWindow(QMainWindow):
         serials = self.selected_serials()
         n_online = sum(1 for s in serials if self.backend.is_online(s))
         wiping = self._wiping(serials)
+        installing = self._installing(serials)
         # with several laptops selected the buttons act on all online ones
         for b, label, n in (
-            (self.btn_shred, "Wipe drives…", n_online - len(wiping)),
+            (self.btn_shred, "Wipe drives…", n_online - len(wiping) - len(installing)),
             (self.btn_stop, "Stop wipe", len(wiping)),
+            (self.btn_install, "Install content…", n_online - len(wiping) - len(installing)),
+            (self.btn_stop_install, "Stop installation", len(installing)),
             (self.btn_cmd, "Run command…", n_online),
             (self.btn_recheck, "Re-run checks", n_online),
             (self.btn_reboot, "Reboot", n_online),
@@ -3485,9 +3591,14 @@ class MainWindow(QMainWindow):
         # both while some selected laptops wipe and others could
         self.btn_stop.setVisible(bool(wiping))
         self.btn_shred.setVisible(not wiping or n_online > len(wiping))
+        self.btn_stop_install.setVisible(bool(installing))
+        self.btn_install.setVisible(not installing or n_online > len(installing))
 
     def _wiping(self, serials):
         return [s for s in serials if self.backend.is_online(s) and self.backend.stages.get(s) == "shredding"]
+
+    def _installing(self, serials):
+        return [s for s in serials if self.backend.is_online(s) and self.backend.stages.get(s) == "installing"]
 
     def _context_menu(self, pos):
         """Right click on the list: copy, the laptop actions, Labdoo page, remove."""
@@ -3505,10 +3616,13 @@ class MainWindow(QMainWindow):
         menu.addAction(_("Copy as JSON"), lambda: self.copy_json(serials))
         menu.addSeparator()
         wiping = self._wiping(serials)
+        installing = self._installing(serials)
         n_online = sum(1 for s in serials if self.backend.is_online(s))
         for b, shown in (
             (self.btn_shred, not wiping or n_online > len(wiping)),
             (self.btn_stop, bool(wiping)),
+            (self.btn_install, not installing or n_online > len(installing)),
+            (self.btn_stop_install, bool(installing)),
             (self.btn_cmd, True),
             (self.btn_recheck, True),
             (self.btn_reboot, True),
@@ -3517,6 +3631,10 @@ class MainWindow(QMainWindow):
             if shown:
                 a = menu.addAction(b.text(), b.click)
                 a.setEnabled(b.isEnabled())
+        resumable = self._resumable(serials)
+        if resumable:
+            menu.addAction(_("Resume installation") + (f" ({len(resumable)})" if len(resumable) > 1 else ""),
+                           lambda: self.resume_install(resumable))
         if getattr(self.cfg, "labdoo_online", False) and len(serials) == 1:
             dev = self.db.get(serials[0]) or {}
             menu.addSeparator()
@@ -3611,6 +3729,159 @@ class MainWindow(QMainWindow):
         dlg = CommandDialog(self, len(serials))
         if dlg.exec() == QDialog.Accepted and dlg.cmd.text().strip():
             self._send(serials, "exec", cmd=dlg.cmd.text().strip(), timeout=dlg.timeout.value())
+
+    # ---------------------------------------------------------- educational content
+
+    def open_content_manager(self):
+        if self.content_dialog is not None:
+            self.content_dialog.raise_()
+            self.content_dialog.activateWindow()
+            return
+        self.content_dialog = contentgui.ContentManagerDialog(self, self.store, self.cfg)
+        try:
+            self.content_dialog.exec()
+        finally:
+            self.content_dialog = None
+
+    def _content_event(self, kind, info):
+        """A content job was queued or finished."""
+        if self.content_dialog is not None:
+            self.content_dialog.refresh()
+        if kind == "queued":
+            self._content_timer.start(1000)
+            self._show_content_job()
+        elif kind == "finished":
+            if info.get("error"):
+                text = _("{title}: {error}", title=info.get("title"), error=info.get("error"))
+            else:
+                text = _("Finished: {title}", title=info.get("title"))
+            self.statusBar().showMessage(text, 15000)
+            if info.get("last"):
+                self._content_timer.stop()
+                self.content_label.hide()
+                self._notify(_("Educational content"), text)
+
+    def _show_content_job(self):
+        job = self.store.jobs.current
+        if job is None and not self.store.jobs.busy():
+            self.content_label.hide()
+            return
+        self.content_label.setText(contentgui.job_text(job, len(self.store.jobs.pending())) if job else _("Waiting…"))
+        self.content_label.show()
+
+    def _notify(self, title, text):
+        """Tell the user that background work is done, also when the window is in the background."""
+        QApplication.alert(self)
+        try:
+            from PySide6.QtWidgets import QSystemTrayIcon
+
+            if not QSystemTrayIcon.isSystemTrayAvailable():
+                return
+            if self.tray is None:
+                self.tray = QSystemTrayIcon(self.windowIcon(), self)
+            self.tray.show()
+            self.tray.showMessage(title, text, QSystemTrayIcon.Information, 8000)
+            QTimer.singleShot(12000, self.tray.hide)
+        except Exception:  # only a convenience
+            log.debug("tray message", exc_info=True)
+
+    def _probe(self, serial, media, callback, disk=None):
+        """Ask a laptop for its link, RAM, disks (and drives with content)."""
+        params = {"media": bool(media)}
+        if disk:
+            params["disk"] = disk
+        cid = self.backend.send_command(serial, "install_probe", **params)
+        if cid is None:
+            callback(None, _("offline"))
+        else:
+            self.waiters[cid] = callback
+
+    def _resumable(self, serials):
+        return [s for s in serials if self.backend.is_online(s) and self.backend.stages.get(s) not in ("installing", "shredding")
+                and present.install_interrupted(self.db.get(s) or {})]
+
+    def do_install(self):
+        busy = set(self._wiping(self.selected_serials())) | set(self._installing(self.selected_serials()))
+        serials = [s for s in self._online_selected() if s not in busy]
+        if not serials:
+            return
+        resumable = self._resumable(serials)
+        if resumable:
+            box = QMessageBox(
+                QMessageBox.Question,
+                _("Install Educational Content"),
+                _("The installation on {n} laptop(s) was interrupted. Resume it?", n=len(resumable)) + "\n\n" + "\n".join(resumable),
+                QMessageBox.NoButton,
+                self,
+            )
+            resume = box.addButton(_("Resume"), QMessageBox.AcceptRole)
+            new = box.addButton(_("New installation"), QMessageBox.AcceptRole)
+            box.addButton(_("Cancel"), QMessageBox.RejectRole)
+            box.setDefaultButton(resume)
+            box.exec()
+            if box.clickedButton() is resume:
+                self.resume_install(resumable)
+                serials = [s for s in serials if s not in resumable]
+                if not serials:
+                    return
+            elif box.clickedButton() is not new:
+                return
+        targets = []
+        for s in serials:
+            dev = self.db.get(s) or {}
+            targets.append({
+                "serial": s,
+                "model": present.model(dev),
+                "labdoo_id": dev.get("labdoo_id"),
+                "ip": dev.get("ip"),
+                "report": dev.get("report"),
+                "installed": dev.get("installed"),
+            })
+        dlg = contentgui.InstallDialog(self, self.store, self.cfg, targets, self._probe, self.open_content_manager)
+        if dlg.exec() != QDialog.Accepted:
+            return
+        try:
+            params = {s: dlg.params(s) for s in serials}
+        except ValueError as exc:
+            QMessageBox.warning(self, _("Install Educational Content"), str(exc))
+            return
+        if dlg.fragment.value() != getattr(self.cfg, "fragment_mb", 1024):
+            self.cfg.fragment_mb = dlg.fragment.value()
+            try:
+                server_config.set_value(self.cfg.path, "fragment_mb", str(dlg.fragment.value()))
+            except OSError as exc:
+                log.warning("could not store fragment_mb: %s", exc)
+        failed = [s for s in serials if self.backend.send_command(s, "install", **params[s]) is None]
+        if failed:
+            QMessageBox.warning(self, _("Not sent"), _("Could not send to:") + "\n" + "\n".join(failed))
+
+    def resume_install(self, serials):
+        for s in serials:
+            st = present.install_interrupted(self.db.get(s) or {})
+            if not st:
+                continue
+            opts = st.get("options") or {}
+            params = {"resume": st, "port": self.cfg.content_port,
+                      "fragment": opts.get("fragment") or getattr(self.cfg, "fragment_mb", 1024) * 1024 * 1024}
+            if self.backend.send_command(s, "install", **params) is None:
+                QMessageBox.warning(self, _("Not sent"), _("Could not send to:") + "\n" + s)
+
+    def do_stop_install(self):
+        serials = self._installing(self.selected_serials())
+        if not serials:
+            return
+        box = QMessageBox(
+            QMessageBox.Question,
+            _("Stop installation"),
+            _("Stop the installation on {n} laptop(s)?", n=len(serials)) + "\n\n" + "\n".join(serials)
+            + "\n\n" + _("It can be resumed later from where it stopped."),
+            QMessageBox.Yes | QMessageBox.Cancel,
+            self,
+        )
+        box.button(QMessageBox.Yes).setText(_("Stop installation"))
+        box.setDefaultButton(QMessageBox.Cancel)
+        if box.exec() == QMessageBox.Yes:
+            self._send(serials, "stop_install")
 
     def set_confirm_delete(self, on):
         on = bool(on)

@@ -28,6 +28,7 @@ FIELDS = (
     "labdoo_model",
     "notes",
     "manual",
+    "installed",
 )
 
 # what each field must be; anything else in a file is left empty
@@ -43,6 +44,7 @@ TYPES = {
     "labdoo_model": str,
     "notes": str,
     "manual": dict,
+    "installed": dict,
 }
 
 

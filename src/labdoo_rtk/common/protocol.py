@@ -8,9 +8,14 @@ client -> server
     stage           {stage, detail, progress, eta}  progress of the checks;
                                                     progress 0..1 and eta (seconds
                                                     left, or null) while shredding
+                                                    and installing; install: {step,
+                                                    item, fragment, fragments, ...}
     report          {data}                          full or partial hardware report
     cmd_output      {id, text}                      streamed command output
-    cmd_done        {id, rc, error}                 command finished
+    cmd_done        {id, rc, error, result}         command finished (result: data
+                                                    of install_probe)
+    install_state   {state}                         checkpoint of the installation;
+                                                    the server keeps it for "Resume"
 
 server -> client
     welcome         {version, protocol}
@@ -28,6 +33,13 @@ defaults for missing ones, so different versions keep working together.
         action = "recheck"   run the hardware checks again
         action = "stop_shred" stop a running shred
         action = "play_sound" chime left, then right (speaker test)
+        action = "install_probe" link to the server, free RAM, disks; with
+                             media=true also the drives with Labdoo content
+        action = "install"   plan (image and/or language package), disk,
+                             hostname, fragment (bytes), source ("server":
+                             port; "drive": root), shutdown; or resume (the
+                             stored state) instead of plan
+        action = "stop_install" stop the installation (it can be resumed)
         (a client answers an action it does not know with "unknown action")
 """
 
@@ -50,6 +62,8 @@ STAGES = [
     "done",
     "shredding",
     "shred_done",
+    "installing",
+    "install_done",
     "shutting_down",
 ]
 

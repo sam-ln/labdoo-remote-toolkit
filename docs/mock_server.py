@@ -59,6 +59,7 @@ def build():
 
     class C:
         token_generated = False; port = 47810; path = os.path.join(d, "x.ini"); db_path = ""; token = "kX3mQ9vR2tL8wZ5nH7pA4cY6"; language = ""
+        content_dir = os.path.join(d, "content"); content_port = 47812; fragment_mb = 1024
 
     gui.local_ipv4_addresses = lambda: ["192.168.0.35"]
     return app, db, B(), C()

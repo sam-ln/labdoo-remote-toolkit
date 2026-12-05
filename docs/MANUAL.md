@@ -5,11 +5,12 @@
 3. [Start the laptops](#start-the-laptops)
 4. [The server window](#the-server-window)
 5. [Wipe the drives](#wipe-the-drives)
-6. [Other commands](#other-commands)
-7. [Fill the Labdoo form with the Firefox extension](#fill-the-labdoo-form-with-the-firefox-extension)
-8. [Labdoo IDs](#labdoo-ids)
-9. [Settings, data and versions](#settings-data-and-versions)
-10. [Troubleshooting](#troubleshooting)
+6. [Install the Labdoo system and content](#install-the-labdoo-system-and-content)
+7. [Other commands](#other-commands)
+8. [Fill the Labdoo form with the Firefox extension](#fill-the-labdoo-form-with-the-firefox-extension)
+9. [Labdoo IDs](#labdoo-ids)
+10. [Settings, data and versions](#settings-data-and-versions)
+11. [Troubleshooting](#troubleshooting)
 
 All pictures use made-up laptops.
 
@@ -164,6 +165,56 @@ While a laptop wipes, its progress and the estimated time left are shown in the 
 
 After the wipe, the result per drive is under **Wipe** in the Information tab, and the Labdoo form gets "Data has been securely wiped." (see below).
 
+## Install the Labdoo system and content
+
+The server can install Labdoo's base system (Ubuntu with the Labdoo setup) and a language package with the offline learning content on the laptops, over the network. It uses the same image and content files as Labdoo's install disk and does the same steps as the Labtix installer.
+
+### Download the content
+
+**File → Educational Content Manager…** lists what the Labdoo FTP server (ftp.labdoo.org) offers: the operating system images and the language packages (`EN_250`, `EN_DE_250`, ...; the number is the smallest disk in GB). Select an entry to see what it holds.
+
+![Educational Content Manager](manual/content-manager.png)
+
+- **Download** fetches the selected entries. The image is about 10 GB, a language package 30 to 120 GB. Downloads run in the background, also with the window closed; the status bar shows the progress, and the server tells you when they are done. An interrupted download goes on where it stopped. Every file is checked after the download (MD5 for the image, the built-in checksum of Kiwix files, a full test of the archives).
+- **Check for updates** reads the list again; entries with a newer version show "update available". **Update all** downloads them.
+- **Delete** removes entries from this computer. Files that another language package still uses are kept.
+- **Location → Change…** picks another folder, for example on an external drive. If there is content in the old folder, the server asks whether to move it, copy it or leave it there.
+- **Write to drive…** copies the selected entries to a drive in the folder layout of Labdoo's install disk, next to what is on it already. The Labtix installer finds them there, and so does this toolkit (see "From a drive on the laptop" below). FAT drives are refused because they cannot hold files over 4 GB; use NTFS, exFAT or ext4.
+
+### Install
+
+Select one or more connected laptops and click **Install content…**.
+
+![Install dialog](manual/install-dialog.png)
+
+- **Disk:** the laptop's drive to install on. The USB stick is never offered.
+- **Hostname:** `labdoo-` and the last 8 digits of the Labdoo ID, as Labdoo names its laptops. Without an ID the image keeps its own name.
+- **Source:** *From this computer* streams the files from the server. *From a drive on the laptop* (one laptop at a time) searches the drives plugged into the laptop for Labdoo content and lists what it found; pick the drive.
+- **System / Language package:** only what is downloaded (or on the drive). **None** as system adds a language package to a laptop that already has the Labdoo system, so the system can be installed first and content added later.
+- **Fragment size:** the data comes in pieces of this size (default 1024 MB, at least 64 MB). Each piece is held in the laptop's RAM, written to the disk, and then the position is saved. The installation can stop at any point and go on from the last saved piece. The dialog warns when a piece does not fit into the laptop's free RAM.
+- **Estimate:** how long it takes and what limits the speed: the network (cable or Wi-Fi band on both sides, shared when several laptops install at once), the drive on the laptop (USB 2 or 3, hard disk or SSD), or the laptop's own disk (with the speed measured during the wipe, if there was one).
+- Tick **All data on the selected disk will be erased** to confirm. Not needed when only adding a language package.
+
+The laptop must have started the stick in UEFI mode: the Labdoo image needs it. The dialog warns otherwise.
+
+While a laptop installs, the list and its details show what is being written, the fragment and how many are left, the speed and the time left.
+
+![A laptop installing](manual/installing.png)
+
+What happens on the laptop, in order:
+
+1. The partition table of the image is written, stretched to the size of the disk (Clonezilla's own tool).
+2. Each partition is written from the image. The data is unpacked on the laptop as it arrives; nothing is stored on the stick.
+3. Everything written is read back from the disk and compared with a checksum taken while writing.
+4. The file systems are checked and enlarged to fill their partitions, and the UEFI boot entry is set.
+5. Hostname and a new machine ID are set.
+6. The language package: the learning collections are unpacked to `/home/labdoo/Public/wikis/`, the Kiwix files copied to `/home/labdoo/Public/kiwix/wikis/` and checked, and the Firefox start pages set.
+7. Owners and permissions of the Public folder are set as the Labtix installer does.
+
+**Stop installation** stops it. When the connection drops or the laptop restarts, the server keeps how far it got: right-click the laptop and choose **Resume installation** (or click **Install content…** again). It goes on from the last saved fragment on the same disk. A collection archive that was half unpacked is unpacked again from its start.
+
+Afterwards, the Information tab shows the installed system and language packages under **Installation**, and the Firefox extension fills "Current operating system" with it, for example `Linux Mint 22.3 MATE (EN_250)`.
+
 ## Other commands
 
 - **Run command…** runs a command as root on the selected laptops, for example `lsusb` to list USB devices. The output appears in the **Command log** below the details.
@@ -236,7 +287,7 @@ At the first start the server asks whether to load information from labdoo.org; 
 ## Settings, data and versions
 
 - **Settings → Language:** system language, English or Deutsch. Takes effect after restarting the server.
-- **File → Open data folder:** settings, the list of laptops, downloaded images and Ventoy are kept there (`%APPDATA%\LabdooRTK\` on Windows, `~/Library/Application Support/LabdooRTK/` on macOS, `~/.config/labdoo-rtk/` on Linux). Copy the folder to keep the list when moving to another computer.
+- **File → Open data folder:** settings, the list of laptops, downloaded USB images and Ventoy are kept there (`%APPDATA%\LabdooRTK\` on Windows, `~/Library/Application Support/LabdooRTK/` on macOS, `~/.config/labdoo-rtk/` on Linux). Copy the folder to keep the list when moving to another computer. The educational content has its own folder, `Labdoo content` in your home folder unless changed in the Educational Content Manager.
 - **Versions:** use the server, extension and USB image of the same release. Mixed versions still work, but some values may be missing; the server notes an outdated client in the laptop's Details, and the extension notes when it is older than the server. **Help → Check for updates** asks GitHub for a newer release and offers to open its page; **Help → Source code on GitHub** opens the project.
 
 ## Troubleshooting
@@ -248,6 +299,8 @@ At the first start the server asks whether to load information from labdoo.org; 
 - *Server rejected us* — the stick was configured by another server. Write the configuration again from this server.
 
 **The laptop does not start from the stick.** Try another boot menu key or USB port. In the laptop's setup (often F2 or Del), turn off Secure Boot, or turn on Legacy/CSM boot on older laptops.
+
+**The installation does not start or stops.** "legacy BIOS mode": switch the laptop's setup to UEFI and start the stick again. "does not fit in the free RAM": choose a smaller fragment size. "no data from the server": the laptop lost the network for several minutes; resume the installation once it is back. On Windows, the firewall must allow the server on private networks (the laptops fetch the files on TCP port 47812).
 
 **The extension says there is no laptop data.** Start the server once on this computer, then restart Firefox.
 

@@ -30,7 +30,8 @@ class Backend:
         self.clients = {}  # serial -> websocket
         self.stages = {}  # serial -> stage name (live)
         self.progress = {}  # serial -> shred progress 0..1, None if unknown
-        self.eta = {}  # serial -> estimated seconds left of the shred, None if unknown
+        self.eta = {}  # serial -> estimated seconds left of the shred or installation, None if unknown
+        self.install = {}  # serial -> details of the running installation (item, fragments, rate)
         self.advertiser = None
         self.ready = threading.Event()
         self.error = None
@@ -194,7 +195,8 @@ class Backend:
                 stage = self.stages.pop(serial, None)
                 self.progress.pop(serial, None)
                 self.eta.pop(serial, None)
-                if stage in ("stress_test", "shredding", "collecting"):
+                self.install.pop(serial, None)
+                if stage in ("stress_test", "shredding", "collecting", "installing"):
                     self.db.mark_lost(serial, stage)
                     self._incident(serial, f"connection lost during {stage}")
                 self.notify("offline", serial, {"stage": stage})
@@ -210,20 +212,23 @@ class Backend:
         t = msg["type"]
         if t == "stage":
             stage = msg.get("stage")
-            if self.stages.get(serial) == "shredding" and stage in ("collecting", "stress_test", "done"):
-                # the checks still running next to a wipe: the wipe stays the
-                # stage, the check results show up in the tests anyway
+            if self.stages.get(serial) in ("shredding", "installing") and stage in ("collecting", "stress_test", "done"):
+                # the checks still running next to a wipe or installation: that
+                # stays the stage, the check results show up in the tests anyway
                 log.debug("%s: %s during the wipe", serial, stage)
                 self.notify("report", serial, {"sections": []})
                 return
             self.stages[serial] = stage
-            if stage == "shredding":
+            if stage in ("shredding", "installing"):
                 self.progress[serial] = msg.get("progress")
                 eta = msg.get("eta")
                 self.eta[serial] = eta if isinstance(eta, (int, float)) and eta >= 0 else None
+                if stage == "installing" and isinstance(msg.get("install"), dict):
+                    self.install[serial] = msg["install"]
             else:
                 self.progress.pop(serial, None)
                 self.eta.pop(serial, None)
+                self.install.pop(serial, None)
             self.db.set_stage(serial, stage, msg.get("detail"))
             self.notify("stage", serial, {"stage": stage, "detail": msg.get("detail"), "progress": msg.get("progress")})
         elif t == "report":
@@ -238,4 +243,33 @@ class Backend:
             self.notify("command_output", serial, {"id": msg.get("id"), "text": msg.get("text", "")})
         elif t == "cmd_done":
             self.db.finish_command(msg.get("id"), msg.get("rc"), msg.get("error"))
-            self.notify("command_done", serial, {"id": msg.get("id"), "rc": msg.get("rc"), "error": msg.get("error")})
+            self.notify("command_done", serial, {"id": msg.get("id"), "rc": msg.get("rc"), "error": msg.get("error"),
+                                                 "result": msg.get("result")})
+        elif t == "install_state":
+            state = msg.get("state")
+            if not isinstance(state, dict):
+                return
+            self.db.set_install_state(serial, state)
+            if state.get("finished") and not state.get("error"):
+                dev = self.db.get(serial) or {}
+                self.db.set_installed(serial, installed_after(dev.get("installed"), state))
+            self.notify("install_state", serial, {"finished": bool(state.get("finished")), "error": state.get("error")})
+
+
+def installed_after(before, state):
+    """What is on the laptop after a finished installation: a new image
+    replaces everything, a language package alone is added."""
+    plan = state.get("plan") or {}
+    image = (plan.get("image") or {}).get("name")
+    lst = (plan.get("content") or {}).get("list")
+    out = {} if image or not isinstance(before, dict) else dict(before)
+    if image:
+        out["image"] = image
+    if state.get("os"):
+        out["os"] = state["os"]
+    content = [] if image else list(out.get("content") or [])
+    if lst and lst not in content:
+        content.append(lst)
+    out["content"] = content
+    out["finished_at"] = time.strftime("%Y-%m-%d %H:%M:%S")
+    return out
