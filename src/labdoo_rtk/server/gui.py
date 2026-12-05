@@ -2856,6 +2856,8 @@ class MainWindow(QMainWindow):
 
         self.filter = QLineEdit()
         self.filter.setPlaceholderText(_("Filter (serial, model, status ...)"))
+        self.filter.setMinimumWidth(180)
+        self.filter.setClearButtonEnabled(True)
         self.filter.textChanged.connect(self.proxy.set_text)
         self.marker_filter = QComboBox()
         self.marker_filter.setToolTip(_("Show only laptops with this marker"))
@@ -3462,7 +3464,7 @@ class MainWindow(QMainWindow):
         wiping = self._wiping(serials)
         # with several laptops selected the buttons act on all online ones
         for b, label, n in (
-            (self.btn_shred, "Wipe drives…", n_online),
+            (self.btn_shred, "Wipe drives…", n_online - len(wiping)),
             (self.btn_stop, "Stop wipe", len(wiping)),
             (self.btn_cmd, "Run command…", n_online),
             (self.btn_recheck, "Re-run checks", n_online),
@@ -3473,8 +3475,9 @@ class MainWindow(QMainWindow):
             text = _(label)
             b.setText(f"{text} ({n})" if n > 1 else text)
             b.setEnabled(n > 0)
+        # both while some selected laptops wipe and others could
         self.btn_stop.setVisible(bool(wiping))
-        self.btn_shred.setVisible(not wiping)
+        self.btn_shred.setVisible(not wiping or n_online > len(wiping))
 
     def _wiping(self, serials):
         return [s for s in serials if self.backend.is_online(s) and self.backend.stages.get(s) == "shredding"]
@@ -3494,8 +3497,17 @@ class MainWindow(QMainWindow):
         menu.addAction(_("Copy all information"), lambda: self.copy_info(serials))
         menu.addAction(_("Copy as JSON"), lambda: self.copy_json(serials))
         menu.addSeparator()
-        for b in (self.btn_shred, self.btn_stop, self.btn_cmd, self.btn_recheck, self.btn_reboot, self.btn_shutdown):
-            if b.isVisible() or b is self.btn_stop and self._wiping(serials):
+        wiping = self._wiping(serials)
+        n_online = sum(1 for s in serials if self.backend.is_online(s))
+        for b, shown in (
+            (self.btn_shred, not wiping or n_online > len(wiping)),
+            (self.btn_stop, bool(wiping)),
+            (self.btn_cmd, True),
+            (self.btn_recheck, True),
+            (self.btn_reboot, True),
+            (self.btn_shutdown, True),
+        ):
+            if shown:
                 a = menu.addAction(b.text(), b.click)
                 a.setEnabled(b.isEnabled())
         if getattr(self.cfg, "labdoo_online", False) and len(serials) == 1:
@@ -3548,7 +3560,8 @@ class MainWindow(QMainWindow):
         self._send(serials, action)
 
     def do_shred(self):
-        serials = self._online_selected()
+        wiping = set(self._wiping(self.selected_serials()))
+        serials = [s for s in self._online_selected() if s not in wiping]  # not twice
         if not serials:
             return
         targets = []
