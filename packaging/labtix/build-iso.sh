@@ -274,7 +274,10 @@ if [ -f "$GRUB" ] && ! grep -q -- '--id=labdoo-rtk' "$GRUB"; then
             print ""
             done_entry=1
         }
-        /^set timeout=/ { print "set timeout=5"; next }
+        # antiX sources config/bootmenu.cfg after "set default", which selects
+        # "Language - Keyboard - Timezone" and turns the timeout off. The
+        # timeout line comes after it, so set the default again there.
+        /^set timeout=/ { print "set default=labdoo-rtk"; print "set timeout=5"; next }
         { print }
     ' "$GRUB" > "$GRUB.new" && mv "$GRUB.new" "$GRUB"
 fi

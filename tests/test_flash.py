@@ -189,3 +189,12 @@ def test_ventoy_keep_both(tmp_path, monkeypatch):
     assert os.path.basename(dest) == "Labtix_3.01_labdoo-rtk-0.11.0-2.iso"
     assert (root / "Labtix_3.01_labdoo-rtk-0.11.0.iso").read_bytes() == b"old"
     assert len(flash.labtix_isos(str(root))) == 3
+
+
+def test_rate_meter():
+    now = [0.0]
+    m = flash.RateMeter(clock=lambda: now[0])
+    assert m.update(0, 100_000_000) == (None, None)
+    now[0] = 2.0
+    rate, left = m.update(20_000_000, 100_000_000)
+    assert rate == 10_000_000 and left == 8

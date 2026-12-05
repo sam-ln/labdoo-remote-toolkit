@@ -2243,14 +2243,32 @@ class UsbDialog(QDialog):
         return clicked in (b_replace, b_keep), clicked is b_replace
 
     def _start_flash(self, disk, iso, ventoy, add_only, replace=None):
+        def fetching(progress, label):
+            meter = flash.RateMeter()
+
+            def on_bytes(done, total):
+                rate, left = meter.update(done, total)
+                text = label
+                if rate:
+                    text += f" - {rate / 1e6:.1f} MB/s"
+                    if left is not None:
+                        text += " - " + _("{t} left", t=fmt.fmt_duration(left))
+                progress(text, done / total if total else -1)
+
+            return on_bytes
+
         def work(progress, cancel):
             path = iso
             if path is None:
-                path = flash.download_release_iso(lambda f: progress(_("downloading image"), f), cancel)
+                path = flash.download_release_iso(
+                    lambda f: progress(_("downloading image"), f), cancel,
+                    on_bytes=fetching(progress, _("downloading image")))
             if add_only:
                 return flash.ventoy_flash(None, path, disk, progress, cancel, install=False, replace=replace)
             if ventoy:
-                tool = flash.ventoy_cached() or flash.fetch_ventoy(lambda f: progress(_("downloading Ventoy"), f), cancel)
+                tool = flash.ventoy_cached() or flash.fetch_ventoy(
+                    lambda f: progress(_("downloading Ventoy"), f), cancel,
+                    on_bytes=fetching(progress, _("downloading Ventoy")))
                 return flash.ventoy_flash(tool, path, disk, progress, cancel)
             flash.write_image(path, disk, progress, cancel)
             return None
