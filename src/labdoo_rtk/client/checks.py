@@ -29,7 +29,7 @@ def run_all(cfg, serial_info, wifi_iface, set_stage, send_report, tests=True, st
     information is read: no drive self-test, Wi-Fi/Bluetooth or stress
     test (the laptop was tested before). stop: threading.Event; when set,
     the running test ends, the rest is skipped and "checks_done" is not sent,
-    so the laptop counts as untested."""
+    so the laptop counts as untested. Returns False when stopped, else True."""
     selftests = []
     try:
         _run_all(cfg, serial_info, wifi_iface, set_stage, send_report, tests, stop, selftests)
@@ -38,6 +38,8 @@ def run_all(cfg, serial_info, wifi_iface, set_stage, send_report, tests=True, st
             _safe("drive self-test", storage.abort_selftests, selftests)
         log.info("tests stopped")
         set_stage("done", "tests stopped")
+        return False
+    return True
 
 
 def _run_all(cfg, serial_info, wifi_iface, set_stage, send_report, tests, stop, selftests):

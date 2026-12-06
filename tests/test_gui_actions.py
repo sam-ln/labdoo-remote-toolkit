@@ -11,15 +11,17 @@ QtWidgets = pytest.importorskip("PySide6.QtWidgets")
 from labdoo_rtk.server import gui, i18n, present  # noqa: E402
 from labdoo_rtk.server.db import Database  # noqa: E402
 
+from fakes import LaptopJobs, connect  # noqa: E402
 from sample_report import SAMPLE  # noqa: E402
 
 
-class Backend:
+class Backend(LaptopJobs):
     """IDLE and WIPING online (WIPING wipes), OFF offline."""
 
     def __init__(self):
         self.progress = {"WIPING": 0.5}
         self.stages = {"WIPING": "shredding", "IDLE": "done"}
+        self.start_job("WIPING", "wipe")
         self.sent = []
 
     def online(self):
@@ -28,9 +30,9 @@ class Backend:
     def is_online(self, s):
         return s in self.online()
 
-    def send_command(self, serial, action, **params):
+    def send_command(self, serial, action, command_id=None, **params):
         self.sent.append((serial, action, params))
-        return "id"
+        return command_id or f"id{len(self.sent)}"
 
 
 class Cfg:
@@ -57,6 +59,7 @@ def win(app, tmp_path, monkeypatch):
         db.update_report(s, copy.deepcopy(SAMPLE))
     db.set_stage("WIPING", "shredding", "sda 50%")
     w = gui.MainWindow(Cfg(), db, Backend(), gui.Bridge())
+    connect(w)
     w.show()
     yield w
     w.close()
@@ -297,6 +300,7 @@ def test_marker_filter_and_about_not_squeezed(win):
 def test_stop_tests(win):
     w = win
     w.backend.stages["IDLE"] = "stress_test"
+    w.backend.start_job("IDLE", "tests")
     try:
         select(w, "IDLE")
         w._update_buttons()
@@ -313,6 +317,7 @@ def test_stop_tests(win):
         assert [t["kind"] for t in w.tasks.planned("WIPING")] == ["tests"]
     finally:
         w.backend.stages["IDLE"] = "done"
+        w.backend.end_job("IDLE", "tests")
     w._update_buttons()
     assert not w.btn_stop_tests.isVisible()
 
@@ -329,6 +334,7 @@ def test_auto_test_menu(win, monkeypatch):
 def test_wipe_during_installation_asks(win, monkeypatch):
     w = win
     w.backend.stages["IDLE"] = "installing"
+    w.backend.start_job("IDLE", "install")
     try:
         select(w, "IDLE", "WIPING")  # one installs, one wipes
         w._update_buttons()
@@ -344,6 +350,7 @@ def test_wipe_during_installation_asks(win, monkeypatch):
         assert "WIPING: a wipe is already planned or running" in seen["text"]
     finally:
         w.backend.stages["IDLE"] = "done"
+        w.backend.end_job("IDLE", "install")
 
 
 def test_tests_seen_next_to_a_wipe(tmp_path):
@@ -352,11 +359,22 @@ def test_tests_seen_next_to_a_wipe(tmp_path):
     db = Database(str(tmp_path / "d.sqlite3"))
     db.touch("S")
     be = Backend(type("C", (), {"advertise": False})(), db, lambda *a: None)
+
+    def job(jid, kind, state="running"):
+        be._dispatch("S", {"type": "job", "job": {"id": jid, "kind": kind, "state": state, "origin": "laptop"}})
+
+    job("local:1", "wipe")
     be._dispatch("S", {"type": "stage", "stage": "shredding", "detail": "sda 1%", "progress": 0.01})
+    job("local:2", "tests")
     be._dispatch("S", {"type": "stage", "stage": "stress_test", "detail": "0/60s"})
-    assert be.stages["S"] == "shredding" and "S" in be.testing
+    # the wipe stays the stage shown; both jobs are known
+    assert be.stages["S"] == "shredding" and be.doing("S", "tests") and be.doing("S", "wipe")
+    job("local:2", "tests", "stopped")
     be._dispatch("S", {"type": "stage", "stage": "done", "detail": "tests stopped"})
-    assert "S" not in be.testing and be.stages["S"] == "shredding"
+    assert not be.doing("S", "tests") and be.stages["S"] == "shredding"
+    # the laptop's own jobs are in its task list
+    assert [(t["kind"], t["state"], t["origin"]) for t in db.tasks("S")] == [
+        ("wipe", "running", "laptop"), ("tests", "stopped", "laptop")]
 
 
 def test_power_asks_during_a_wipe(win, monkeypatch):
@@ -394,7 +412,7 @@ def test_tasks_tab(win, monkeypatch):
     w = win
     select(w, "IDLE")
     w.current = "IDLE"
-    tid = w.tasks.add("IDLE", "shred", {"passes": 1, "shutdown": True})
+    tid = w.tasks.add("IDLE", "wipe", {"passes": 1, "shutdown": True})
     w.tasks.add("IDLE", "tests")
     w.show_detail("IDLE")
     tab = w.detail.tasks_tab
@@ -404,8 +422,10 @@ def test_tasks_tab(win, monkeypatch):
     assert tab.selected_id == tid and not tab.btn_remove.isEnabled()  # the running one
 
     # the wipe fails: the list waits, the tab says so
-    w.tasks.event("cmd_output", "IDLE", {"id": w.db.task(tid)["cmd_id"], "text": "sda: write error\n"})
-    w.tasks.event("cmd_done", "IDLE", {"id": w.db.task(tid)["cmd_id"], "rc": 1, "error": "one or more drives failed"})
+    job = w.db.task(tid)["job"]
+    w.tasks.event("output", "IDLE", {"id": job, "text": "sda: write error\n"})
+    w.tasks.event("job", "IDLE", {"job": {"id": job, "kind": "wipe", "state": "failed", "origin": "server",
+                                          "error": "one or more drives failed"}})
     w.show_detail("IDLE")
     assert "failed" in tab.notice.text() and "sda: write error" in tab.log.toPlainText()
     assert w.detail.tabs.tabText(w.detail.tabs.indexOf(tab)).endswith("!")
@@ -437,6 +457,10 @@ def test_add_again_resumes_an_interrupted_installation(win):
     tid = w.tasks.add("IDLE", "install", {"plan": {"image": {"name": "IMG"}}, "disk": "sda"})
     w.tasks.event("offline", "IDLE")  # connection lost
     w.db.set_install_state("IDLE", {"finished": False, "plan": {}, "options": {"fragment": 64 << 20}})
+    assert w.db.task(tid)["state"] == "lost"
+    # the laptop was started again: it knows nothing of the installation
+    w.tasks.event("online", "IDLE", {"run": "r2"})
+    w.tasks.event("jobs", "IDLE", {"run": "r2", "jobs": []})
     assert w.db.task(tid)["state"] == "failed"
     w.retry_task(tid)
     tasks = w.tasks.tasks("IDLE")

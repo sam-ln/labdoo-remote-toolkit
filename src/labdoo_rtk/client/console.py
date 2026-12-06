@@ -19,6 +19,7 @@ import subprocess
 import sys
 
 from ..common import fmt
+from ..common import jobs as J
 from . import control, shred
 
 LOG_FILE = "/tmp/labdoo-rtk-client.log"
@@ -57,8 +58,8 @@ INSTALL_WORDS = {"no-image": "only the language package", "no-package": "only th
                  "no-check": "do not read the written image back", "check": "read the written image back (default)",
                  "shutdown": "switch off when done", "stay-on": "stay on when done"}
 STOP_WORDS = {"tests": "the hardware tests", "shred": "the wipe", "install": "the installation"}
-JOB_OF = {"tests": "tests", "shred": "wipe", "wipe": "wipe", "install": "install"}
-STOP_ACTION = {"tests": "stop_tests", "wipe": "stop_shred", "install": "stop_install"}
+JOB_OF = {"tests": J.TESTS, "shred": J.WIPE, "wipe": J.WIPE, "install": J.INSTALL}
+STOP_ACTION = J.STOP_ACTION
 KEEP_NAME = "labdoo-000xxxxx"  # as on the server: leave the image's hostname
 
 
@@ -256,6 +257,8 @@ def disk_line(d):
 
 def _job_text(job, act):
     act = act or {}
+    if job == "info":
+        return "reading the information"
     if job == "tests":
         detail = act.get("detail") or ""
         if act.get("stage") == "stress_test":
@@ -565,7 +568,7 @@ class Console:
 
     async def cmd_stop(self, args):
         st = await request({"op": "status"}, timeout=10)
-        jobs = st.get("jobs") or []
+        jobs = [j for j in st.get("jobs") or [] if j in STOP_ACTION]
         if args:
             job = JOB_OF.get(args[0].lower())
             if job is None:

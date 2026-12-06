@@ -248,16 +248,17 @@ Afterwards, the Information tab shows the installed system and language packages
 
 ## Tasks
 
-Wipe, install and checks are tasks. If a laptop is busy (for example with its tests) when you click **Wipe drives…** or **Install…**, the dialog's button reads **Add task** instead of **Run**, and the task starts when the running one ends. With several laptops selected, every connected laptop gets the task.
+Tests, wipe and installation are tasks. If a laptop is busy (for example with its tests) when you click **Wipe drives…** or **Install…**, the dialog's button reads **Add task** instead of **Run**, and the task starts when the running one ends. With several laptops selected, every connected laptop gets the task.
 
-The **Tasks** tab in the details lists the laptop's tasks: done, failed, running and planned. Click a task to see its messages.
+The **Tasks** tab in the details lists the laptop's tasks: planned, running, done, failed and stopped. Tasks started in the laptop's own window are listed too. Click a task to see its messages.
 
 - **Remove** removes a task that is not running; **Clear list** removes all but the running one.
-- **Add again** plans a task once more; an interrupted installation resumes.
+- **Add again** plans a task once more with the same settings; an interrupted installation resumes.
 - **Shut down when all tasks are done** switches the laptop off after its last task ended well.
-- When a task fails, the laptop waits: check the messages, then click **Continue with the next tasks**, add it again or remove it. The list shows "task failed, check it" in the status.
+- When a task fails, the laptop waits: check the messages, then click **Continue with the next tasks**, add it again or remove it. The list shows "task failed, check it" in the status. A task you stopped does not hold the others.
+- An untested laptop gets its tests as the first task when it starts (setting **Automatically test untested laptops**).
 
-Rules: tasks only for connected laptops; one installation per laptop at a time; the server warns before a wipe on a laptop that has an installation planned or running, or a system installed. If the connection drops during a task, the task fails, unless the laptop comes back still at it.
+Rules: tasks only for connected laptops; one installation and one test run at a time; the server warns before a wipe on a laptop that has an installation planned or running, or a system installed. If the connection drops during a task, it shows **Connection lost**; when the laptop connects again, it tells how the task went. If the laptop was restarted meanwhile, the task failed.
 
 ## Other commands
 

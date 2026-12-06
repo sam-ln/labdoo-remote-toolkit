@@ -13,6 +13,7 @@ import time
 import uuid
 
 from .. import __version__
+from ..common import jobs as J
 from ..common import protocol
 from ..common.discovery import Advertiser
 from . import labdoo, present
@@ -30,7 +31,7 @@ class Backend:
         self.thread = None
         self.clients = {}  # serial -> websocket
         self.stages = {}  # serial -> stage name (live)
-        self.testing = set()  # serials whose checks run, also next to a wipe or installation
+        self.jobs = {}  # serial -> {job id: job} running on the laptop (tests, wipe, installation, info)
         self.progress = {}  # serial -> shred progress 0..1, None if unknown
         self.eta = {}  # serial -> estimated seconds left of the shred or installation, None if unknown
         self.install = {}  # serial -> details of the running installation (item, fragments, rate)
@@ -106,6 +107,24 @@ class Backend:
     def online(self):
         return set(self.clients)
 
+    def running_jobs(self, serial):
+        """The jobs running on the laptop, as it reported them."""
+        return list(self.jobs.get(serial, {}).values())
+
+    def doing(self, serial, kind):
+        """The laptop runs a job of this kind."""
+        return any(j["kind"] == kind for j in self.jobs.get(serial, {}).values())
+
+    def _set_jobs(self, serial, jobs):
+        self.jobs[serial] = {j["id"]: j for j in jobs if j["state"] == J.RUNNING}
+
+    def _job(self, serial, job):
+        running = self.jobs.setdefault(serial, {})
+        if job["state"] == J.RUNNING:
+            running[job["id"]] = job
+        else:
+            running.pop(job["id"], None)
+
     def _labdoo_id_from_cache(self, serial):
         """Take the Labdoo ID from the cached labdoo.org list when exactly one
         dootronic has this serial."""
@@ -123,11 +142,12 @@ class Backend:
         except Exception:
             log.exception("Labdoo ID lookup failed for %s", serial)
 
-    def send_command(self, serial, action, **params):
-        """Queue a command. Returns the command id, or None if offline."""
+    def send_command(self, serial, action, command_id=None, **params):
+        """Send a command (command_id: chosen by the caller, e.g. the task
+        list, which records it first). Returns the id, or None if offline."""
         if serial not in self.clients:
             return None
-        cid = uuid.uuid4().hex[:12]
+        cid = command_id or uuid.uuid4().hex[:12]
         self.db.add_command(cid, serial, action, params)
         msg = protocol.encode("command", id=cid, action=action, **params)
         fut = asyncio.run_coroutine_threadsafe(self._send(serial, msg, cid), self.loop)
@@ -174,7 +194,9 @@ class Backend:
             if client_version:
                 self.db.update_report(serial, {"client_version": str(client_version)})
             skip = self.skip_tests(serial)
-            self.tasks.event("online", serial, {"tests": not skip})
+            self.jobs[serial] = {}
+            # an untested laptop gets a tests task (once per start of the client)
+            self.tasks.event("online", serial, {"run": hello.get("run"), "auto_tests": not skip})
             await ws.send(
                 protocol.encode(
                     "welcome",
@@ -182,6 +204,7 @@ class Backend:
                     version=__version__,
                     protocol=protocol.PROTOCOL_VERSION,
                     tested=skip,
+                    tasks=True,  # the tests come as a task from the server
                 )
             )
             log.info("%s connected from %s (client %s)", serial, peer, client_version or "unknown")
@@ -203,7 +226,7 @@ class Backend:
             if serial and self.clients.get(serial) is ws:
                 del self.clients[serial]
                 stage = self.stages.pop(serial, None)
-                self.testing.discard(serial)
+                self.jobs.pop(serial, None)
                 self.progress.pop(serial, None)
                 self.eta.pop(serial, None)
                 self.install.pop(serial, None)
@@ -224,18 +247,10 @@ class Backend:
         t = msg["type"]
         if t == "stage":
             stage = msg.get("stage")
-            if stage in ("collecting", "stress_test"):
-                self.testing.add(serial)
-            elif stage in ("done", "connected"):
-                self.testing.discard(serial)
-            # for the task list, after the live state below is updated
-            task_event = {"stage": stage, "detail": msg.get("detail"),
-                          "install": msg.get("install") if isinstance(msg.get("install"), dict) else None}
             if self.stages.get(serial) in ("shredding", "installing") and stage in ("collecting", "stress_test", "done"):
                 # the checks still running next to a wipe or installation: that
                 # stays the stage, the check results show up in the tests anyway
                 log.debug("%s: %s during the wipe", serial, stage)
-                self.tasks.event("stage", serial, task_event)
                 self.notify("report", serial, {"sections": []})
                 return
             self.stages[serial] = stage
@@ -250,7 +265,6 @@ class Backend:
                 self.eta.pop(serial, None)
                 self.install.pop(serial, None)
             self.db.set_stage(serial, stage, msg.get("detail"))
-            self.tasks.event("stage", serial, task_event)
             self.notify("stage", serial, {"stage": stage, "detail": msg.get("detail"), "progress": msg.get("progress")})
         elif t == "report":
             data = msg.get("data") or {}
@@ -259,15 +273,30 @@ class Backend:
             data.pop("incidents", None)  # server owned
             self.db.update_report(serial, data, replace=bool(msg.get("full")))
             self.notify("report", serial, {"sections": list(data)})
+        elif t == "jobs":
+            jobs = [j for j in (J.valid(x) for x in msg.get("jobs") or []) if j]
+            self._set_jobs(serial, jobs)
+            self.tasks.event("jobs", serial, {"run": msg.get("run"), "jobs": jobs})
+            self.notify("jobs", serial, {})
+        elif t == "job":
+            job = J.valid(msg.get("job"))
+            if job is None:
+                return
+            self._job(serial, job)
+            self.tasks.event("job", serial, {"job": job})
+            self.notify("jobs", serial, {})
+        elif t == "job_output":
+            self.tasks.event("output", serial, {"id": msg.get("id"), "text": str(msg.get("text") or "")})
         elif t == "cmd_output":
             self.db.append_output(msg.get("id"), msg.get("text", ""))
-            self.tasks.event("cmd_output", serial, {"id": msg.get("id"), "text": msg.get("text", "")})
+            self.tasks.event("output", serial, {"id": msg.get("id"), "text": str(msg.get("text") or "")})
             self.notify("command_output", serial, {"id": msg.get("id"), "text": msg.get("text", "")})
         elif t == "cmd_done":
             self.db.finish_command(msg.get("id"), msg.get("rc"), msg.get("error"))
-            self.tasks.event("cmd_done", serial, {"id": msg.get("id"), "rc": msg.get("rc"), "error": msg.get("error")})
+            self.tasks.event("cmd_done", serial, {"id": msg.get("id"), "rc": msg.get("rc"), "error": msg.get("error"),
+                                                  "busy": bool(msg.get("busy"))})
             self.notify("command_done", serial, {"id": msg.get("id"), "rc": msg.get("rc"), "error": msg.get("error"),
-                                                 "result": msg.get("result")})
+                                                 "result": msg.get("result"), "busy": bool(msg.get("busy"))})
         elif t == "install_state":
             state = msg.get("state")
             if not isinstance(state, dict):

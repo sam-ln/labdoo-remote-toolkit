@@ -978,4 +978,8 @@ DE = {
     "Failed": "Fehlgeschlagen",
     "an installation is already planned or running": "eine Installation ist schon geplant oder läuft",
     "tests are already planned or running": "Tests sind schon geplant oder laufen",
+    "the task is gone": "die Aufgabe gibt es nicht mehr",
+    "the task has not ended": "die Aufgabe ist noch nicht beendet",
+    "The connection was lost while \"{task}\" ran. When the laptop connects again, it says how the task went.":
+        "Die Verbindung brach ab, während „{task}“ lief. Wenn sich der Laptop wieder verbindet, meldet er, wie die Aufgabe ausging.",
 }

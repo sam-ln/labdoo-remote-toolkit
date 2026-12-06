@@ -1,517 +1,905 @@
-"""The task list per laptop: order, conflicts, failures, the laptop's own jobs."""
+"""The task list per laptop: order, conflicts, failures, lost connections,
+the laptop's own jobs. A simulated laptop uses the client's real job slots
+(client/jobs.py); a random walk over all actions checks that no invalid
+state is reached."""
+
+import random
 
 import pytest
 
+from labdoo_rtk.client.jobs import Busy, Jobs
+from labdoo_rtk.common import jobs as J
+from labdoo_rtk.server import tasks as T
 from labdoo_rtk.server.db import Database
 from labdoo_rtk.server.tasks import TaskQueue, TaskRefused
 
 
 class FakeBackend:
-    """Live state as Backend keeps it; commands are recorded."""
+    """What Backend keeps: who is online, the jobs the laptops reported.
+    Commands go to the laptop's inbox."""
 
     def __init__(self):
-        self.on = set()
-        self.stages = {}
-        self.testing = set()
-        self.sent = []
+        self.laptops = {}
         self.n = 0
-        self.refuse = False  # send_command fails (went offline)
+        self.fail_send = False
 
     def is_online(self, s):
-        return s in self.on
+        return s in self.laptops and self.laptops[s].connected
 
-    def send_command(self, serial, action, **params):
-        if serial not in self.on or self.refuse:
+    def running_jobs(self, s):
+        lap = self.laptops.get(s)
+        return list(lap.seen.values()) if lap and lap.connected else []
+
+    def doing(self, s, kind):
+        return any(j["kind"] == kind for j in self.running_jobs(s))
+
+    def send_command(self, serial, action, command_id=None, **params):
+        if not self.is_online(serial) or self.fail_send:
             return None
         self.n += 1
-        cid = f"c{self.n}"
-        self.sent.append((serial, action, params, cid))
+        cid = command_id or f"c{self.n}"
+        self.laptops[serial].inbox.append((cid, action, params))
         return cid
+
+
+class Laptop:
+    """A client: real job slots, reports to the queue while connected."""
+
+    def __init__(self, serial, be, q):
+        self.serial, self.be, self.q = serial, be, q
+        self.connected = False
+        self.run = 0
+        self.inbox = []
+        self.seen = {}  # running jobs as the server knows them
+        self.powered_off = False
+        self.answers = []
+        self.restart()
+
+    def restart(self):
+        """A new start of the client: no jobs, a new run id."""
+        if self.connected:
+            self.disconnect()
+        self.run += 1
+        self.jobs = Jobs(self._report)
+        self.powered_off = False
+
+    @property
+    def run_id(self):
+        return f"{self.serial}-run{self.run}"
+
+    def _report(self, job):
+        if not self.connected:
+            return  # dropped; the list of jobs goes out after connecting
+        if job["state"] == J.RUNNING:
+            self.seen[job["id"]] = job
+        else:
+            self.seen.pop(job["id"], None)
+        self.q.event("job", self.serial, {"job": dict(job)})
+
+    def connect(self, auto_tests=False, run=True):
+        self.connected = True
+        self.q.event("online", self.serial, {"run": self.run_id if run else None, "auto_tests": auto_tests})
+        if run:
+            snap = self.jobs.snapshot()
+            self.seen = {j["id"]: j for j in snap if j["state"] == J.RUNNING}
+            self.q.event("jobs", self.serial, {"run": self.run_id, "jobs": snap})
+
+    def disconnect(self):
+        self.connected = False
+        self.seen = {}
+        self.inbox = []  # commands on the way are lost
+        self.q.event("offline", self.serial)
+
+    def process(self):
+        """Take the commands the server sent."""
+        while self.inbox:
+            cid, action, params = self.inbox.pop(0)
+            if action == "shutdown":
+                self.powered_off = True
+                continue
+            kind = J.KIND_OF_ACTION[action]
+            try:
+                self.jobs.start(cid, kind, "server")
+            except Busy as exc:
+                self.answer(cid, None, str(exc), busy=True)
+
+    def answer(self, cid, rc, error, busy=False):
+        self.answers.append(cid)
+        if self.connected:
+            self.q.event("cmd_done", self.serial, {"id": cid, "rc": rc, "error": error, "busy": busy})
+
+    def end(self, kind, state=J.DONE, error=None):
+        job = self.jobs.of_kind(kind)
+        assert job is not None, f"no {kind} job runs"
+        self.jobs.end(job["id"], state, error)
+        if job["origin"] != "auto":
+            self.answer(job["id"], 0 if state == J.DONE else 1, error)
+        return job["id"]
+
+    def console(self, kind):
+        """A job started in the laptop's console."""
+        return self.jobs.start(self.jobs.new_id("local"), kind, "laptop")["id"]
+
+    def output(self, job_id, text):
+        if self.connected:
+            self.q.event("output", self.serial, {"id": job_id, "text": text})
 
 
 @pytest.fixture
 def env(tmp_path):
     db = Database(str(tmp_path / "t.sqlite3"))
     be = FakeBackend()
-    changed = []
-    q = TaskQueue(db, be, lambda kind, serial, payload: changed.append(serial))
-    q.connect_delay = 0
-    q.retry_delay = 0.01
+    q = TaskQueue(db, be)
     for s in ("A", "B"):
         db.touch(s)
+        be.laptops[s] = Laptop(s, be, q)
     return db, be, q
 
 
-def connect(env, s="A", tests=True):
-    db, be, q = env
-    be.on.add(s)
-    q.event("online", s, {"tests": tests})
-
-
-def disconnect(env, s="A"):
-    db, be, q = env
-    be.on.discard(s)
-    be.stages.pop(s, None)
-    be.testing.discard(s)
-    q.event("offline", s)
-
-
-def stage(env, st, detail="", s="A", install=None):
-    """What Backend._dispatch does with a stage message."""
-    db, be, q = env
-    if st in ("collecting", "stress_test"):
-        be.testing.add(s)
-    elif st in ("done", "connected"):
-        be.testing.discard(s)
-    if not (be.stages.get(s) in ("shredding", "installing") and st in ("collecting", "stress_test", "done")):
-        be.stages[s] = st
-    q.event("stage", s, {"stage": st, "detail": detail, "install": install})
-
-
-def done(env, cid, rc=0, error=None, s="A"):
-    env[2].event("cmd_done", s, {"id": cid, "rc": rc, "error": error})
+def lap(env, s="A"):
+    return env[1].laptops[s]
 
 
 def states(env, s="A"):
     return [(t["kind"], t["state"]) for t in env[0].tasks(s)]
 
 
-def last_cmd(env):
-    return env[1].sent[-1]
+def step(env):
+    """The laptops take the commands sent so far."""
+    for laptop in env[1].laptops.values():
+        laptop.process()
+
+
+def add(env, kind, params=None, s="A"):
+    tid = env[2].add(s, kind, params)
+    step(env)
+    return tid
+
+
+# ---------------------------------------------------------------- order and conflicts
 
 
 def test_idle_laptop_runs_a_task_at_once(env):
-    connect(env)
-    tid = env[2].add("A", "shred", {"passes": 3, "shutdown": False})
-    assert states(env) == [("shred", "running")]
-    serial, action, params, cid = last_cmd(env)
-    assert (serial, action, params["passes"], params["shutdown"]) == ("A", "shred", 3, False)
-    stage(env, "shredding", "sda")
-    env[2].event("cmd_output", "A", {"id": cid, "text": "pass 1/3\n"})
-    stage(env, "shred_done", "all drives wiped")
-    done(env, cid)
-    t = env[0].task(tid)
+    db, be, q = env
+    lap(env).connect()
+    tid = add(env, J.WIPE, {"passes": 3, "shutdown": False})
+    assert states(env) == [("wipe", "running")]
+    assert lap(env).jobs.of_kind(J.WIPE)["id"] == db.task(tid)["job"]
+    lap(env).output(db.task(tid)["job"], "pass 1/3\n")
+    lap(env).end(J.WIPE)
+    t = db.task(tid)
     assert t["state"] == "done" and "pass 1/3" in t["log"] and t["finished"]
-    assert states(env) == [("shred", "done")]  # no second task from the stage
+    assert t["run"] == lap(env).run_id
+    assert states(env) == [("wipe", "done")]  # the answer after the job report adds nothing
+
+
+def test_the_command_carries_the_settings_without_shutdown(env):
+    lap(env).connect()
+    add(env, J.WIPE, {"passes": 1, "shutdown": True})
+    sent = env[1].n
+    assert sent == 1 and env[0].get("A")["tasks_shutdown"]
+    assert lap(env).jobs.snapshot()[0]["kind"] == "wipe"
 
 
 def test_wipe_waits_for_the_tests(env):
-    connect(env, tests=True)
-    stage(env, "collecting", "system information")
-    assert states(env) == [("tests", "running")]  # tests started by the laptop show as a task
-    env[2].add("A", "shred", {})
-    assert states(env) == [("tests", "running"), ("shred", "queued")]
-    assert env[1].sent == []
+    lap(env).connect()
+    add(env, J.TESTS)
+    add(env, J.WIPE)
+    assert states(env) == [("tests", "running"), ("wipe", "queued")]
     assert env[2].busy("A")
-    stage(env, "stress_test", "10/60s")
-    stage(env, "done", "all checks finished")
-    assert states(env) == [("tests", "done"), ("shred", "running")]
-    assert last_cmd(env)[1] == "shred"
-    assert "stress test: 10/60s" in env[0].tasks("A")[0]["log"]
+    lap(env).end(J.TESTS)
+    step(env)
+    assert states(env) == [("tests", "done"), ("wipe", "running")]
+    assert lap(env).jobs.kinds() == ["wipe"]
 
 
-def test_information_read_after_start_is_no_task(env):
-    connect(env, tests=False)
-    env[2].add("A", "install", {"plan": {}})
-    assert states(env) == [("install", "running")]  # nothing ran yet
-    connect(env, "B", tests=False)
-    stage(env, "collecting", "system information", s="B")
-    assert states(env, "B") == []
-    env[2].add("B", "shred", {})
-    assert states(env, "B") == [("shred", "queued")]  # waits while the information is read
-    stage(env, "done", "information read, no tests", s="B")
-    assert states(env, "B") == [("shred", "running")]
+def test_no_task_starts_before_the_laptop_said_what_it_does(env):
+    """The list of jobs after connecting comes first: a wipe started in the
+    console before must hold the planned installation."""
+    db, be, q = env
+    lap(env).connect()
+    add(env, J.INSTALL, {"plan": {}})
+    lap(env).end(J.INSTALL)
+    lap(env).disconnect()
+    lap(env).console(J.WIPE)  # while offline
+    # online, but the list of jobs has not arrived yet: nothing is sent
+    lap(env).connected = True
+    q.event("online", "A", {"run": lap(env).run_id})
+    q.add("A", J.TESTS)
+    assert be.n == 1 and states(env)[-1] == ("tests", "queued")
+    q.event("jobs", "A", {"run": lap(env).run_id, "jobs": lap(env).jobs.snapshot()})
+    lap(env).seen = {j["id"]: j for j in lap(env).jobs.snapshot() if j["state"] == "running"}
+    step(env)
+    # the console wipe is a task now and holds the tests
+    assert states(env) == [("install", "done"), ("tests", "queued"), ("wipe", "running")]
+    assert db.tasks("A")[2]["origin"] == "laptop"
+    lap(env).end(J.WIPE)
+    step(env)
+    assert states(env) == [("install", "done"), ("tests", "running"), ("wipe", "done")]
+
+
+def test_information_read_is_no_task_but_waits(env):
+    lap(env).connect()
+    lap(env).jobs.start("auto:1", J.INFO, "auto")
+    add(env, J.WIPE)
+    assert states(env) == [("wipe", "queued")]  # the read is no task
+    lap(env).jobs.end("auto:1", J.DONE)
+    step(env)
+    assert states(env) == [("wipe", "running")]
 
 
 def test_one_installation_at_a_time(env):
-    connect(env)
-    env[2].add("A", "install", {"plan": {}})
-    with pytest.raises(TaskRefused):
-        env[2].add("A", "install", {"plan": {}})
-    # started on the laptop: also counts
-    connect(env, "B")
-    stage(env, "installing", "starting", s="B")
-    assert states(env, "B") == [("install", "running")]
-    with pytest.raises(TaskRefused):
-        env[2].add("B", "install", {})
+    lap(env).connect()
+    add(env, J.INSTALL, {"plan": {}})
+    with pytest.raises(TaskRefused, match="installation"):
+        env[2].add("A", J.INSTALL, {"plan": {}})
+    lap(env).end(J.INSTALL)
+    add(env, J.INSTALL, {"plan": {}})  # after it, another one is fine
+    assert states(env) == [("install", "done"), ("install", "running")]
 
 
-def test_no_tasks_for_offline_laptops(env):
-    with pytest.raises(TaskRefused):
-        env[2].add("A", "shred", {})
-    assert states(env) == []
+def test_no_installation_while_one_runs_from_the_console(env):
+    lap(env).connect()
+    lap(env).console(J.INSTALL)
+    with pytest.raises(TaskRefused, match="installation"):
+        env[2].add("A", J.INSTALL, {"plan": {}})
 
 
 def test_no_second_tests(env):
-    connect(env)
-    stage(env, "collecting")
-    with pytest.raises(TaskRefused):
-        env[2].add("A", "tests")
+    lap(env).connect()
+    add(env, J.TESTS)
+    with pytest.raises(TaskRefused, match="tests"):
+        env[2].add("A", J.TESTS)
+    lap(env).end(J.TESTS)
+    lap(env).console(J.TESTS)
+    with pytest.raises(TaskRefused, match="tests"):
+        env[2].add("A", J.TESTS)
 
 
-def test_failure_holds_the_list_until_reviewed(env):
-    connect(env)
-    first = env[2].add("A", "shred", {})
-    env[2].add("A", "install", {"plan": {}})
-    cid = last_cmd(env)[3]
-    stage(env, "shredding")
-    stage(env, "shred_done", "errors, see log")
-    done(env, cid, rc=1, error="one or more drives failed")
-    assert states(env) == [("shred", "failed"), ("install", "queued")]
-    assert env[2].needs_review("A")["id"] == first
-    assert len(env[1].sent) == 1 and env[2].busy("A")
-    env[2].proceed(first)
-    assert states(env) == [("shred", "failed"), ("install", "running")]
-    assert "reviewed" in env[0].task(first)["log"]
+def test_two_wipes_may_be_planned(env):
+    lap(env).connect()
+    add(env, J.WIPE)
+    add(env, J.WIPE)
+    assert states(env) == [("wipe", "running"), ("wipe", "queued")]
 
 
-def test_removing_the_failed_task_also_goes_on(env):
-    connect(env)
-    first = env[2].add("A", "shred", {})
-    env[2].add("A", "tests")
-    done(env, last_cmd(env)[3], rc=None, error="refused: no drive")
-    assert states(env) == [("shred", "failed"), ("tests", "queued")]
-    env[2].remove(first)
-    assert states(env) == [("tests", "running")] and last_cmd(env)[1] == "recheck"
+def test_no_tasks_for_offline_laptops(env):
+    with pytest.raises(TaskRefused, match="offline"):
+        env[2].add("A", J.WIPE)
+    assert env[0].tasks("A") == []
 
 
-def test_a_stopped_task_does_not_hold_the_list(env):
-    connect(env)
-    env[2].add("A", "shred", {})
-    env[2].add("A", "tests")
-    done(env, env[1].sent[0][3], rc=1, error="stopped")
-    assert states(env) == [("shred", "stopped"), ("tests", "running")]
+def test_unknown_kinds_are_refused(env):
+    lap(env).connect()
+    for kind in ("shred", "info", "exec"):
+        with pytest.raises(TaskRefused):
+            env[2].add("A", kind)
 
 
-def test_connection_lost_fails_the_running_task(env):
-    connect(env)
-    env[2].add("A", "install", {"plan": {}})
-    env[2].add("A", "shred", {})
-    stage(env, "installing", "starting")
-    disconnect(env)
-    assert states(env) == [("install", "failed"), ("shred", "queued")]
-    assert env[0].tasks("A")[0]["error"] == "connection lost"
-    connect(env)
-    assert states(env) == [("install", "failed"), ("shred", "queued")]  # waits for the review
-    assert len(env[1].sent) == 1
+def test_laptops_do_not_mix(env):
+    lap(env).connect()
+    lap(env, "B").connect()
+    add(env, J.WIPE)
+    add(env, J.WIPE, s="B")
+    lap(env, "B").end(J.WIPE, J.FAILED, "one or more drives failed")
+    assert states(env) == [("wipe", "running")] and states(env, "B") == [("wipe", "failed")]
+    assert env[2].needs_review("A") is None
 
 
-def test_queued_tasks_wait_while_offline(env):
-    connect(env)
-    stage(env, "collecting")
-    env[2].add("A", "shred", {})
-    disconnect(env)
-    assert states(env) == [("tests", "failed"), ("shred", "queued")]
-    env[2].proceed(env[0].tasks("A")[0]["id"])
-    assert env[1].sent == []  # offline
-    connect(env)
-    assert states(env)[-1] == ("shred", "running")
+# ---------------------------------------------------------------- failures and review
 
 
-def test_remove_and_clear(env):
-    connect(env)
-    running = env[2].add("A", "shred", {})
-    queued = env[2].add("A", "tests")
-    with pytest.raises(TaskRefused):
-        env[2].remove(running)
-    env[2].remove(queued)
-    assert states(env) == [("shred", "running")]
-    env[2].add("A", "tests")
-    done(env, env[1].sent[0][3])
-    assert states(env) == [("shred", "done"), ("tests", "running")]
-    env[2].add("A", "install", {"plan": {}})
-    env[2].clear("A")
+def test_failure_holds_the_list_until_looked_at(env):
+    lap(env).connect()
+    tid = add(env, J.WIPE)
+    add(env, J.INSTALL, {"plan": {}})
+    lap(env).end(J.WIPE, J.FAILED, "one or more drives failed")
+    step(env)
+    assert states(env) == [("wipe", "failed"), ("install", "queued")]
+    assert env[2].needs_review("A")["id"] == tid and env[2].busy("A")
+    assert "one or more drives failed" in env[0].task(tid)["error"]
+    env[2].proceed(tid)
+    step(env)
+    assert states(env) == [("wipe", "failed"), ("install", "running")]
+    assert env[0].task(tid)["reviewed"]
+    env[2].proceed(tid)  # twice changes nothing
+    assert "looked at" in env[0].task(tid)["log"]
+
+
+def test_removing_the_failed_task_goes_on(env):
+    lap(env).connect()
+    tid = add(env, J.WIPE)
+    add(env, J.TESTS)
+    lap(env).end(J.WIPE, J.FAILED, "x")
+    env[2].remove(tid)
+    step(env)
     assert states(env) == [("tests", "running")]
 
 
-def test_shut_down_when_all_tasks_are_done(env):
-    connect(env)
-    env[2].add("A", "shred", {"shutdown": True})
-    env[2].add("A", "install", {"plan": {}})
-    assert env[2].shutdown_planned("A")
-    assert env[1].sent[0][2]["shutdown"] is False  # not after the wipe
-    done(env, env[1].sent[0][3])
-    assert last_cmd(env)[1] == "install" and last_cmd(env)[2]["shutdown"] is False
-    stage(env, "installing")
-    stage(env, "install_done", "Linux Mint (EN_1)")
-    done(env, last_cmd(env)[3])
-    assert last_cmd(env)[1] == "shutdown"
-    assert not env[2].shutdown_planned("A")
+def test_add_again_replaces_the_failed_task(env):
+    lap(env).connect()
+    tid = add(env, J.WIPE, {"passes": 7})
+    add(env, J.TESTS)
+    lap(env).end(J.WIPE, J.FAILED, "x")
+    new = env[2].add_again(tid)
+    step(env)
+    # the failed one counts as looked at; the planned tests go first
+    assert states(env) == [("wipe", "failed"), ("tests", "running"), ("wipe", "queued")]
+    assert env[0].task(tid)["reviewed"] and env[0].task(new)["params"] == {"passes": 7}
 
 
-def test_no_shut_down_after_a_failure(env):
-    connect(env)
-    env[2].add("A", "shred", {"shutdown": True})
-    done(env, env[1].sent[0][3], rc=1, error="one or more drives failed")
-    assert [c[1] for c in env[1].sent] == ["shred"]
-    assert env[2].shutdown_planned("A")  # still wanted after the review
-    env[2].proceed(env[0].tasks("A")[0]["id"])
-    # nothing left: proceeding does not switch off by itself either
-    assert [c[1] for c in env[1].sent] == ["shred"]
+def test_add_again_needs_an_ended_task(env):
+    lap(env).connect()
+    tid = add(env, J.WIPE)
+    with pytest.raises(TaskRefused, match="not ended"):
+        env[2].add_again(tid)
+    with pytest.raises(TaskRefused, match="gone"):
+        env[2].add_again(12345)
 
 
-def test_job_started_on_the_laptop(env):
-    connect(env)
-    stage(env, "shredding", "sda")
-    assert env[0].tasks("A")[0]["origin"] == "laptop"
-    env[2].add("A", "install", {"plan": {}})
-    assert states(env) == [("shred", "running"), ("install", "queued")]
-    stage(env, "shred_done", "all drives wiped")
-    assert states(env) == [("shred", "done"), ("install", "running")]
+def test_add_again_refused_keeps_the_review(env):
+    """An installation added again while another one is planned: refused,
+    and the failed task still waits to be looked at."""
+    lap(env).connect()
+    tid = add(env, J.INSTALL, {"plan": {}})
+    lap(env).end(J.INSTALL, J.FAILED, "disk too small")
+    env[2].add("A", J.INSTALL, {"plan": {"x": 1}})
+    with pytest.raises(TaskRefused):
+        env[2].add_again(tid)
+    assert not env[0].task(tid)["reviewed"]
 
 
-def test_laptop_job_failing(env):
-    connect(env)
-    stage(env, "installing", "starting")
-    stage(env, "install_done", "failed: disk sda not found")
-    t = env[0].tasks("A")[0]
-    assert t["state"] == "failed" and t["error"] == "failed: disk sda not found"
-    assert env[2].needs_review("A")
+def test_a_stopped_task_does_not_hold_the_list(env):
+    lap(env).connect()
+    add(env, J.WIPE)
+    add(env, J.TESTS)
+    lap(env).end(J.WIPE, J.STOPPED, "stopped")
+    step(env)
+    assert states(env) == [("wipe", "stopped"), ("tests", "running")]
+    assert env[0].tasks("A")[0]["error"] == "stopped"
 
 
-def test_laptop_still_busy_is_tried_again(env):
-    import time
-
-    connect(env)
-    env[2].add("A", "install", {"plan": {}})
-    done(env, env[1].sent[0][3], rc=None, error="a wipe is already running")
-    assert states(env) == [("install", "queued")]
-    for _ in range(100):
-        if len(env[1].sent) == 2:
-            break
-        time.sleep(0.01)
-    assert states(env) == [("install", "running")] and len(env[1].sent) == 2
+def test_command_failing_before_the_job_started(env):
+    """The laptop answers with an error and reports no job: the answer ends the task."""
+    lap(env).connect()
+    env[2].add("A", J.INSTALL, {"plan": {}})
+    cid = lap(env).inbox.pop()[0]
+    lap(env).answer(cid, None, "unknown action install")
+    assert states(env) == [("install", "failed")]
+    assert env[0].tasks("A")[0]["error"] == "unknown action install"
 
 
-def test_tests_task_runs_until_the_checks_end(env):
-    connect(env)
-    tid = env[2].add("A", "tests")
-    assert last_cmd(env)[1] == "recheck" and last_cmd(env)[2] == {}
-    done(env, last_cmd(env)[3])  # started
-    assert env[0].task(tid)["state"] == "running"
-    stage(env, "collecting")
-    stage(env, "done", "tests stopped")
-    assert env[0].task(tid)["state"] == "stopped"
-    assert len(env[0].tasks("A")) == 1
+# ---------------------------------------------------------------- busy answers
 
 
-def test_tests_already_running_on_the_laptop(env):
-    connect(env)
-    tid = env[2].add("A", "tests")
-    done(env, last_cmd(env)[3], rc=None, error="checks are already running")
-    assert env[0].task(tid)["state"] == "running"
-    stage(env, "done", "all checks finished")
-    assert env[0].task(tid)["state"] == "done"
+def test_busy_laptop_keeps_the_task_planned(env):
+    """The laptop started a job whose report has not reached the server when
+    the command arrives: the task waits and goes out when that job ends."""
+    db, be, q = env
+    lap(env).connect()
+    lap(env).connected = False  # the report of the console wipe is on its way
+    jid = lap(env).console(J.WIPE)
+    lap(env).connected = True
+    q.add("A", J.INSTALL, {"plan": {}})
+    step(env)  # the laptop answers: busy
+    t = db.tasks("A")[0]
+    assert t["state"] == "queued" and t["job"] is None and "busy" in t["log"]
+    # now the reports arrive: the wipe started and ended
+    q.event("job", "A", {"job": {"id": jid, "kind": "wipe", "state": "running", "origin": "laptop"}})
+    lap(env).end(J.WIPE)
+    step(env)
+    assert states(env) == [("install", "running"), ("wipe", "done")]
 
 
-def test_install_steps_in_the_log(env):
-    connect(env)
-    tid = env[2].add("A", "install", {"plan": {}})
-    for step in ("partition table", "writing sda1", "writing sda1", "checking sda1"):
-        stage(env, "installing", "", install={"step": step})
-    log = env[0].task(tid)["log"]
-    assert log.count("writing sda1") == 1 and "checking sda1" in log
-
-
-def test_tests_next_to_a_wipe_end_by_themselves(env):
-    connect(env)
-    env[2].add("A", "shred", {})
-    stage(env, "shredding")
-    stage(env, "collecting")  # from the laptop's console, next to the wipe
-    assert states(env) == [("shred", "running"), ("tests", "running")]
-    stage(env, "done", "all checks finished")
-    assert states(env) == [("shred", "running"), ("tests", "done")]
+def test_busy_too_often_fails(env):
+    db, be, q = env
+    lap(env).connect()
+    q.add("A", J.WIPE)
+    for _ in range(T.MAX_BUSY):
+        cid = lap(env).inbox.pop()[0]
+        lap(env).answer(cid, None, "an installation is already running", busy=True)
+        q.pump("A")
+    assert states(env) == [("wipe", "failed")]
 
 
 def test_send_failing_keeps_the_task_planned(env):
-    connect(env)
-    env[1].refuse = True
-    env[2].add("A", "shred", {})
-    assert states(env) == [("shred", "queued")]
-    env[1].refuse = False
-    env[2].event("retry", "A")
-    assert states(env) == [("shred", "running")]
+    lap(env).connect()
+    env[1].fail_send = True
+    env[2].add("A", J.WIPE)
+    assert states(env) == [("wipe", "queued")]
+    env[1].fail_send = False
+    env[2].pump("A")
+    step(env)
+    assert states(env) == [("wipe", "running")]
 
 
-def test_server_restart_ends_running_tasks(env, tmp_path):
-    connect(env)
-    env[2].add("A", "shred", {})
-    q2 = TaskQueue(env[0], env[1])
+# ---------------------------------------------------------------- connection
+
+
+def test_lost_connection_and_back_while_still_at_it(env):
+    lap(env).connect()
+    tid = add(env, J.WIPE)
+    lap(env).disconnect()
+    assert states(env) == [("wipe", "lost")]
+    lap(env).connect()
+    assert states(env) == [("wipe", "running")]
+    assert "still at it" in env[0].task(tid)["log"]
+    lap(env).end(J.WIPE)
+    assert states(env) == [("wipe", "done")]
+
+
+def test_job_ended_while_offline(env):
+    lap(env).connect()
+    add(env, J.WIPE)
+    add(env, J.TESTS)
+    lap(env).disconnect()
+    lap(env).end(J.WIPE, J.FAILED, "one or more drives failed")  # the report is lost
+    lap(env).connect()
+    step(env)
+    assert states(env) == [("wipe", "failed"), ("tests", "queued")]
+    assert env[0].tasks("A")[0]["error"] == "one or more drives failed"
+
+
+def test_job_done_while_offline_goes_on(env):
+    lap(env).connect()
+    add(env, J.WIPE)
+    add(env, J.TESTS)
+    lap(env).disconnect()
+    lap(env).end(J.WIPE)
+    lap(env).connect()
+    step(env)
+    assert states(env) == [("wipe", "done"), ("tests", "running")]
+
+
+def test_laptop_restarted_while_it_ran(env):
+    lap(env).connect()
+    tid = add(env, J.INSTALL, {"plan": {}})
+    lap(env).restart()
+    lap(env).connect()
+    assert env[0].task(tid)["state"] == "failed"
+    assert env[0].task(tid)["error"] == "the laptop was restarted while it ran"
+
+
+def test_planned_tasks_wait_while_offline(env):
+    lap(env).connect()
+    add(env, J.TESTS)
+    add(env, J.WIPE)
+    lap(env).disconnect()
+    lap(env).restart()
+    lap(env).connect()
+    step(env)
+    # the tests failed with the restart and wait for review; the wipe waits
+    assert states(env) == [("tests", "failed"), ("wipe", "queued")]
+    env[2].proceed(env[0].tasks("A")[0]["id"])
+    step(env)
+    assert states(env) == [("tests", "failed"), ("wipe", "running")]
+
+
+def test_server_restart_while_the_laptop_wipes(env):
+    db, be, _q = env
+    lap(env).connect()
+    tid = add(env, J.WIPE)
+    q2 = TaskQueue(db, be)  # the server started again
+    lap(env).q = q2
+    assert db.task(tid)["state"] == "lost"
+    lap(env).connect()
+    assert db.task(tid)["state"] == "running"
+    lap(env).end(J.WIPE)
+    assert db.task(tid)["state"] == "done"
+
+
+def test_old_client_without_job_reports(env):
+    """No run id: tasks start at once and end with the command's answer."""
+    lap(env).connect(run=False)
+    tid = env[2].add("A", J.WIPE)
+    cid = lap(env).inbox.pop()[0]
+    lap(env).answer(cid, 0, None)
+    assert env[0].task(tid)["state"] == "done"
+
+
+# ---------------------------------------------------------------- the laptop's own jobs
+
+
+def test_job_started_in_the_console(env):
+    lap(env).connect()
+    jid = lap(env).console(J.WIPE)
+    lap(env).output(jid, "sda: pass 1/1\n")
     t = env[0].tasks("A")[0]
-    assert t["state"] == "failed" and "server was closed" in t["error"]
-    assert q2.needs_review("A")
+    assert (t["kind"], t["state"], t["origin"], t["job"]) == ("wipe", "running", "laptop", jid)
+    lap(env).end(J.WIPE, J.FAILED, "one or more drives failed")
+    t = env[0].task(t["id"])
+    assert t["state"] == "failed" and "pass 1/1" in t["log"]
+    assert env[2].needs_review("A") is not None  # also a failure on the laptop holds the list
 
 
-def test_unknown_command_answers_are_ignored(env):
-    connect(env)
-    env[2].event("cmd_done", "A", {"id": "nope", "rc": 0})
-    env[2].event("cmd_output", "A", {"id": None, "text": "x"})
+def test_console_ids_repeat_after_a_restart(env):
+    lap(env).connect()
+    lap(env).console(J.TESTS)
+    lap(env).end(J.TESTS)
+    lap(env).restart()
+    lap(env).connect()
+    jid = lap(env).console(J.TESTS)  # local:1 again
+    assert jid == "local:1"
+    assert states(env) == [("tests", "done"), ("tests", "running")]
+    lap(env).end(J.TESTS, J.STOPPED, "stopped")
+    assert states(env) == [("tests", "done"), ("tests", "stopped")]
+
+
+def test_console_job_ended_while_offline_is_listed(env):
+    lap(env).connect()
+    lap(env).disconnect()
+    lap(env).console(J.WIPE)
+    lap(env).end(J.WIPE)
+    lap(env).connect()
+    assert states(env) == [("wipe", "done")]
+    lap(env).disconnect()
+    lap(env).connect()  # the same jobs again: no second entry
+    assert states(env) == [("wipe", "done")]
+
+
+def test_cleared_laptop_jobs_do_not_come_back(env):
+    lap(env).connect()
+    lap(env).console(J.TESTS)
+    lap(env).end(J.TESTS)
+    env[2].clear("A")
+    lap(env).disconnect()
+    lap(env).connect()  # the laptop sends its ended jobs again
+    assert states(env) == []
+
+
+def test_jobs_started_while_offline_are_all_listed(env):
+    """A long wipe started first, tests started and ended after it: both
+    become tasks, whatever order the list has."""
+    lap(env).connect()
+    lap(env).disconnect()
+    lap(env).console(J.WIPE)
+    lap(env).console(J.TESTS)
+    lap(env).end(J.TESTS)
+    lap(env).connect()
+    assert sorted(states(env)) == [("tests", "done"), ("wipe", "running")]
+
+
+def test_report_of_a_removed_task_is_ignored(env):
+    lap(env).connect()
+    add(env, J.TESTS)
+    tid = add(env, J.WIPE)
+    env[2].remove(tid)
+    lap(env).end(J.TESTS)
+    step(env)
+    assert states(env) == [("tests", "done")]
+    assert lap(env).jobs.kinds() == []
+
+
+# ---------------------------------------------------------------- automatic tests
+
+
+def test_untested_laptop_gets_tests_once_per_start(env):
+    db = env[0]
+    lap(env).connect(auto_tests=True)
+    step(env)
+    assert states(env) == [("tests", "running")] and db.tasks("A")[0]["origin"] == "auto"
+    lap(env).end(J.TESTS, J.STOPPED, "stopped")
+    lap(env).disconnect()
+    lap(env).connect(auto_tests=True)  # same start of the client: not again
+    step(env)
+    assert states(env) == [("tests", "stopped")]
+    lap(env).restart()
+    lap(env).connect(auto_tests=True)
+    step(env)
+    assert states(env) == [("tests", "stopped"), ("tests", "running")]
+
+
+def test_automatic_tests_go_before_planned_tasks(env):
+    lap(env).connect()
+    add(env, J.INSTALL, {"plan": {}})
+    lap(env).end(J.INSTALL)
+    add(env, J.WIPE)
+    add(env, J.WIPE)
+    lap(env).restart()  # the running wipe fails with the restart
+    lap(env).connect(auto_tests=True)
+    env[2].proceed(env[0].tasks("A")[1]["id"])
+    step(env)
+    assert states(env) == [("install", "done"), ("wipe", "failed"), ("tests", "running"), ("wipe", "queued")]
+
+
+def test_no_automatic_tests_when_off_or_planned(env):
+    lap(env).connect(auto_tests=False)
+    assert states(env) == []
+    add(env, J.WIPE)
+    add(env, J.TESTS)
+    lap(env).restart()
+    lap(env).connect(auto_tests=True)
+    # the planned tests stay the only ones
+    assert states(env) == [("wipe", "failed"), ("tests", "queued")]
+
+
+# ---------------------------------------------------------------- removing, clearing
+
+
+def test_remove_and_clear(env):
+    lap(env).connect()
+    run = add(env, J.WIPE)
+    add(env, J.TESTS)
+    with pytest.raises(TaskRefused, match="running"):
+        env[2].remove(run)
+    env[2].clear("A")
+    assert states(env) == [("wipe", "running")]
+    env[2].remove(99999)  # gone already: nothing happens
+
+
+def test_a_lost_task_can_be_removed(env):
+    lap(env).connect()
+    tid = add(env, J.WIPE)
+    lap(env).disconnect()
+    env[2].remove(tid)
+    assert states(env) == []
+    lap(env).connect()  # the laptop still wipes: listed as its own job? no, the server started it
     assert states(env) == []
 
 
 def test_deleting_a_laptop_deletes_its_tasks(env):
-    connect(env)
-    env[2].add("A", "shred", {})
+    lap(env).connect()
+    add(env, J.WIPE)
     env[0].delete("A")
     assert env[0].tasks("A") == []
 
 
-def test_no_shut_down_after_the_user_stopped_the_last_task(env):
-    connect(env)
-    env[2].add("A", "shred", {"shutdown": True})
-    done(env, env[1].sent[0][3], rc=1, error="stopped")
-    assert [c[1] for c in env[1].sent] == ["shred"]
+# ---------------------------------------------------------------- shut down at the end
 
 
-def test_a_laptop_task_finishing_last_shuts_down(env):
-    connect(env)
+def test_shut_down_when_all_tasks_are_done(env):
+    lap(env).connect()
+    add(env, J.WIPE, {"shutdown": True})
+    add(env, J.TESTS)
+    lap(env).end(J.WIPE)
+    step(env)
+    assert not lap(env).powered_off  # tests still to come
+    lap(env).end(J.TESTS)
+    step(env)
+    assert lap(env).powered_off and not env[0].get("A")["tasks_shutdown"]
+
+
+def test_no_shut_down_after_a_failure_or_a_stop(env):
+    lap(env).connect()
+    add(env, J.WIPE, {"shutdown": True})
+    lap(env).end(J.WIPE, J.FAILED, "x")
+    step(env)
+    assert not lap(env).powered_off
+    env[2].proceed(env[0].tasks("A")[0]["id"])
+    step(env)
+    assert not lap(env).powered_off
+    add(env, J.WIPE)
+    lap(env).end(J.WIPE, J.STOPPED, "stopped")
+    step(env)
+    assert not lap(env).powered_off and env[0].get("A")["tasks_shutdown"]
+
+
+def test_a_console_job_ending_last_shuts_down(env):
+    lap(env).connect()
+    lap(env).console(J.WIPE)
     env[2].set_shutdown("A", True)
-    stage(env, "shredding")
-    stage(env, "shred_done", "all drives wiped")
-    assert last_cmd(env)[1] == "shutdown"
+    lap(env).end(J.WIPE)
+    step(env)
+    assert lap(env).powered_off
 
 
-def test_tests_of_another_laptop_do_not_mix(env):
-    connect(env)
-    connect(env, "B")
-    stage(env, "collecting", s="B")
-    env[2].add("A", "shred", {})
-    assert states(env) == [("shred", "running")] and states(env, "B") == [("tests", "running")]
+# ---------------------------------------------------------------- random walk
 
 
-def test_short_connection_loss_keeps_the_task(env):
-    connect(env)
-    tid = env[2].add("A", "shred", {})
-    cid = env[1].sent[0][3]
-    stage(env, "shredding", "sda 10%")
-    disconnect(env)
-    assert env[0].task(tid)["state"] == "failed"
-    connect(env)
-    stage(env, "shredding", "sda 12%")  # the laptop resends its stage
-    t = env[0].task(tid)
-    assert t["state"] == "running" and not t["error"] and "connected again" in t["log"]
-    assert len(env[0].tasks("A")) == 1
-    stage(env, "shred_done", "all drives wiped")
-    done(env, cid)
-    assert env[0].task(tid)["state"] == "done"
+def check_invariants(env):
+    db, be, q = env
+    for s, laptop in be.laptops.items():
+        tasks = db.tasks(s)
+        running = [t for t in tasks if t["state"] == "running"]
+        lost = [t for t in tasks if t["state"] == "lost"]
+        if laptop.connected and s in q.synced:
+            # every running task is a job running on the laptop, and back
+            on_laptop = {j["id"] for j in laptop.jobs.snapshot() if j["state"] == "running" and j["kind"] in J.KINDS}
+            assert {t["job"] for t in running} == on_laptop, (tasks, laptop.jobs.snapshot())
+            assert not lost, lost
+            # nothing waits without a reason
+            idle = not laptop.jobs.kinds() and not laptop.inbox
+            if idle and q.needs_review(s) is None:
+                assert not [t for t in tasks if t["state"] == "queued"], tasks
+        if not laptop.connected:
+            assert not running, running
+        # a wipe and an installation never run together
+        assert sum(1 for t in running if t["kind"] in J.EXCLUSIVE) <= 1
+        assert all(t["state"] in T.STATES for t in tasks)
+        assert all(t["state"] in ("done", "failed", "stopped") or not t["reviewed"] for t in tasks)
+        if laptop.powered_off:
+            assert not q.busy(s)
 
 
-def test_after_a_restart_of_the_laptop_the_task_stays_failed(env):
-    connect(env)
-    tid = env[2].add("A", "install", {"plan": {}})
-    stage(env, "installing")
-    disconnect(env)
-    connect(env)
-    stage(env, "collecting")  # booted again: tests, no installation
-    assert env[0].task(tid)["state"] == "failed"
-    assert states(env) == [("install", "failed"), ("tests", "running")]
+@pytest.mark.parametrize("seed", range(40))
+def test_random_walk_reaches_no_invalid_state(tmp_path, seed):
+    rnd = random.Random(seed)
+    db = Database(str(tmp_path / f"r{seed}.sqlite3"))
+    be = FakeBackend()
+    env = (db, be, TaskQueue(db, be))
+    for s in ("A", "B"):
+        db.touch(s)
+        be.laptops[s] = Laptop(s, be, env[2])
+
+    def act():
+        q = env[2]
+        s = rnd.choice("AB")
+        laptop = be.laptops[s]
+        tasks = db.tasks(s)
+        r = rnd.random()
+        if not laptop.connected:
+            if r < 0.6:
+                laptop.connect(auto_tests=rnd.random() < 0.5)
+            elif r < 0.8:
+                laptop.restart()
+            elif laptop.jobs.kinds():
+                laptop.end(rnd.choice(laptop.jobs.kinds()), rnd.choice(J.ENDED), "x")
+            return
+        if laptop.powered_off:
+            laptop.disconnect()
+            laptop.restart()
+            return
+        if r < 0.3:
+            kind = rnd.choice(J.KINDS)
+            params = {"shutdown": rnd.random() < 0.2}
+            try:
+                q.add(s, kind, params)
+            except TaskRefused:
+                pass
+        elif r < 0.55 and laptop.jobs.kinds():
+            kind = rnd.choice(laptop.jobs.kinds())
+            laptop.end(kind, rnd.choice((J.DONE, J.DONE, J.FAILED, J.STOPPED)), "x")
+        elif r < 0.6:
+            try:
+                laptop.console(rnd.choice(J.ALL_KINDS))
+            except Busy:
+                pass
+        elif r < 0.65 and tasks:
+            try:
+                q.remove(rnd.choice(tasks)["id"])
+            except TaskRefused:
+                pass
+        elif r < 0.68:
+            q.clear(s)
+        elif r < 0.78 and q.needs_review(s):
+            q.proceed(q.needs_review(s)["id"])
+        elif r < 0.83 and tasks:
+            try:
+                q.add_again(rnd.choice(tasks)["id"])
+            except TaskRefused:
+                pass
+        elif r < 0.9:
+            laptop.disconnect()
+        elif r < 0.93:
+            q.set_shutdown(s, rnd.random() < 0.5)
+        elif r < 0.96:
+            laptop.restart()
+        else:
+            env[2] = TaskQueue(db, be)  # the server restarts
+            for x in be.laptops.values():
+                x.q = env[2]
+                if x.connected:
+                    x.connect()
+
+    env = list(env)
+    for _ in range(250):
+        act()
+        step(env)
+        check_invariants(env)
 
 
-def test_server_restart_while_the_laptop_wipes(env):
-    connect(env)
-    tid = env[2].add("A", "shred", {})
-    cid = env[1].sent[0][3]
-    q2 = TaskQueue(env[0], env[1])  # the server started again
-    q2.connect_delay = 0
-    q2.event("online", "A", {"tests": True})
-    env[1].stages["A"] = "shredding"
-    q2.event("stage", "A", {"stage": "shredding", "detail": "sda"})
-    assert env[0].task(tid)["state"] == "running"
-    q2.event("cmd_done", "A", {"id": cid, "rc": 0})
-    assert env[0].task(tid)["state"] == "done"
+# ---------------------------------------------------------------- with the real server and client
 
 
-def test_a_reviewed_lost_task_is_not_revived(env):
-    connect(env)
-    tid = env[2].add("A", "shred", {})
-    stage(env, "shredding")
-    disconnect(env)
-    env[2].proceed(tid)
-    connect(env)
-    stage(env, "shredding")
-    assert env[0].task(tid)["state"] == "failed"
-    assert states(env) == [("shred", "failed"), ("shred", "running")]
-
-
-def test_backend_runs_the_list_with_a_laptop(tmp_path):
-    """Real backend, a scripted laptop over the WebSocket: tests, then the
-    wipe, then the installation (refused once: still busy), then off."""
+def test_real_server_and_client(tmp_path, monkeypatch):
+    """The real backend and the real client over a WebSocket: automatic
+    tests, then a wipe and an installation planned meanwhile, a console job,
+    a lost connection while installing, and the shutdown at the end."""
     import asyncio
     import threading
     import time
 
-    from websockets.asyncio.client import connect as ws_connect
-
-    from labdoo_rtk.common import protocol
+    from labdoo_rtk.client import config, main as cmain
     from labdoo_rtk.server.backend import Backend
 
-    class Cfg:
-        bind, port, token, advertise = "127.0.0.1", 47993, "tok", False
+    gates = {k: threading.Event() for k in ("tests", "wipe", "install")}
+    powered = []
+
+    def fake_checks(cfg, serial_info, wifi, set_stage, send_report, tests=True, stop=None):
+        set_stage("collecting", "system information")
+        if tests:
+            set_stage("stress_test", "0/60s")
+            assert gates["tests"].wait(20)
+            send_report({"checks_done": "now"})
+        set_stage("done", "all checks finished")
+        return True
+
+    def fake_shred_all(exclude, emit, o=None, on_progress=None, stop=None, only=None):
+        emit("sda: pass 1/1")
+        assert gates["wipe"].wait(20)
+        return [{"ok": True, "disk": "sda"}]
+
+    class FakeInstaller:
+        def __init__(self, params, source, on_state, on_progress, out, stop):
+            self.out, self.on_progress, self.state = out, on_progress, {"os": "Linux"}
+
+        def run(self):
+            self.on_progress("writing", 0.5, 10, {"step": "writing sda2"})
+            assert gates["install"].wait(20)
+
+    monkeypatch.setattr(cmain.checks, "run_all", fake_checks)
+    monkeypatch.setattr(cmain.shred, "plan", lambda exclude: [{"name": "sda"}])
+    monkeypatch.setattr(cmain.shred, "shred_all", fake_shred_all)
+    monkeypatch.setattr(cmain.shred, "power_off", lambda reboot=False: powered.append(reboot) or True)
+    monkeypatch.setattr(cmain.install, "Installer", FakeInstaller)
+    monkeypatch.setattr(cmain.install, "HttpSource", lambda *a: type("S", (), {"describe": lambda self: "x"})())
+    monkeypatch.setattr(cmain.time, "sleep", lambda s: None)
+    monkeypatch.setattr(cmain, "IS_LINUX", False)
+    monkeypatch.setattr(cmain, "wait_for_network", lambda t: None)
+
+    class SCfg:
+        bind, port, token, advertise, auto_test = "127.0.0.1", 47993, "tok", False, True
 
     db = Database(str(tmp_path / "d.sqlite3"))
-    be = Backend(Cfg, db, lambda *a: None)
-    be.tasks.retry_delay = 0.2
+    be = Backend(SCfg, db, lambda *a: None)
     be.start()
-    got = []
-    ready = threading.Event()
-    stop = threading.Event()
-    end_tests = threading.Event()
+    cfg = config.load(str(tmp_path / "none.ini"))
+    cfg.host, cfg.port, cfg.token, cfg.discovery, cfg.wifi_ssid, cfg.retry_interval = "127.0.0.1", 47993, "tok", False, None, 0.2
+    client = cmain.Client(cfg)
+    client.serial = "E2E1"
+    loop = asyncio.new_event_loop()
+    main = loop.create_task(client.run())
 
-    async def laptop():
-        async with ws_connect("ws://127.0.0.1:47993") as ws:
-            await ws.send(protocol.encode("hello", serial="E2E1", token="tok", version="9.9", hostname="x"))
-            welcome = protocol.decode(await ws.recv())
-            assert welcome["type"] == "welcome" and welcome["tested"] is False
-            await ws.send(protocol.encode("stage", stage="collecting", detail="system information"))
-            ready.set()
-            refused = False
-            while not stop.is_set():
-                if end_tests.is_set():
-                    end_tests.clear()
-                    await ws.send(protocol.encode("stage", stage="done", detail="all checks finished"))
-                try:
-                    msg = protocol.decode(await asyncio.wait_for(ws.recv(), 0.2))
-                except asyncio.TimeoutError:
-                    continue
-                if msg.get("type") != "command":
-                    continue
-                got.append(msg["action"])
-                cid = msg["id"]
-                if msg["action"] == "shred":
-                    await ws.send(protocol.encode("stage", stage="shredding", detail="sda", progress=0.5))
-                    await ws.send(protocol.encode("cmd_output", id=cid, text="pass 1/1\n"))
-                    await ws.send(protocol.encode("stage", stage="shred_done", detail="all drives wiped"))
-                    await ws.send(protocol.encode("cmd_done", id=cid, rc=0))
-                elif msg["action"] == "install" and not refused:
-                    refused = True
-                    await ws.send(protocol.encode("cmd_done", id=cid, rc=None, error="a wipe is already running"))
-                elif msg["action"] == "install":
-                    await ws.send(protocol.encode("stage", stage="installing", detail="starting", install={"step": "writing sda1"}))
-                    await ws.send(protocol.encode("stage", stage="install_done", detail="Linux Mint"))
-                    await ws.send(protocol.encode("cmd_done", id=cid, rc=0))
-                elif msg["action"] == "shutdown":
-                    await ws.send(protocol.encode("cmd_done", id=cid, rc=0))
-                    return
+    def run():
+        try:
+            loop.run_until_complete(main)
+        except asyncio.CancelledError:
+            pass
+        finally:
+            loop.run_until_complete(loop.shutdown_default_executor())
+            loop.close()
 
-    t = threading.Thread(target=lambda: asyncio.run(laptop()), daemon=True)
-    t.start()
-    try:
-        assert ready.wait(10)
-        end = time.monotonic() + 10
-        while time.monotonic() < end and not be.tasks.running("E2E1", "tests"):
+    runner = threading.Thread(target=run, daemon=True)
+    runner.start()
+
+    def wait(cond, what):
+        end = time.monotonic() + 20
+        while time.monotonic() < end:
+            if cond():
+                return
             time.sleep(0.05)
-        assert [x["kind"] for x in be.tasks.running("E2E1")] == ["tests"]
-        be.tasks.add("E2E1", "shred", {"passes": 1, "shutdown": True})
-        be.tasks.add("E2E1", "install", {"plan": {}})
-        time.sleep(0.5)
-        assert got == []  # waits for the tests
-        end_tests.set()  # the laptop's tests end
-        t.join(15)
-        assert got == ["shred", "install", "install", "shutdown"]
+        raise AssertionError(f"waited for {what}: {[(t['kind'], t['state']) for t in db.tasks('E2E1')]}")
+
+    def kinds():
+        return [(t["kind"], t["state"], t["origin"]) for t in db.tasks("E2E1")]
+
+    try:
+        wait(lambda: kinds() == [("tests", "running", "auto")], "the automatic tests")
+        be.tasks.add("E2E1", "wipe", {"passes": 1, "shutdown": True})
+        be.tasks.add("E2E1", "install", {"plan": {}, "port": 1})
+        time.sleep(0.3)
+        assert client.jobs.kinds() == ["tests"]  # the wipe waits for the tests
+        gates["tests"].set()
+        wait(lambda: client.jobs.kinds() == ["wipe"], "the wipe")
+        assert kinds()[:2] == [("tests", "done", "auto"), ("wipe", "running", "server")], [t["log"] for t in db.tasks("E2E1")]
+        gates["wipe"].set()
+        wait(lambda: client.jobs.kinds() == ["install"], "the installation")
+        wait(lambda: "step: writing sda2" in db.tasks("E2E1")[2]["log"], "the installer's step")
+        # the connection drops while installing; the client connects again
+        asyncio.run_coroutine_threadsafe(client.ws.close(), loop).result(5)
+        wait(lambda: db.tasks("E2E1")[2]["state"] == "lost", "the lost task")
+        wait(lambda: db.tasks("E2E1")[2]["state"] == "running", "the task back")
+        gates["install"].set()
+        wait(lambda: powered == [False], "the shutdown")
         tasks = db.tasks("E2E1")
-        assert [(x["kind"], x["state"]) for x in tasks] == [("tests", "done"), ("shred", "done"), ("install", "done")]
-        assert "pass 1/1" in tasks[1]["log"] and "trying again" in tasks[2]["log"] and "writing sda1" in tasks[2]["log"]
+        assert [(t["kind"], t["state"]) for t in tasks] == [("tests", "done"), ("wipe", "done"), ("install", "done")]
+        assert "sda: pass 1/1" in tasks[1]["log"] and "step: writing sda2" in tasks[2]["log"]
+        assert "connection lost" in tasks[2]["log"] and "still at it" in tasks[2]["log"]
+        assert "stress test" in tasks[0]["log"]
         assert not db.get("E2E1")["tasks_shutdown"]
     finally:
-        stop.set()
+        for g in gates.values():
+            g.set()
+        loop.call_soon_threadsafe(main.cancel)
+        runner.join(10)
         be.stop()

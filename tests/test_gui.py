@@ -12,13 +12,15 @@ QtWidgets = pytest.importorskip("PySide6.QtWidgets")
 from labdoo_rtk.server import gui  # noqa: E402
 from labdoo_rtk.server.db import Database  # noqa: E402
 
+from fakes import LaptopJobs, connect  # noqa: E402
 from sample_report import SAMPLE  # noqa: E402
 
 
-class FakeBackend:
+class FakeBackend(LaptopJobs):
     def __init__(self):
         self.progress = {"WIPING": 0.42}
         self.stages = {"WIPING": "shredding", "PF0ABCDE": "done"}
+        self.start_job("WIPING", "wipe")
         self.sent = []
 
     def online(self):
@@ -27,9 +29,9 @@ class FakeBackend:
     def is_online(self, s):
         return s in self.online()
 
-    def send_command(self, serial, action, **params):
+    def send_command(self, serial, action, command_id=None, **params):
         self.sent.append((serial, action, params))
-        return "id"
+        return command_id or "id"
 
 
 class Cfg:
@@ -68,6 +70,7 @@ def test_main_window(app, tmp_path, monkeypatch):
     db.set_stage("WIPING", "shredding", "nvme0n1 42%")
     backend = FakeBackend()
     w = gui.MainWindow(Cfg(), db, backend, gui.Bridge())
+    connect(w)
     w.show()
     assert w.model.rowCount() == 2
     statuses = {r["serial"]: r for r in w.model.rows}
@@ -297,6 +300,7 @@ def test_labdoo_column_and_details(app, tmp_path, monkeypatch):
     (tmp_path / "s.ini").write_text("[server]\n")
     cfg.labdoo_online = False
     w = gui.MainWindow(cfg, db, FakeBackend(), gui.Bridge())
+    connect(w)
     m = w.model
     col = {k: i for i, (k, _l) in enumerate(gui.COLUMNS)}
     rows = {m.rows[r]["serial"]: r for r in range(m.rowCount())}
@@ -401,6 +405,7 @@ def test_labdoo_import_dialog(app, tmp_path, monkeypatch):
 
     monkeypatch.setattr(gui.MainWindow, "_startup_labdoo", lambda self: None)
     w = gui.MainWindow(cfg, db, FakeBackend(), gui.Bridge())
+    connect(w)
     shown = []
     monkeypatch.setattr(gui.QMessageBox, "information", lambda *a: shown.append(a[2]))
     w.import_entries(d.entries, ["000099999"])
@@ -476,6 +481,7 @@ def test_print_labels(app, tmp_path, monkeypatch):
     cfg.labdoo_online = True
     monkeypatch.setattr(gui.MainWindow, "_startup_labdoo", lambda self: None)
     w = gui.MainWindow(cfg, db, FakeBackend(), gui.Bridge())
+    connect(w)
     opened = []
     monkeypatch.setattr(gui.QDesktopServices, "openUrl", lambda u: opened.append(u.toString()))
     assert not w.btn_labels.isHidden()
@@ -556,6 +562,7 @@ def test_delete_key_and_dont_ask(app, tmp_path, monkeypatch):
     for old in app.topLevelWidgets():  # other tests' windows must not hold the focus
         old.close()
     w = gui.MainWindow(cfg, db, FakeBackend(), gui.Bridge())
+    connect(w)
     w.show()
     w.activateWindow()
     QtWidgets.QApplication.processEvents()
@@ -608,6 +615,7 @@ def test_personal_notes(app, tmp_path, monkeypatch):
     cfg = Cfg()
     monkeypatch.setattr(gui.MainWindow, "_startup_labdoo", lambda self: None)
     w = gui.MainWindow(cfg, db, FakeBackend(), gui.Bridge())
+    connect(w)
     notes = w.detail.notes
     assert w.detail.notes_box.isHidden()
     w.select_serial("A1")
@@ -637,6 +645,7 @@ def test_help_links(app, tmp_path, monkeypatch):
     db = Database(str(tmp_path / "d.sqlite3"))
     monkeypatch.setattr(gui.MainWindow, "_startup_labdoo", lambda self: None)
     w = gui.MainWindow(Cfg(), db, FakeBackend(), gui.Bridge())
+    connect(w)
     opened = []
     monkeypatch.setattr(gui.QDesktopServices, "openUrl", lambda u: opened.append(u.toString()))
     help_menu = [m for m in w.menuBar().actions() if m.text() == "&Help"][0].menu()
@@ -655,6 +664,7 @@ def test_speaker_buttons_and_requirement_warning(app, tmp_path, monkeypatch):
     monkeypatch.setattr(gui.MainWindow, "_startup_labdoo", lambda self: None)
     backend = FakeBackend()
     w = gui.MainWindow(Cfg(), db, backend, gui.Bridge())
+    connect(w)
     w.select_serial("PF0ABCDE")
     # yellow warning under RAM
     warns = [x for x in w.detail.findChildren(QtWidgets.QWidget, "requirement_warning")]
@@ -676,6 +686,7 @@ def test_markers(app, tmp_path, monkeypatch):
         db.touch(s, "h", "10.0.0.5")
     monkeypatch.setattr(gui.MainWindow, "_startup_labdoo", lambda self: None)
     w = gui.MainWindow(Cfg(), db, FakeBackend(), gui.Bridge())
+    connect(w)
     w.show()
     # the examples, once per database, in the language of that start
     names = [m["name"] for m in db.markers()]
@@ -811,6 +822,7 @@ def test_export_import_and_help(app, tmp_path, monkeypatch):
         db.update_report(s, copy.deepcopy(SAMPLE))
     monkeypatch.setattr(gui.MainWindow, "_startup_labdoo", lambda self: None)
     w = gui.MainWindow(Cfg(), db, FakeBackend(), gui.Bridge())
+    connect(w)
     menus = {a.text(): [x.text() for x in a.menu().actions()] for a in w.menuBar().actions()}
     assert "&Markers" not in menus and "Manage markers…" in menus["&File"]
     assert {"Export…", "Import…"} <= set(menus["&File"])

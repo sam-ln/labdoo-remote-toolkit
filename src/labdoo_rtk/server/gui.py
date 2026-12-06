@@ -92,6 +92,7 @@ from PySide6.QtWidgets import (
 
 from .. import __version__
 from ..common import fmt
+from ..common import jobs as J
 from ..common import version as versions
 from ..common.discovery import local_ipv4_addresses
 from . import clientconfig, contentgui, firefox, flash, labdoo, present, stick, transfer
@@ -1467,9 +1468,9 @@ def describe_shred(p):
 def task_title(t):
     """'Wipe drives - 3x random data' for a task in the list."""
     p = t.get("params") or {}
-    if t["kind"] == "shred":
-        text = _("Wipe drives") + " - " + describe_shred(p)
-    elif t["kind"] == "install":
+    if t["kind"] == J.WIPE:
+        text = _("Wipe drives") + (" - " + describe_shred(p) if p else "")
+    elif t["kind"] == J.INSTALL:
         if p.get("resume"):
             text = _("Resume installation")
         else:
@@ -1485,8 +1486,9 @@ def task_title(t):
     return text
 
 
-TASK_STATE = {"queued": "Planned", "running": "Running", "done": "Done", "failed": "Failed", "stopped": "Stopped"}
-TASK_COLOR = {"running": BLUE, "done": GREEN, "failed": RED, "stopped": ORANGE, "queued": GREY}
+TASK_STATE = {"queued": "Planned", "running": "Running", "lost": "Connection lost", "done": "Done", "failed": "Failed",
+              "stopped": "Stopped"}
+TASK_COLOR = {"running": BLUE, "lost": ORANGE, "done": GREEN, "failed": RED, "stopped": ORANGE, "queued": GREY}
 
 
 class TasksTab(QWidget):
@@ -1588,7 +1590,7 @@ class TasksTab(QWidget):
             ids = [t["id"] for t in self.tasks]
             if self.selected_id not in ids:
                 # the running task, else the newest
-                run = next((t["id"] for t in self.tasks if t["state"] == "running"), None)
+                run = next((t["id"] for t in self.tasks if t["state"] in ("running", "lost")), None)
                 self.selected_id = run or (ids[-1] if ids else None)
             if self.selected_id is not None:
                 self.table.selectRow(ids.index(self.selected_id))
@@ -1602,6 +1604,12 @@ class TasksTab(QWidget):
             self.notice.setText(_("\"{task}\" failed. Check its messages below, then continue with the next tasks, "
                                   "add it again or remove it.", task=task_title(review))
                                 + (" " + _("{n} planned task(s) wait.", n=planned) if planned else ""))
+        else:
+            lost = next((t for t in self.tasks if t["state"] == "lost"), None)
+            if lost:
+                self.notice.setText(_("The connection was lost while \"{task}\" ran. When the laptop connects again, "
+                                      "it says how the task went.", task=task_title(lost)))
+            review = lost
         self.notice.setVisible(review is not None)
         self._selected()
 
@@ -1618,7 +1626,7 @@ class TasksTab(QWidget):
         state = (t or {}).get("state")
         self.btn_proceed.setVisible(state == "failed" and not t.get("reviewed"))
         # a job started on the laptop has no settings here to repeat (tests have none)
-        repeatable = t is not None and (t["kind"] == "tests" or t.get("origin") == "server")
+        repeatable = t is not None and (t["kind"] == J.TESTS or t.get("origin") == "server")
         self.btn_retry.setVisible(repeatable and state in ("failed", "stopped", "done"))
         self.btn_retry.setEnabled(self.online)
         self.btn_remove.setEnabled(t is not None and state != "running")
@@ -3785,9 +3793,9 @@ class MainWindow(QMainWindow):
             self.waiters.pop(payload["id"])(payload.get("result"), payload.get("error"))
         if kind in ("command_sent", "command_done") and serial == self.current:
             self.detail.show_log(self.db.commands(serial))
-        if kind == "command_done" and payload.get("error"):
+        if kind == "command_done" and payload.get("error") and not payload.get("busy"):
             self.statusBar().showMessage(f"{serial}: {payload['error']}", 8000)
-        if kind == "tasks":
+        if kind in ("tasks", "jobs"):
             if serial == self.current:
                 self.show_tasks(serial)
             self._update_buttons()
@@ -3825,7 +3833,7 @@ class MainWindow(QMainWindow):
         tasks = self.tasks.tasks(serial) if dev else []
         self.detail.tasks_tab.show_tasks(serial if dev else None, tasks, bool((dev or {}).get("tasks_shutdown")),
                                          bool(dev) and self.backend.is_online(serial))
-        open_ = sum(1 for t in tasks if t["state"] in ("queued", "running"))
+        open_ = sum(1 for t in tasks if t["state"] in _tasks.OPEN)
         review = any(t["state"] == "failed" and not t.get("reviewed") for t in tasks)
         idx = self.detail.tabs.indexOf(self.detail.tasks_tab)
         self.detail.tabs.setTabText(idx, _("Tasks") + (f" ({open_})" if open_ else "") + (" !" if review else ""))
@@ -3858,8 +3866,8 @@ class MainWindow(QMainWindow):
         testing = self._testing(serials)
         # wipe and installation are added as tasks: also for busy laptops;
         # one installation and one test run at a time
-        can_install = self._can_add(serials, "install")
-        can_test = self._can_add(serials, "tests")
+        can_install = self._can_add(serials, J.INSTALL)
+        can_test = self._can_add(serials, J.TESTS)
         # with several laptops selected the buttons act on all online ones
         for b, label, n in (
             (self.btn_shred, "Wipe drives…", n_online),
@@ -3894,18 +3902,18 @@ class MainWindow(QMainWindow):
             out.append(s)
         return out
 
+    def _doing(self, serials, kind):
+        """The laptops that run a job of this kind, as they report it."""
+        return [s for s in serials if self.backend.is_online(s) and self.backend.doing(s, kind)]
+
     def _wiping(self, serials):
-        return [s for s in serials if self.backend.is_online(s) and self.backend.stages.get(s) == "shredding"]
+        return self._doing(serials, J.WIPE)
 
     def _installing(self, serials):
-        return [s for s in serials if self.backend.is_online(s) and self.backend.stages.get(s) == "installing"]
+        return self._doing(serials, J.INSTALL)
 
     def _testing(self, serials):
-        """Laptops whose checks run (started at connect or with "Re-run checks")."""
-        testing = getattr(self.backend, "testing", None)
-        if testing is None:
-            return [s for s in serials if self.backend.is_online(s) and self.backend.stages.get(s) in ("collecting", "stress_test")]
-        return [s for s in serials if self.backend.is_online(s) and s in testing]
+        return self._doing(serials, J.TESTS)
 
     def _context_menu(self, pos):
         """Right click on the list: copy, the laptop actions, Labdoo page, remove."""
@@ -3929,10 +3937,10 @@ class MainWindow(QMainWindow):
         for b, shown in (
             (self.btn_shred, True),
             (self.btn_stop, bool(wiping)),
-            (self.btn_install, not installing or bool(self._can_add(serials, "install"))),
+            (self.btn_install, not installing or bool(self._can_add(serials, J.INSTALL))),
             (self.btn_stop_install, bool(installing)),
             (self.btn_cmd, True),
-            (self.btn_recheck, not testing or bool(self._can_add(serials, "tests"))),
+            (self.btn_recheck, not testing or bool(self._can_add(serials, J.TESTS))),
             (self.btn_stop_tests, bool(testing)),
             (self.btn_reboot, True),
             (self.btn_shutdown, True),
@@ -4049,12 +4057,12 @@ class MainWindow(QMainWindow):
         lines, risky = [], []
         for s in serials:
             dev = self.db.get(s) or {}
-            if self.tasks.planned(s, "install") or self.backend.stages.get(s) == "installing":
+            if self.tasks.planned(s, J.INSTALL) or self.backend.doing(s, J.INSTALL):
                 lines.append(_("{serial}: an installation is planned or running; a wipe after it erases it", serial=s))
             elif dev.get("installed"):
                 lines.append(_("{serial}: {system} is installed; the wipe erases it", serial=s,
                                system=present.installed_text(dev) or _("a system")))
-            elif self.tasks.planned(s, "shred") or self.backend.stages.get(s) == "shredding":
+            elif self.tasks.planned(s, J.WIPE) or self.backend.doing(s, J.WIPE):
                 lines.append(_("{serial}: a wipe is already planned or running", serial=s))
             else:
                 continue
@@ -4087,12 +4095,12 @@ class MainWindow(QMainWindow):
             targets.append((s, (r.get("system") or {}).get("model"), disks or [_("(drive list not reported yet)")]))
         dlg = ShredDialog(self, targets, ssd=ssd, queued=any(self.tasks.busy(s) for s in serials))
         if dlg.exec() == QDialog.Accepted:
-            self._add_tasks(serials, "shred", dlg.params())
+            self._add_tasks(serials, J.WIPE, dlg.params())
 
     def do_recheck(self):
-        serials = self._can_add(self._online_selected(), "tests")  # not while tests run or are planned
+        serials = self._can_add(self._online_selected(), J.TESTS)  # not while tests run or are planned
         if serials:
-            self._add_tasks(serials, "tests", {})
+            self._add_tasks(serials, J.TESTS, {})
 
     def do_stop_tests(self):
         serials = self._testing(self.selected_serials())
@@ -4207,12 +4215,12 @@ class MainWindow(QMainWindow):
             self.waiters[cid] = callback
 
     def _resumable(self, serials):
-        return [s for s in serials if self.backend.is_online(s) and self.backend.stages.get(s) not in ("installing", "shredding")
-                and present.install_interrupted(self.db.get(s) or {})]
+        return [s for s in serials if self.backend.is_online(s) and not self.backend.doing(s, J.INSTALL)
+                and not self.backend.doing(s, J.WIPE) and present.install_interrupted(self.db.get(s) or {})]
 
     def do_install(self):
         online = self._online_selected()
-        serials = self._can_add(online, "install")
+        serials = self._can_add(online, J.INSTALL)
         if len(serials) < len(online):
             self.statusBar().showMessage(
                 _("{n} laptop(s) skipped: an installation is already planned or running", n=len(online) - len(serials)), 8000)
@@ -4265,7 +4273,7 @@ class MainWindow(QMainWindow):
                 server_config.set_value(self.cfg.path, "fragment_mb", str(dlg.fragment.value()))
             except OSError as exc:
                 log.warning("could not store fragment_mb: %s", exc)
-        self._add_tasks(serials, "install", params)
+        self._add_tasks(serials, J.INSTALL, params)
 
     def _resume_params(self, serial):
         st = present.install_interrupted(self.db.get(serial) or {})
@@ -4277,7 +4285,7 @@ class MainWindow(QMainWindow):
 
     def resume_install(self, serials):
         params = {s: self._resume_params(s) for s in serials}
-        self._add_tasks([s for s in serials if params[s]], "install", params)
+        self._add_tasks([s for s in serials if params[s]], J.INSTALL, params)
 
     # ---------------------------------------------------------- task list
 
@@ -4308,16 +4316,11 @@ class MainWindow(QMainWindow):
         t = self.db.task(task_id)
         if t is None:
             return
-        params = dict(t["params"])
-        if t["kind"] == "install":
-            params = self._resume_params(t["serial"]) or params
+        params = self._resume_params(t["serial"]) if t["kind"] == J.INSTALL else None
         try:
-            self.tasks.add(t["serial"], t["kind"], params)
+            self.tasks.add_again(task_id, params)
         except _tasks.TaskRefused as exc:
             QMessageBox.warning(self, _("Not added"), _(str(exc)))
-            return
-        if t["state"] == "failed" and not t["reviewed"]:
-            self.tasks.proceed(task_id)  # the new one replaces it
 
     def set_tasks_shutdown(self, serial, on):
         self.tasks.set_shutdown(serial, on)

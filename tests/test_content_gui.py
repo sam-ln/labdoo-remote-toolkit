@@ -13,6 +13,7 @@ from labdoo_rtk.server import content, contentgui, gui  # noqa: E402
 from labdoo_rtk.server.db import Database  # noqa: E402
 
 from content_fixture import IMAGE, FakeFtp, make_root  # noqa: E402
+from fakes import LaptopJobs, connect  # noqa: E402
 from sample_report import SAMPLE  # noqa: E402
 
 PROBE = {
@@ -153,8 +154,9 @@ def test_install_dialog_from_a_drive(app, store):
 # ---------------------------------------------------------------- main window
 
 
-class Backend:
+class Backend(LaptopJobs):
     def __init__(self):
+        self.start_job("BUSY", "install")
         self.progress = {"BUSY": 0.4}
         self.eta = {"BUSY": 300}
         self.install = {"BUSY": {"step": "writing sda2", "item": "sda2.ext4-ptcl-img.gz.ab", "fragment": 3, "fragments": 9,
@@ -168,9 +170,9 @@ class Backend:
     def is_online(self, s):
         return s in self.online()
 
-    def send_command(self, serial, action, **params):
+    def send_command(self, serial, action, command_id=None, **params):
         self.sent.append((serial, action, params))
-        return f"id{len(self.sent)}"
+        return command_id or f"id{len(self.sent)}"
 
 
 @pytest.fixture
@@ -182,6 +184,7 @@ def win(app, tmp_path, monkeypatch, store):
         db.update_report(s, copy.deepcopy(SAMPLE))
     db.set_stage("BUSY", "installing", "writing sda2")
     w = gui.MainWindow(Cfg(), db, Backend(), gui.Bridge(), store=store)
+    connect(w)
     w.show()
     yield w
     w.close()

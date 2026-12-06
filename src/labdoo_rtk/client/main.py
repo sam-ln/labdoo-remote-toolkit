@@ -15,11 +15,14 @@ import subprocess
 import sys
 import threading
 import time
+import uuid
 
 from .. import __version__
 from ..common import discovery, fmt, protocol
+from ..common import jobs as J
 from ..common import version as versions
 from . import checks, config, control, install, shred, sound, wifi
+from .jobs import Busy, Jobs
 from .collectors import battery, storage, system
 from .util import IS_LINUX, clean_env, info_once
 
@@ -38,8 +41,8 @@ class Client:
         self.report = {}
         self.wifi_iface = None
         self.lock = threading.Lock()
-        self.checks_thread = None
-        self.busy = threading.Lock()  # one shred at a time
+        self.run_id = uuid.uuid4().hex[:12]  # this run of the client: the server tells a restarted laptop by it
+        self.jobs = Jobs(self._report_job)  # tests, wipe, installation (one wipe or installation at a time)
         self.shred_stop = threading.Event()
         self.install_stop = threading.Event()
         self.checks_stop = threading.Event()  # "Stop tests" on the server
@@ -48,11 +51,9 @@ class Client:
         self.server_port = None
         self.override = None  # (host, port) from the console's "connect"
         self.wake = None  # asyncio.Event: stop waiting and connect again
-        self.job = None  # "wipe" or "install" while self.busy is held
         self.stage_eta = None
         self.local = {}  # id -> emit(event) for commands from the console
-        self.activity = {}  # job -> last stage of it, for the console's status line
-        self._local_n = 0
+        self.activity = {}  # job kind -> last stage of it, for the console's status line
         self._reported = set()
         self.started = False
         self.registered = False
@@ -67,6 +68,9 @@ class Client:
             emit = self.local.pop(fields["id"]) if msg_type == "cmd_done" else self.local.get(fields["id"])
             if emit is not None:
                 emit(dict(fields, type=msg_type))
+            if msg_type == "cmd_output" and self.jobs.get(fields["id"]):
+                # a job started in the console: its messages go to its task on the server too
+                self.send("job_output", id=fields["id"], text=fields.get("text") or "")
             return
         if self.loop is None or self.queue is None:
             return
@@ -81,9 +85,14 @@ class Client:
         self.stage = (stage, detail, progress)
         self.stage_eta = eta
         kind = JOB_OF_STAGE.get(stage)
+        if kind == J.TESTS and self.jobs.of_kind(J.INFO):
+            kind = J.INFO
         if kind:
             self.activity[kind] = {"stage": stage, "detail": detail, "progress": progress, "eta": eta,
                                    "install": extra.get("install")}
+            job = self.jobs.of_kind(kind)
+            if job and kind == J.TESTS and not quiet:  # the information read is no task
+                self._job_output(job["id"], _stage_line(stage, detail) + "\n")
         if not quiet:
             log.info("%s", _stage_line(stage, detail), extra={"kind": "stage"})
         # eta: estimated seconds left while wiping or installing
@@ -100,23 +109,51 @@ class Client:
                 (log.debug if repeat else log.info)("%s", _summary(k, v), extra={"kind": "result"})
         self.send("report", data=part)
 
+    # ------------------------------------------------------------ jobs
+
+    def _report_job(self, job):
+        """A job started or ended: tell the server (dropped while offline;
+        the list of all jobs goes out again after connecting)."""
+        log.debug("job %s %s: %s%s", job["id"], job["kind"], job["state"], f" ({job['error']})" if job["error"] else "")
+        self.send("job", job=job)
+
+    def _job_output(self, job_id, text):
+        """A message of a job for its task on the server (a console job's
+        goes to the console as well, see send)."""
+        self.send("job_output" if str(job_id).startswith("auto:") else "cmd_output", id=job_id, text=text)
+
     # ------------------------------------------------------------ checks
 
-    def start_checks(self, tests=True):
-        if self.checks_thread and self.checks_thread.is_alive():
-            return False
+    def start_checks(self, tests=True, job_id=None, origin="auto"):
+        """Run the checks in the background as a job ("tests", or "info"
+        when only the information is read). Raises Busy while they run."""
+        kind = J.TESTS if tests else J.INFO
+        job = self.jobs.start(job_id or self.jobs.new_id("auto"), kind, origin)
         self.checks_stop.clear()
-        self.checks_thread = threading.Thread(target=self._run_checks, args=(tests,), daemon=True)
-        self.checks_thread.start()
-        return True
+        threading.Thread(target=self._run_checks, args=(job, tests), daemon=True).start()
+        return job
 
-    def _run_checks(self, tests=True):
+    def _run_checks(self, job, tests=True):
         try:
-            checks.run_all(self.cfg, self.serial_info, self.wifi_iface, self.set_stage, self.send_report, tests,
-                           stop=self.checks_stop)
+            completed = checks.run_all(self.cfg, self.serial_info, self.wifi_iface, self.set_stage, self.send_report,
+                                       tests, stop=self.checks_stop)
         except Exception as exc:
             log.exception("checks failed")
             self.set_stage("done", f"checks aborted: {exc}")
+            self.jobs.end(job["id"], J.FAILED, f"checks aborted: {exc}")
+            self._job_done(job, 1, f"checks aborted: {exc}")
+            return
+        if completed:
+            self.jobs.end(job["id"], J.DONE)
+            self._job_done(job, 0, None)
+        else:
+            self.jobs.end(job["id"], J.STOPPED, "stopped")
+            self._job_done(job, 1, "stopped")
+
+    def _job_done(self, job, rc, error):
+        """The answer to the command that started the job."""
+        if job["origin"] != "auto":
+            self.send("cmd_done", id=job["id"], rc=rc, error=error)
 
     def battery_watch(self):
         """Re-read the battery periodically so unplugging AC gives a
@@ -236,10 +273,12 @@ class Client:
                 if line.strip() and not shred.PASS_RE.search(line):
                     log.info("wipe: %s", line)
 
-        if not self.busy.acquire(blocking=False):
-            self.send("cmd_done", id=cid, rc=None, error=f"a {self.job or 'wipe'} is already running")
+        try:
+            self.jobs.start(cid, J.WIPE, _origin(cid))
+        except Busy as exc:
+            self.send("cmd_done", id=cid, rc=None, error=str(exc), busy=True)
             return
-        self.job = "wipe"
+        state, error = J.FAILED, "the wipe ended unexpectedly"
         try:
             only = msg.get("disks")
             only = [str(d) for d in only] if isinstance(only, list) and only else None
@@ -247,7 +286,8 @@ class Client:
                 targets = shred.select(shred.plan(self.cfg.shred_exclude_usb), only)
             except shred.ShredRefused as exc:
                 log.warning("wipe refused: %s", exc)
-                self.send("cmd_done", id=cid, rc=None, error=f"refused: {exc}")
+                error = f"refused: {exc}"
+                out(error)
                 return
             opts = shred.options(msg)
             self.shred_stop.clear()
@@ -289,27 +329,30 @@ class Client:
             )
             if ok:
                 self.set_stage("shred_done", "all drives wiped")
-                self.send("cmd_done", id=cid, rc=0, error=None)
+                state, error = J.DONE, None
             elif stopped:
                 self.set_stage("shred_done", "stopped, drives only partly wiped")
-                self.send("cmd_done", id=cid, rc=1, error="stopped")
+                state, error = J.STOPPED, "stopped"
             else:
                 self.set_stage("shred_done", "errors, see log")
-                self.send("cmd_done", id=cid, rc=1, error="one or more drives failed")
-            if msg.get("shutdown"):
-                if ok:
-                    self.set_stage("shutting_down", "after shred")
-                    time.sleep(3)
-                    shred.power_off()
-                else:
-                    out("not shutting down because the wipe did not complete")
-                    log.warning("not shutting down: the wipe did not complete")
+                state, error = J.FAILED, "one or more drives failed"
+            if msg.get("shutdown") and not ok:
+                out("not shutting down because the wipe did not complete")
+                log.warning("not shutting down: the wipe did not complete")
         finally:
-            self.job = None
-            self.busy.release()
+            self._end(cid, state, error)
+        if msg.get("shutdown") and state == J.DONE:
+            self.set_stage("shutting_down", "after shred")
+            time.sleep(3)
+            shred.power_off()
+
+    def _end(self, cid, state, error):
+        """End a job started by a command: free it, report it, answer the command."""
+        self.jobs.end(cid, state, error)
+        self.send("cmd_done", id=cid, rc=0 if state == J.DONE else 1, error=error)
 
     def _cmd_stop_shred(self, msg):
-        if self.job != "wipe":
+        if not self.jobs.of_kind(J.WIPE):
             self.send("cmd_done", id=msg["id"], rc=None, error="no wipe running")
             return
         self.shred_stop.set()
@@ -334,10 +377,12 @@ class Client:
             if not text.startswith(("$ ", "  ")):
                 log.debug("install: %s", text)
 
-        if not self.busy.acquire(blocking=False):
-            self.send("cmd_done", id=cid, rc=None, error=f"a {self.job or 'wipe or installation'} is already running")
+        try:
+            self.jobs.start(cid, J.INSTALL, _origin(cid))
+        except Busy as exc:
+            self.send("cmd_done", id=cid, rc=None, error=str(exc), busy=True)
             return
-        self.job = "install"
+        state, error = J.FAILED, "the installation ended unexpectedly"
         try:
             if str(cid).startswith("local:") and not msg.get("fragment"):
                 msg = dict(msg, fragment=install.auto_fragment())
@@ -365,6 +410,8 @@ class Client:
 
             def progress(detail, fraction, eta, info):
                 now = time.monotonic()
+                if info.get("step") != shown[1] and info.get("step"):
+                    out(f"step: {info['step']}")  # each step once in the task's messages
                 # a line when a new step starts, then every 30 s
                 if now - shown[0] >= 30 or info.get("step") != shown[1]:
                     shown[0] = now
@@ -385,36 +432,35 @@ class Client:
                 inst.run()
             except install.Stopped:
                 self.set_stage("install_done", "stopped, can be resumed")
-                self.send("cmd_done", id=cid, rc=1, error="stopped")
+                state, error = J.STOPPED, "stopped"
                 return
             except Exception as exc:
                 log.error("installation failed: %s", exc)
                 log.debug("installation failed", exc_info=True)
                 self.set_stage("install_done", f"failed: {exc}")
-                self.send("cmd_done", id=cid, rc=1, error=str(exc))
+                state, error = J.FAILED, str(exc)
                 return
             st = inst.state
             text = st.get("os") or "installed"
             lst = ((st.get("plan") or {}).get("content") or {}).get("list")
             self.set_stage("install_done", f"{text} ({lst})" if lst else text)
-            self.send("cmd_done", id=cid, rc=0, error=None)
-            if msg.get("shutdown"):
-                self.set_stage("shutting_down", "after installation")
-                time.sleep(3)
-                shred.power_off()
+            state, error = J.DONE, None
         except install.InstallError as exc:
             self.set_stage("install_done", f"failed: {exc}")
-            self.send("cmd_done", id=cid, rc=1, error=str(exc))
+            state, error = J.FAILED, str(exc)
         finally:
-            self.job = None
-            self.busy.release()
+            self._end(cid, state, error)
+        if msg.get("shutdown") and state == J.DONE:
+            self.set_stage("shutting_down", "after installation")
+            time.sleep(3)
+            shred.power_off()
 
     def _send_install_state(self, state):
         self.install_state = state
         self.send("install_state", state=state)
 
     def _cmd_stop_install(self, msg):
-        if self.job != "install":
+        if not self.jobs.of_kind(J.INSTALL):
             self.send("cmd_done", id=msg["id"], rc=None, error="no installation running")
             return
         self.install_stop.set()
@@ -437,42 +483,42 @@ class Client:
         self.send("cmd_done", id=cid, rc=0 if ok else 1, error=err)
 
     def _cmd_stop_tests(self, msg):
-        if not (self.checks_thread and self.checks_thread.is_alive()):
+        job = self.jobs.of_kind(J.TESTS) or self.jobs.of_kind(J.INFO)
+        if job is None:
             self.send("cmd_done", id=msg["id"], rc=None, error="no tests running")
             return
         self.checks_stop.set()
-        self.checks_thread.join(30)  # the stress test ends within 2 s, a drive self-test is aborted
+        # the stress test ends within 2 s, a drive self-test is aborted
+        end = time.monotonic() + 30
+        while self.jobs.get(job["id"]) and time.monotonic() < end:
+            time.sleep(0.1)
         self.send("cmd_done", id=msg["id"], rc=0, error=None)
 
     def _cmd_recheck(self, msg):
+        """Run all checks and tests; the answer comes when they end."""
         if not self.started:
             # started on the laptop before any server: the first connection
             # must not start the checks again
             self.started = True
             step("Hardware checks")
-        if self.start_checks():
-            self.send("cmd_done", id=msg["id"], rc=0, error=None)
-        else:
-            self.send("cmd_done", id=msg["id"], rc=None, error="checks are already running")
+        try:
+            self.start_checks(True, msg["id"], _origin(msg["id"]))
+        except Busy as exc:
+            self.send("cmd_done", id=msg["id"], rc=None, error=str(exc), busy=True)
 
     # ------------------------------------------------------------ console
 
     def run_local(self, action, params, emit):
         """A command typed in the console: runs like one from the server,
         answers go to emit(event) instead."""
-        self._local_n += 1
-        cid = f"local:{self._local_n}"
+        cid = self.jobs.new_id("local")
         self.local[cid] = emit
         self.handle_command(dict(params, action=action, id=cid))
         return cid
 
     def status(self):
         stage, detail, progress = self.stage
-        jobs = []
-        if self.checks_thread and self.checks_thread.is_alive():
-            jobs.append("tests")
-        if self.job:
-            jobs.append(self.job)
+        jobs = self.jobs.kinds()
         return {
             "serial": self.serial,
             "version": __version__,
@@ -694,6 +740,7 @@ class Client:
                 version=__version__,
                 protocol=protocol.PROTOCOL_VERSION,
                 token=self.cfg.token,
+                run=self.run_id,
             )
         )
         reply = protocol.decode(await asyncio.wait_for(ws.recv(), 15))
@@ -720,15 +767,23 @@ class Client:
         if snapshot:
             await ws.send(protocol.encode("report", data=snapshot, full=True))
         await ws.send(protocol.encode("stage", stage=self.stage[0], detail=self.stage[1], progress=self.stage[2]))
+        # what ran and runs: the server's task list follows it
+        await ws.send(protocol.encode("jobs", run=self.run_id, jobs=self.jobs.snapshot()))
         if self.install_state:
             # the last state may have been lost with the old connection
             await ws.send(protocol.encode("install_state", state=self.install_state))
         if not self.started:
             self.started = True
             step("Hardware checks")
-            # a laptop the server has tested before only sends its information;
-            # "Re-run checks" on the server runs the tests again
-            self.start_checks(tests=not reply.get("tested"))
+            # a laptop the server has tested before only reads its information;
+            # with a task list ("tasks" in the welcome) the server sends the
+            # tests itself, otherwise they start here
+            tests = not reply.get("tested")
+            if not (tests and reply.get("tasks")):
+                try:
+                    self.start_checks(tests=tests)
+                except Busy as exc:
+                    log.info("checks not started: %s", exc)
         await self._pump(ws)
         return "closed"
 
@@ -772,7 +827,12 @@ def _stage_line(stage, detail):
     return f"{label}: {detail}" if detail else label
 
 
-JOB_OF_STAGE = {"collecting": "tests", "stress_test": "tests", "shredding": "wipe", "installing": "install"}
+JOB_OF_STAGE = {"collecting": J.TESTS, "stress_test": J.TESTS, "shredding": J.WIPE, "installing": J.INSTALL}
+
+
+def _origin(job_id):
+    """Who started a job with this id: the console or the server."""
+    return "laptop" if str(job_id).startswith("local:") else "server"
 NOT_CONFIGURED_SHORT = "this stick is not set up for a server; the client works only on this laptop"
 NOT_CONFIGURED = (
     "Not set up for a server: this client works only on this laptop.",

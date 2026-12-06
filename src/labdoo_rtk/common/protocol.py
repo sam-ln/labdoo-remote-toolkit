@@ -4,7 +4,8 @@ All messages are JSON objects sent over a WebSocket. Every message has a
 "type" field.
 
 client -> server
-    hello           {serial, hostname, version, token}
+    hello           {serial, hostname, version, token, run}  run: random id of
+                                                    this start of the client
     stage           {stage, detail, progress, eta}  progress of the checks;
                                                     progress 0..1 and eta (seconds
                                                     left, or null) while shredding
@@ -16,9 +17,20 @@ client -> server
                                                     of install_probe)
     install_state   {state}                         checkpoint of the installation;
                                                     the server keeps it for "Resume"
+    job             {job}                           a job (tests, wipe, install,
+                                                    info) started or ended: {id, kind,
+                                                    origin, state, error}, see
+                                                    common/jobs.py; id = the command's
+    jobs            {run, jobs}                     all jobs (running and recently
+                                                    ended), right after the welcome
+    job_output      {id, text}                      messages of a job started on
+                                                    the laptop (server jobs use
+                                                    cmd_output)
 
 server -> client
-    welcome         {version, protocol}
+    welcome         {version, protocol, tested, tasks}  tested: only read the
+                                                    information; tasks: the server
+                                                    sends the tests as a task
 
 Both sides ignore message types and fields they do not know and use
 defaults for missing ones, so different versions keep working together.
@@ -30,7 +42,10 @@ defaults for missing ones, so different versions keep working together.
                              secure_erase (bool, SSDs only)
         action = "shutdown"
         action = "reboot"
-        action = "recheck"   run the hardware checks again
+        action = "recheck"   run the hardware checks and tests (cmd_done
+                             when they end)
+        (recheck, shred and install start a job with the command's id; a
+        laptop that runs another one answers cmd_done with busy=true)
         action = "stop_shred" stop a running shred
         action = "play_sound" chime left, then right (speaker test)
         action = "install_probe" link to the server, free RAM, disks; with

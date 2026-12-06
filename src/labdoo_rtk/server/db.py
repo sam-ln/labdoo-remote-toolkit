@@ -39,6 +39,7 @@ CREATE TABLE IF NOT EXISTS markers (
 CREATE TABLE IF NOT EXISTS tasks (
     id       INTEGER PRIMARY KEY AUTOINCREMENT,
     serial   TEXT NOT NULL,
+    seq      REAL NOT NULL,
     kind     TEXT NOT NULL,
     params   TEXT NOT NULL DEFAULT '{}',
     state    TEXT NOT NULL,
@@ -46,13 +47,14 @@ CREATE TABLE IF NOT EXISTS tasks (
     created  REAL NOT NULL,
     started  REAL,
     finished REAL,
-    cmd_id   TEXT,
+    job      TEXT,
+    run      TEXT,
     error    TEXT,
     reviewed INTEGER NOT NULL DEFAULT 0,
     tries    INTEGER NOT NULL DEFAULT 0,
     log      TEXT NOT NULL DEFAULT ''
 );
-CREATE INDEX IF NOT EXISTS tasks_serial ON tasks(serial, id);
+CREATE INDEX IF NOT EXISTS tasks_serial ON tasks(serial, seq);
 CREATE TABLE IF NOT EXISTS meta (
     key   TEXT PRIMARY KEY,
     value TEXT
@@ -67,11 +69,15 @@ CREATE TABLE IF NOT EXISTS meta (
 # installed: what the installer put on the laptop, JSON ({"os", "image", "content": [...], "finished_at"})
 # install_state: checkpoint of the running or interrupted installation, JSON (kept here to resume)
 # tasks_shutdown: 1 = shut the laptop down when all its tasks are done
+# auto_run: the client run (one start of the client) the automatic tests were planned for
+# jobs_seen: JSON {"run", "n"}: the laptop's own jobs up to number n of that run are listed already
 EXTRA_COLUMNS = (
     "labdoo_id TEXT", "labdoo_status TEXT", "labdoo_model TEXT", "notes TEXT", "manual TEXT", "markers TEXT",
-    "installed TEXT", "install_state TEXT", "tasks_shutdown INTEGER",
+    "installed TEXT", "install_state TEXT", "tasks_shutdown INTEGER", "auto_run TEXT", "jobs_seen TEXT",
 )
-TASK_FIELDS = ("state", "started", "finished", "cmd_id", "error", "reviewed", "tries", "params")
+# tasks (server/tasks.py): seq = order in the list, job = id of the laptop's
+# job (the command id, or "local:N" from the console), run = the client run
+TASK_FIELDS = ("state", "started", "finished", "job", "run", "error", "reviewed", "tries", "params", "seq")
 
 
 def merge(dst, src):
@@ -96,6 +102,9 @@ class Database:
                 self.conn.execute("PRAGMA journal_mode=WAL")
             except sqlite3.DatabaseError:
                 pass
+            task_cols = {r["name"] for r in self.conn.execute("PRAGMA table_info(tasks)")}
+            if task_cols and "job" not in task_cols:
+                self.conn.execute("DROP TABLE tasks")  # a test build's list, before the task list was released
             self.conn.executescript(SCHEMA)
             have = {r["name"] for r in self.conn.execute("PRAGMA table_info(devices)")}
             for col in EXTRA_COLUMNS:
@@ -412,12 +421,24 @@ class Database:
         d["reviewed"] = bool(d.get("reviewed"))
         return d
 
-    def add_task(self, serial, kind, params, state="queued", origin="server", log=""):
+    def add_task(self, serial, kind, params, state="queued", origin="server", log="", job=None, run=None,
+                 first=False):
+        """A new task at the end of the list, or before the planned ones (first)."""
         now = time.time()
         with self.lock:
+            last = self.conn.execute("SELECT MAX(seq) FROM tasks WHERE serial=?", (serial,)).fetchone()[0]
+            seq = (last or 0) + 1
+            if first:
+                low = self.conn.execute("SELECT MIN(seq) FROM tasks WHERE serial=? AND state='queued'",
+                                        (serial,)).fetchone()[0]
+                if low is not None:  # between the planned ones and those before them
+                    high = self.conn.execute("SELECT MAX(seq) FROM tasks WHERE serial=? AND seq<?", (serial, low)).fetchone()[0]
+                    seq = (high + low) / 2 if high is not None else low - 1
             cur = self.conn.execute(
-                "INSERT INTO tasks(serial, kind, params, state, origin, created, started, log) VALUES(?,?,?,?,?,?,?,?)",
-                (serial, kind, json.dumps(params or {}), state, origin, now, now if state == "running" else None, log),
+                "INSERT INTO tasks(serial, seq, kind, params, state, origin, created, started, job, run, log)"
+                " VALUES(?,?,?,?,?,?,?,?,?,?,?)",
+                (serial, seq, kind, json.dumps(params or {}), state, origin, now, now if state == "running" else None,
+                 job, run, log),
             )
             self.conn.commit()
             return cur.lastrowid
@@ -447,14 +468,19 @@ class Database:
     def tasks(self, serial):
         """The laptop's tasks, oldest first (the planned ones in the order they run)."""
         with self.lock:
-            rows = self.conn.execute("SELECT * FROM tasks WHERE serial=? ORDER BY id", (serial,)).fetchall()
+            rows = self.conn.execute("SELECT * FROM tasks WHERE serial=? ORDER BY seq, id", (serial,)).fetchall()
         return [self._task(r) for r in rows]
 
-    def task_by_cmd(self, cmd_id):
-        if not cmd_id:
-            return None
+    def tasks_by_job(self, serial, job):
+        """Tasks of the laptop with this job id, oldest first."""
         with self.lock:
-            return self._task(self.conn.execute("SELECT * FROM tasks WHERE cmd_id=?", (cmd_id,)).fetchone())
+            rows = self.conn.execute("SELECT * FROM tasks WHERE serial=? AND job=? ORDER BY id", (serial, job)).fetchall()
+        return [self._task(r) for r in rows]
+
+    def tasks_in_state(self, state):
+        with self.lock:
+            rows = self.conn.execute("SELECT * FROM tasks WHERE state=? ORDER BY id", (state,)).fetchall()
+        return [self._task(r) for r in rows]
 
     def delete_task(self, task_id):
         with self.lock:
@@ -468,7 +494,7 @@ class Database:
             rows = self.conn.execute("SELECT serial, kind, state, reviewed FROM tasks").fetchall()
         for r in rows:
             o = out.setdefault(r["serial"], {"running": [], "queued": 0, "review": 0})
-            if r["state"] == "running":
+            if r["state"] in ("running", "lost"):
                 o["running"].append(r["kind"])
             elif r["state"] == "queued":
                 o["queued"] += 1
@@ -479,4 +505,24 @@ class Database:
     def set_tasks_shutdown(self, serial, on):
         with self.lock:
             self.conn.execute("UPDATE devices SET tasks_shutdown=? WHERE serial=?", (1 if on else 0, serial))
+            self.conn.commit()
+
+    def set_auto_run(self, serial, run):
+        with self.lock:
+            self.conn.execute("UPDATE devices SET auto_run=? WHERE serial=?", (run, serial))
+            self.conn.commit()
+
+    def jobs_seen(self, serial):
+        """(run, n): the laptop's own jobs listed so far."""
+        with self.lock:
+            row = self.conn.execute("SELECT jobs_seen FROM devices WHERE serial=?", (serial,)).fetchone()
+        try:
+            v = json.loads(row["jobs_seen"]) if row and row["jobs_seen"] else {}
+            return v.get("run"), int(v.get("n") or 0)
+        except (ValueError, TypeError, AttributeError):
+            return None, 0
+
+    def set_jobs_seen(self, serial, run, n):
+        with self.lock:
+            self.conn.execute("UPDATE devices SET jobs_seen=? WHERE serial=?", (json.dumps({"run": run, "n": n}), serial))
             self.conn.commit()

@@ -112,23 +112,23 @@ def test_wipe_disk_stopped(tmp_path):
 
 
 def test_stop_without_wipe_is_refused():
+    import threading
+
+    from labdoo_rtk.client.jobs import Jobs
     from labdoo_rtk.client.main import Client
 
     c = Client.__new__(Client)
-    import threading
-
-    c.busy = threading.Lock()
+    c.jobs = Jobs()
     c.shred_stop = threading.Event()
-    c.job = None
     sent = []
     c.send = lambda t, **f: sent.append((t, f))
     c._cmd_stop_shred({"id": "1"})
     assert sent[-1][1]["error"] == "no wipe running" and not c.shred_stop.is_set()
-    c.busy.acquire()
-    c.job = "install"  # an installation is not a wipe
+    c.jobs.start("i", "install")  # an installation is not a wipe
     c._cmd_stop_shred({"id": "2"})
     assert sent[-1][1]["error"] == "no wipe running" and not c.shred_stop.is_set()
-    c.job = "wipe"
+    c.jobs.end("i", "stopped")
+    c.jobs.start("w", "wipe")
     c._cmd_stop_shred({"id": "2"})
     assert c.shred_stop.is_set() and sent[-1][1]["error"] is None
 

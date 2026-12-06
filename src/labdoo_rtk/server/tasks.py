@@ -1,38 +1,52 @@
 """Tasks per laptop: tests, wipe, installation, one after the other.
 
-The server keeps the list (table tasks). A planned task ("queued") is sent
-to the laptop when nothing runs there: no task, no wipe, installation or
-tests started on the laptop itself. Tests that start on their own (after
-connecting) or from the laptop's console show up as running tasks too, so
-the list always says what the laptop does.
+A task is the server's record of a job (common/jobs.py). The server plans
+tasks; when nothing runs on the laptop it sends the next one as a command
+and the task follows the job from then on: the laptop reports each job's
+start and end (`job`) and, after connecting, all its jobs (`jobs`). Jobs
+started on the laptop (console) become tasks when the server hears of them.
 
-States: queued -> running -> done | failed | stopped. A failed task stops
-the list until the user has looked at it ("Continue", "Retry" or removing
-it). A task the user stopped does not.
+States
+    queued   planned, waits for its turn
+    running  sent to the laptop and not ended
+    lost     running when the connection ended (or the server closed); the
+             laptop's list of jobs after it connects again says how it went
+    done | failed | stopped
+
+Rules
+    - tasks only for connected laptops; one installation and one test run
+      at a time (planned or running)
+    - a task starts when the laptop runs no job and no task of it runs
+    - a failed task holds the laptop's list until the user has looked at it
+      (proceed, add again or remove); a stopped one does not
+    - "shut down when all tasks are done": after a task ended well and
+      nothing is planned, running or waiting for review
+    - untested laptops get a tests task once per start of the client
+      (setting "Automatically test untested laptops"), before the others
 
 Events from the backend (any thread) go through event(); a worker thread
-handles them in order. The GUI calls add/remove/clear/... directly. One
-lock keeps the list consistent.
+handles them in order. The GUI calls add/remove/... directly. One lock
+keeps the list consistent; commands are sent while holding it, so a job
+report never finds its task half updated.
 """
 
 import logging
 import queue
 import threading
 import time
+import uuid
 
 from ..common import fmt
+from ..common import jobs as J
 
 log = logging.getLogger(__name__)
 
-KINDS = ("tests", "shred", "install")
-ACTION = {"tests": "recheck", "shred": "shred", "install": "install"}
-JOB_STAGES = {"shredding": "shred", "installing": "install", "collecting": "tests", "stress_test": "tests"}
-END_STAGES = {"shred_done": "shred", "install_done": "install", "done": "tests"}
-OPEN = ("queued", "running")
-LOST = ("connection lost", "the server was closed while it ran")
-RETRY_SECONDS = 3
-CONNECT_DELAY = 2
-MAX_TRIES = 20
+QUEUED, RUNNING, LOST = "queued", "running", "lost"
+DONE, FAILED, STOPPED = J.DONE, J.FAILED, J.STOPPED
+STATES = (QUEUED, RUNNING, LOST, DONE, FAILED, STOPPED)
+OPEN = (QUEUED, RUNNING, LOST)  # not ended
+ACTIVE = (RUNNING, LOST)  # sent to the laptop, not ended
+MAX_BUSY = 5  # answers "already running" before the task fails
 
 
 class TaskRefused(Exception):
@@ -50,12 +64,12 @@ class TaskQueue:
         self.notify = notify or (lambda kind, serial, payload: None)
         self.lock = threading.RLock()
         self.events = queue.Queue()
-        self.reading = set()  # laptops that only read their information after connecting (no tests)
-        self.last_step = {}  # serial -> last installer step written to the log
         self.worker = None
-        self.connect_delay = CONNECT_DELAY
-        self.retry_delay = RETRY_SECONDS
-        self._interrupted_at_start()
+        self.synced = set()  # connected laptops whose list of jobs has arrived
+        self.runs = {}  # serial -> run id of the connected client (None: client without job reports)
+        self.auto_tests = {}  # serial -> plan tests when the list of jobs arrives
+        self.ended_unsynced = set()  # laptops with a task done while their list of jobs is read
+        self._lost_at_start()
 
     # ------------------------------------------------------------ worker
 
@@ -72,59 +86,64 @@ class TaskQueue:
                 log.exception("task event %s for %s failed", kind, serial)
 
     def event(self, kind, serial, payload=None):
-        """From the backend: online, offline, stage, cmd_output, cmd_done."""
+        """From the backend: online, offline, jobs, job, output, cmd_done."""
         if self.worker is None:
             self.handle(kind, serial, payload or {})  # no worker (tests): at once
         else:
             self.events.put((kind, serial, payload or {}))
 
-    def _interrupted_at_start(self):
-        """Tasks that ran while the server was closed: their end is unknown."""
-        with self.db.lock:
-            rows = self.db.conn.execute("SELECT id FROM tasks WHERE state='running'").fetchall()
-        for r in rows:
-            self.db.append_task_log(r["id"], f"{_stamp()} the server was closed while this ran\n")
-            self.db.update_task(r["id"], state="failed", finished=time.time(), error="the server was closed while it ran")
+    def _lost_at_start(self):
+        """Tasks that ran when the server closed: the laptop tells how they
+        went when it connects again."""
+        for t in self.db.tasks_in_state(RUNNING):
+            self.db.update_task(t["id"], state=LOST)
+            self._log(t, "the server was closed while this ran")
 
     # ------------------------------------------------------------ reading
 
     def tasks(self, serial):
         return self.db.tasks(serial)
 
+    def _of(self, serial, states, kind=None):
+        return [t for t in self.db.tasks(serial) if t["state"] in states and (kind is None or t["kind"] == kind)]
+
     def running(self, serial, kind=None):
-        return [t for t in self.db.tasks(serial) if t["state"] == "running" and (kind is None or t["kind"] == kind)]
+        return self._of(serial, (RUNNING,), kind)
 
     def planned(self, serial, kind=None):
-        return [t for t in self.db.tasks(serial) if t["state"] in OPEN and (kind is None or t["kind"] == kind)]
+        """Tasks not ended yet: planned, running or lost."""
+        return self._of(serial, OPEN, kind)
 
     def needs_review(self, serial):
         """The failed task that holds the list, or None."""
-        return next((t for t in self.db.tasks(serial) if t["state"] == "failed" and not t["reviewed"]), None)
+        return next((t for t in self.db.tasks(serial) if t["state"] == FAILED and not t["reviewed"]), None)
 
-    def testing(self, serial):
-        """The laptop's checks run (also next to a wipe or installation)."""
-        return serial in getattr(self.backend, "testing", set()) or self.backend.stages.get(serial) in ("collecting", "stress_test")
+    def doing(self, serial, kind):
+        """The laptop runs a job of this kind (task or not)."""
+        return self.backend.doing(serial, kind)
 
     def laptop_busy(self, serial):
-        """Something runs on the laptop, task or not."""
-        stage = self.backend.stages.get(serial)
-        return stage in ("shredding", "installing") or self.testing(serial) or bool(self.running(serial))
+        """Something runs on the laptop, or a task of it has not ended there."""
+        return bool(self.backend.running_jobs(serial)) or bool(self._of(serial, ACTIVE))
 
     def busy(self, serial):
         """A new task would wait: something runs, is planned or waits for review."""
         return self.laptop_busy(serial) or bool(self.planned(serial)) or self.needs_review(serial) is not None
 
+    def shutdown_planned(self, serial):
+        return bool((self.db.get(serial) or {}).get("tasks_shutdown"))
+
     # ------------------------------------------------------------ the user's changes
 
     def check_add(self, serial, kind):
         """Raise TaskRefused when this task may not be added."""
-        if kind not in KINDS:
+        if kind not in J.KINDS:
             raise TaskRefused(f"unknown task {kind}")
         if not self.backend.is_online(serial):
             raise TaskRefused("offline")
-        if kind == "install" and (self.planned(serial, "install") or self.backend.stages.get(serial) == "installing"):
+        if kind == J.INSTALL and (self.planned(serial, J.INSTALL) or self.doing(serial, J.INSTALL)):
             raise TaskRefused("an installation is already planned or running")
-        if kind == "tests" and (self.planned(serial, "tests") or self.testing(serial)):
+        if kind == J.TESTS and (self.planned(serial, J.TESTS) or self.doing(serial, J.TESTS)):
             raise TaskRefused("tests are already planned or running")
 
     def add(self, serial, kind, params=None):
@@ -140,12 +159,28 @@ class TaskQueue:
             self.pump(serial)
             return tid
 
+    def add_again(self, task_id, params=None):
+        """Plan an ended task once more (params: other settings, e.g. to
+        resume an installation). A failed task it replaces counts as looked
+        at. Returns the new task's id."""
+        with self.lock:
+            t = self.db.task(task_id)
+            if t is None:
+                raise TaskRefused("the task is gone")
+            if t["state"] in OPEN:
+                raise TaskRefused("the task has not ended")
+            if t["state"] == FAILED and not t["reviewed"]:
+                self.check_add(t["serial"], t["kind"])  # before it counts as looked at
+                self.db.update_task(task_id, reviewed=True)
+                self._log(t, "added again")
+            return self.add(t["serial"], t["kind"], params if params is not None else t["params"])
+
     def remove(self, task_id):
         with self.lock:
             t = self.db.task(task_id)
             if t is None:
                 return
-            if t["state"] == "running":
+            if t["state"] == RUNNING:
                 raise TaskRefused("a running task cannot be removed; stop it first")
             self.db.delete_task(task_id)
             self._changed(t["serial"])
@@ -155,7 +190,7 @@ class TaskQueue:
         """Remove all but the running tasks."""
         with self.lock:
             for t in self.db.tasks(serial):
-                if t["state"] != "running":
+                if t["state"] != RUNNING:
                     self.db.delete_task(t["id"])
             self._changed(serial)
             self.pump(serial)
@@ -164,10 +199,10 @@ class TaskQueue:
         """The user has looked at a failed task: go on with the next ones."""
         with self.lock:
             t = self.db.task(task_id)
-            if t is None or t["state"] != "failed":
+            if t is None or t["state"] != FAILED or t["reviewed"]:
                 return
             self.db.update_task(task_id, reviewed=True)
-            self.db.append_task_log(task_id, f"{_stamp()} reviewed, going on with the next tasks\n")
+            self._log(t, "looked at, going on with the next tasks")
             self._changed(t["serial"])
             self.pump(t["serial"])
 
@@ -176,180 +211,216 @@ class TaskQueue:
             self.db.set_tasks_shutdown(serial, on)
             self._changed(serial)
 
-    def shutdown_planned(self, serial):
-        return bool((self.db.get(serial) or {}).get("tasks_shutdown"))
-
     # ------------------------------------------------------------ running
 
     def pump(self, serial):
-        """Start the next planned task if the laptop is free."""
+        """Send the next planned task if the laptop is free."""
         with self.lock:
-            if not self.backend.is_online(serial) or self.laptop_busy(serial) or self.needs_review(serial):
+            if serial not in self.synced or not self.backend.is_online(serial):
                 return
-            nxt = next((t for t in self.db.tasks(serial) if t["state"] == "queued"), None)
+            if self.laptop_busy(serial) or self.needs_review(serial):
+                return
+            nxt = next((t for t in self.db.tasks(serial) if t["state"] == QUEUED), None)
             if nxt is None:
                 return
-            params = dict(nxt["params"], shutdown=False)  # the list switches off at the end, see _finish
-            if nxt["kind"] == "tests":
-                params = {}
-                self.reading.discard(serial)  # real tests from now on
-            cid = self.backend.send_command(serial, ACTION[nxt["kind"]], **params)
-            if cid is None:
-                return  # offline now; it starts when the laptop is back
-            self.db.update_task(nxt["id"], state="running", started=time.time(), cmd_id=cid, error=None,
-                                tries=nxt["tries"] + 1)
-            self.db.append_task_log(nxt["id"], f"{_stamp()} started\n")
+            # the list switches off at its end, not the job (see _maybe_shutdown)
+            params = dict(nxt["params"], shutdown=False) if nxt["kind"] != J.TESTS else {}
+            # recorded before it is sent: the laptop may start it at once
+            cid = uuid.uuid4().hex[:12]
+            self.db.update_task(nxt["id"], state=RUNNING, started=time.time(), finished=None, job=cid,
+                                run=self.runs.get(serial), error=None)
+            if self.backend.send_command(serial, J.ACTION[nxt["kind"]], command_id=cid, **params) is None:
+                # offline now; it starts when the laptop is back
+                self.db.update_task(nxt["id"], state=QUEUED, started=None, job=None, run=None)
+                return
+            self._log(nxt, "started")
             self._changed(serial)
 
     def _finish(self, t, state, error=None):
+        if state == DONE:
+            error = None
         self.db.update_task(t["id"], state=state, finished=time.time(), error=error)
-        text = {"done": "done", "stopped": "stopped", "failed": "failed"}[state]
-        self.db.append_task_log(t["id"], f"{_stamp()} {text}{': ' + error if error else ''}\n")
+        self._log(t, state + (f": {error}" if error and error != state else ""))
         serial = t["serial"]
-        self.last_step.pop(serial, None)
         self._changed(serial)
-        if state == "failed":
+        if state == FAILED:
             return  # the list waits for the user
+        if serial not in self.synced:
+            # reading the laptop's list of jobs: decide when all of it is read
+            if state == DONE:
+                self.ended_unsynced.add(serial)
+            return
         self.pump(serial)
-        if state == "done":
+        if state == DONE:
             self._maybe_shutdown(serial)
 
     def _maybe_shutdown(self, serial):
         """Switch off when the list is done and the user asked for it."""
-        if not self.shutdown_planned(serial) or not self.backend.is_online(serial):
+        if serial not in self.synced or not self.shutdown_planned(serial) or not self.backend.is_online(serial):
             return
-        if self.laptop_busy(serial) or self.planned(serial) or self.needs_review(serial):
+        if self.busy(serial):
             return
         self.db.set_tasks_shutdown(serial, False)
         if self.backend.send_command(serial, "shutdown") is not None:
             log.info("%s: all tasks done, shutting down", serial)
         self._changed(serial)
 
-    def _revive(self, serial, kind):
-        """After a lost connection the laptop says it is still at the job:
-        the task that lost the connection runs again (its answer comes
-        with the same command id)."""
-        last = next((t for t in reversed(self.db.tasks(serial)) if t["kind"] == kind), None)
-        if last is None or last["state"] != "failed" or last["reviewed"] or last["error"] not in LOST:
-            return None
-        self.db.update_task(last["id"], state="running", finished=None, error=None)
-        self.db.append_task_log(last["id"], f"{_stamp()} connected again, the laptop is still at it\n")
-        self._changed(serial)
-        return self.db.task(last["id"])
-
-    def _laptop_task(self, serial, kind):
-        """A job started on the laptop itself (console, automatic tests)."""
-        origin = "auto" if kind == "tests" else "laptop"
-        tid = self.db.add_task(serial, kind, {}, state="running", origin=origin, log=f"{_stamp()} started on the laptop\n")
-        self._changed(serial)
-        return self.db.task(tid)
+    def _plan_auto_tests(self, serial, run):
+        """Untested laptop: tests first, once per start of the client."""
+        if not run or (self.db.get(serial) or {}).get("auto_run") == run:
+            return
+        self.db.set_auto_run(serial, run)
+        if self.planned(serial, J.TESTS) or self.doing(serial, J.TESTS):
+            return
+        self.db.add_task(serial, J.TESTS, {}, origin="auto", first=True,
+                         log=f"{_stamp()} planned: the laptop has not been tested\n")
 
     # ------------------------------------------------------------ events
 
     def handle(self, kind, serial, payload):
         with self.lock:
             if kind == "online":
-                self.reading.discard(serial)
-                if not payload.get("tests"):
-                    self.reading.add(serial)  # after starting it reads its information only
-                # the laptop says what it does right after connecting (tests
-                # starting by themselves show up as a task): wait for that
-                if self.connect_delay:
-                    timer = threading.Timer(self.connect_delay, lambda: self.event("retry", serial))
-                    timer.daemon = True
-                    timer.start()
-                else:
+                self.runs[serial] = payload.get("run")
+                self.auto_tests[serial] = bool(payload.get("auto_tests"))
+                self.synced.discard(serial)
+                if not payload.get("run"):
+                    # a client without job reports: its tasks end with the command's answer
+                    self.synced.add(serial)
                     self.pump(serial)
             elif kind == "offline":
-                self.reading.discard(serial)
+                self.synced.discard(serial)
+                self.ended_unsynced.discard(serial)
+                self.runs.pop(serial, None)
                 for t in self.running(serial):
-                    self._finish(t, "failed", LOST[0])
-            elif kind == "stage":
-                self._stage(serial, payload)
-            elif kind == "cmd_output":
-                t = self.db.task_by_cmd(payload.get("id"))
-                if t is not None:
-                    self.db.append_task_log(t["id"], payload.get("text") or "")
+                    self.db.update_task(t["id"], state=LOST)
+                    self._log(t, "connection lost")
+                    self._changed(serial)
+            elif kind == "jobs":
+                self._jobs(serial, payload)
+            elif kind == "job":
+                job = J.valid(payload.get("job"))
+                if job is not None:
+                    self._job(serial, job)
+                    self.pump(serial)
+            elif kind == "output":
+                t = self._task_of(serial, payload.get("id"))
+                if t is not None and payload.get("text"):
+                    self.db.append_task_log(t["id"], payload["text"])
             elif kind == "cmd_done":
                 self._cmd_done(serial, payload)
-            elif kind == "retry":
-                self.pump(serial)
 
-    def _stage(self, serial, payload):
-        stage = payload.get("stage")
-        detail = payload.get("detail") or ""
-        job = JOB_STAGES.get(stage)
-        if job == "tests" and serial in self.reading and not self.running(serial, "tests"):
-            return
-        if job:
-            running = self.running(serial, job)
-            t = running[0] if running else (self._revive(serial, job) or self._laptop_task(serial, job))
-            if job == "install":
-                step = (payload.get("install") or {}).get("step")
-                if step and step != self.last_step.get(serial):
-                    self.last_step[serial] = step
-                    self.db.append_task_log(t["id"], f"{_stamp()} {step}\n")
-            elif job == "tests":
-                self.db.append_task_log(t["id"], f"{_stamp()} {stage.replace('_', ' ')}{': ' + detail if detail else ''}\n")
-            return
-        end = END_STAGES.get(stage)
-        if end == "tests" and serial in self.reading:
-            self.reading.discard(serial)
-            if not self.running(serial, "tests"):
-                self.pump(serial)
-                return
-        if end:
-            for t in self.running(serial, end):
-                if t["kind"] == "tests" or not t["cmd_id"] or t["origin"] != "server":
-                    # tests end with their stage; a job from the laptop has no command here
-                    state, error = _result(end, detail)
-                    self.db.append_task_log(t["id"], f"{_stamp()} {detail}\n" if detail and state == "done" else "")
-                    self._finish(t, state, error)
-            self.pump(serial)
+    def _task_of(self, serial, job_id, run=None):
+        """The task of a job. Ids from the console repeat after the client
+        restarted, so the run must match."""
+        if not job_id:
+            return None
+        run = run or self.runs.get(serial)
+        for t in reversed(self.db.tasks_by_job(serial, str(job_id))):
+            if not t.get("run") or not run or t["run"] == run:
+                return t
+        return None
+
+    def _jobs(self, serial, payload):
+        """The laptop's jobs after connecting: tasks that were running learn
+        how they went, jobs started on the laptop become tasks."""
+        run = payload.get("run") or self.runs.get(serial)
+        jobs = [j for j in (J.valid(x) for x in payload.get("jobs") or []) if j]
+        by_id = {j["id"]: j for j in jobs}
+        for t in self._of(serial, ACTIVE):
+            same_run = not t.get("run") or t["run"] == run
+            job = by_id.get(t["job"]) if same_run else None
+            if job is None:
+                self._finish(t, FAILED, "the laptop does not know this task" if same_run
+                             else "the laptop was restarted while it ran")
+            elif job["state"] == J.RUNNING:
+                if t["state"] == LOST:
+                    self.db.update_task(t["id"], state=RUNNING)
+                    self._log(t, "connected again, the laptop is still at it")
+                    self._changed(serial)
+            else:
+                self._log(t, "connected again")
+                self._finish(t, job["state"], job["error"])
+        for job in sorted(jobs, key=_number):  # in start order: see _new_laptop_job
+            self._job(serial, job, run)
+        if self.auto_tests.get(serial):
+            self._plan_auto_tests(serial, run)
+        self.synced.add(serial)
+        self._changed(serial)
+        self.pump(serial)
+        if serial in self.ended_unsynced:
+            self.ended_unsynced.discard(serial)
+            self._maybe_shutdown(serial)
+
+    def _job(self, serial, job, run=None):
+        """A job started or ended on the laptop."""
+        t = self._task_of(serial, job["id"], run)
+        if t is None:
+            if job["kind"] not in J.KINDS or job["origin"] == "server":
+                return  # the information read, or a task the user removed
+            if not self._new_laptop_job(serial, job["id"], run or self.runs.get(serial)):
+                return  # listed before and removed by the user since
+            # started on the laptop (console) or by itself: a task for the list
+            self.db.add_task(serial, job["kind"], {}, state=RUNNING, origin=job["origin"], job=job["id"],
+                             run=run or self.runs.get(serial), log=f"{_stamp()} started on the laptop\n")
+            t = self._task_of(serial, job["id"], run)
+            self._changed(serial)
+        if job["state"] == J.RUNNING:
+            if t["state"] == LOST:
+                self.db.update_task(t["id"], state=RUNNING)
+                self._changed(serial)
+        elif t["state"] in ACTIVE:
+            self._finish(t, job["state"], job["error"])
+
+    def _new_laptop_job(self, serial, job_id, run):
+        """True the first time the server hears of this job of the laptop.
+        The laptop numbers its own jobs ("local:N"); after reconnecting it
+        sends the ended ones again, also those the user removed from the list."""
+        n = _number({"id": job_id})
+        if not n:
+            return True
+        seen_run, seen_n = self.db.jobs_seen(serial)
+        if run and seen_run == run and n <= seen_n:
+            return False
+        if run:
+            self.db.set_jobs_seen(serial, run, n if seen_run != run else max(n, seen_n))
+        return True
 
     def _cmd_done(self, serial, payload):
-        t = self.db.task_by_cmd(payload.get("id"))
-        if t is None or t["state"] != "running":
-            return
-        rc, error = payload.get("rc"), payload.get("error")
-        if error and "already running" in error:
-            if t["kind"] == "tests":
-                return  # they run; their stage ends the task
-            # the laptop has not let go of the last job yet: try again shortly
-            if t["tries"] < MAX_TRIES:
-                self.db.update_task(t["id"], state="queued", cmd_id=None)
-                self.db.append_task_log(t["id"], f"{_stamp()} the laptop is still busy, trying again\n")
+        t = self._task_of(serial, payload.get("id"))
+        if t is None or t["state"] != RUNNING:
+            return  # the job's report ended it already
+        error, rc = payload.get("error"), payload.get("rc")
+        if payload.get("busy"):
+            # a job the server has not heard of yet holds the laptop: the
+            # task waits; the end of that job sends it again
+            n = int(t.get("tries") or 0) + 1
+            if n < MAX_BUSY:
+                self.db.update_task(t["id"], state=QUEUED, job=None, run=None, started=None, tries=n)
+                self._log(t, f"the laptop is busy: {error}")
                 self._changed(serial)
-                timer = threading.Timer(self.retry_delay, lambda: self.event("retry", serial))
-                timer.daemon = True
-                timer.start()
                 return
-        if t["kind"] == "tests":
-            if rc == 0 and not error:
-                return  # started; ends with the stage "done"
-            self._finish(t, "failed", error or f"exit code {rc}")
-            return
+        # no job report (the command failed before the job started, or a
+        # client without job reports): the answer ends the task
         if rc == 0 and not error:
-            self._finish(t, "done")
+            self._finish(t, DONE)
         elif error == "stopped":
-            self._finish(t, "stopped")
+            self._finish(t, STOPPED, error)
         else:
-            self._finish(t, "failed", error or f"exit code {rc}")
+            self._finish(t, FAILED, error or f"exit code {rc}")
+
+    def _log(self, t, text):
+        self.db.append_task_log(t["id"], f"{_stamp()} {text}\n")
 
     def _changed(self, serial):
         self.notify("tasks", serial, {})
 
 
-def _result(kind, detail):
-    """(state, error) from the stage text that ends a job."""
-    d = (detail or "").lower()
-    if "stopped" in d:
-        return "stopped", None
-    if kind == "tests":
-        return ("failed", detail) if d.startswith("checks aborted") else ("done", None)
-    if kind == "shred":
-        return ("done", None) if d.startswith("all drives wiped") else ("failed", detail or "wipe failed")
-    return ("failed", detail) if d.startswith("failed") else ("done", None)
+def _number(job):
+    """The number in a job id from the laptop ("local:7" -> 7), else 0."""
+    try:
+        return int(str(job["id"]).rsplit(":", 1)[1])
+    except (IndexError, ValueError):
+        return 0
 
 
 def duration(t):
