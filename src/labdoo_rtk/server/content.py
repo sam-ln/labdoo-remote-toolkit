@@ -344,6 +344,8 @@ class Store:
                     parsed = layout.parse_list(f.read())
             except OSError:
                 continue
+            if not parsed["langs"]:
+                continue  # none.txt: Labdoo's installer offers it as "no content"
             langs, missing = layout.resolve_list(parsed, wikis, kiwix)
             name = layout.list_name(fname)
             out.append({
@@ -461,7 +463,8 @@ class Store:
             images.append({"kind": "image", "name": name, "state": state, "size": size, "description": image_description(name),
                            "remote": bool(files)})
         local_l = {x["name"]: x for x in self.local_lists()}
-        for name in sorted(set(cat.get("lists", {})) | set(local_l)):
+        remote_l = {n for n, e in cat.get("lists", {}).items() if layout.parse_list(e.get("text") or "")["langs"]}
+        for name in sorted(remote_l | set(local_l)):
             files, missing = self.remote_list_files(name)
             if files:
                 state = self._state(files)

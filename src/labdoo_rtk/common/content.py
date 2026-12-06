@@ -69,8 +69,9 @@ def parse_list(text):
         langs.append(
             {
                 "lang": lang,
-                "wikis": _block(lines, f"####wikis_{n}"),
-                "kiwix": _block(lines, f"####kiwix_{n}"),
+                # some lists write "/phet_uk_*.zim": the installer's shell joins it to the folder
+                "wikis": [x.lstrip("/") for x in _block(lines, f"####wikis_{n}")],
+                "kiwix": [x.lstrip("/") for x in _block(lines, f"####kiwix_{n}")],
                 "homepages": " ".join(_block(lines, f"####homepages_{n}")),
             }
         )

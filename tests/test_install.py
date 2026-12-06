@@ -122,7 +122,7 @@ en-afristory.tar.gz
 en-books.tar.gz
 
 ####kiwix_1
-wikipedia_en_for_schools_*.zim
+/wikipedia_en_for_schools_*.zim
 
 ####homepages_1
 file:///a|file:///b
@@ -455,3 +455,16 @@ def test_extension_gets_the_installed_system():
     dev = {"serial": "S", "report": copy.deepcopy(SAMPLE),
            "installed": {"os": "Linux Mint 22 MATE", "image": IMAGE, "content": ["EN_DE_250"]}}
     assert firefox.form_values(dev)["os"] == "Linux Mint 22 MATE (EN_DE_250)"
+
+
+def test_empty_none_list_is_not_offered(tmp_path):
+    """Labdoo's FTP server has an empty none.txt: its installer's "no content" choice."""
+    data = make_root(str(tmp_path / "ftp"))
+    data["files"]["wiki-archive/content_list/none.txt"] = b""
+    ftp = FakeFtp(data["files"])
+    s = content.Store(str(tmp_path / "content"), get=ftp.get, opener=ftp.opener)
+    s.check_updates()
+    wait_jobs(s)
+    assert [r["name"] for r in s.overview()[1]] == ["EN_1"]
+    (tmp_path / "ftp" / "wiki-archive" / "content_list" / "none.txt").write_bytes(b"")
+    assert [x["list"] for x in install.scan_root(str(tmp_path / "ftp"))["lists"]] == ["EN_1"]

@@ -1120,6 +1120,8 @@ def scan_root(root):
                 parsed = content.parse_list(f.read())
         except OSError:
             continue
+        if not parsed["langs"]:
+            continue  # none.txt, the "no content" choice of Labdoo's installer
         langs, missing = content.resolve_list(parsed, wikis, kiwix)
         lists.append({"list": content.list_name(fname), "langs": langs, "missing": missing, "info": parsed["info"]})
     return {"root": root, "images": images, "lists": lists}
