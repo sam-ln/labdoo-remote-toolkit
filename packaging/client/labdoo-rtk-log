@@ -1,13 +1,23 @@
 #!/bin/sh
-# Opens a terminal window that follows the Labdoo Remote Toolkit Client log.
-# Started from the desktop session; the client itself runs as a service.
+# Opens a terminal window with the Labdoo Remote Toolkit Client log and an
+# input line for commands (labdoo-rtk-client --console). Started from the
+# desktop session; the client itself runs as a service. Without the console
+# (old client, no terminal) the window only follows the log.
 LOG=/tmp/labdoo-rtk-client.log
 TITLE="Labdoo Remote Toolkit"
+BIN=/opt/labdoo-rtk-client/labdoo-rtk-client
+[ -x "$BIN" ] || BIN=$(command -v labdoo-rtk-client 2>/dev/null)
 
 # only one window, even if several startup files call this
+pgrep -f "labdoo-rtk-client --console" >/dev/null && exit 0
 pgrep -f "tail -n \+1 -F $LOG" >/dev/null && exit 0
 
-CMD="echo 'Labdoo Remote Toolkit Client - log $LOG'; echo; tail -n +1 -F $LOG"
+TAIL="echo 'Labdoo Remote Toolkit Client - log $LOG'; echo; tail -n +1 -F $LOG"
+if [ -n "$BIN" ] && "$BIN" --help 2>/dev/null | grep -q -- --console; then
+    CMD="'$BIN' --console || { $TAIL; }"
+else
+    CMD=$TAIL
+fi
 if command -v lxterminal >/dev/null 2>&1; then
     exec lxterminal --title="$TITLE" --geometry=130x40 -e sh -c "$CMD"
 elif command -v x-terminal-emulator >/dev/null 2>&1; then

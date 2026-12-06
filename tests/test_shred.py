@@ -119,11 +119,16 @@ def test_stop_without_wipe_is_refused():
 
     c.busy = threading.Lock()
     c.shred_stop = threading.Event()
+    c.job = None
     sent = []
     c.send = lambda t, **f: sent.append((t, f))
     c._cmd_stop_shred({"id": "1"})
     assert sent[-1][1]["error"] == "no wipe running" and not c.shred_stop.is_set()
     c.busy.acquire()
+    c.job = "install"  # an installation is not a wipe
+    c._cmd_stop_shred({"id": "2"})
+    assert sent[-1][1]["error"] == "no wipe running" and not c.shred_stop.is_set()
+    c.job = "wipe"
     c._cmd_stop_shred({"id": "2"})
     assert c.shred_stop.is_set() and sent[-1][1]["error"] is None
 

@@ -36,7 +36,7 @@ def run_all(cfg, serial_info, wifi_iface, set_stage, send_report, tests=True, st
     except Stopped:
         if selftests:
             _safe("drive self-test", storage.abort_selftests, selftests)
-        log.info("tests stopped from the server")
+        log.info("tests stopped")
         set_stage("done", "tests stopped")
 
 

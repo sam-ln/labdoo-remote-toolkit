@@ -433,7 +433,7 @@ def abort_selftests(running):
     for e in running:
         if "result" not in e:
             _smartctl(["-X"], e["path"], e.get("device_type"))
-            e.update(result="aborted", text="stopped from the server")
+            e.update(result="aborted", text="stopped")
 
 
 def wait_selftests(running, progress=lambda pct: None, timeout_min=SELFTEST_TIMEOUT_MIN, poll_s=10, sleep=time.sleep,

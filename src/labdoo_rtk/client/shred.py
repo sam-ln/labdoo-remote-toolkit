@@ -81,6 +81,17 @@ def plan(exclude_usb=True):
     return targets
 
 
+def select(targets, only=None):
+    """The planned targets, or only the named ones (sda, /dev/sda)."""
+    if not only:
+        return targets
+    names = {os.path.basename(str(n)) for n in only}
+    unknown = names - {d["name"] for d in targets}
+    if unknown:
+        raise ShredRefused("not a drive to wipe: " + ", ".join(sorted(unknown)))
+    return [d for d in targets if d["name"] in names]
+
+
 def _on_disk(dev, name):
     """True for the disk itself and its partitions (sda, sda1, nvme0n1p2), not sdaa."""
     part = r"(p\d+)?" if name[-1:].isdigit() else r"(\d+)?"
@@ -427,12 +438,13 @@ def wipe_disk(disk, o, emit, progress=lambda f: None, stop=None):
     return result
 
 
-def shred_all(exclude_usb, emit, o=None, on_progress=None, stop=None):
-    """Wipe all target disks in parallel. on_progress(fraction, detail, eta)
-    is called on every change (fraction None while unknown, eta = estimated
-    seconds left or None). Returns the list of results."""
+def shred_all(exclude_usb, emit, o=None, on_progress=None, stop=None, only=None):
+    """Wipe all target disks (or only the named ones) in parallel.
+    on_progress(fraction, detail, eta) is called on every change (fraction
+    None while unknown, eta = estimated seconds left or None). Returns the
+    list of results."""
     o = o or options()
-    targets = plan(exclude_usb)
+    targets = select(plan(exclude_usb), only)
     emit("targets: " + ", ".join(f"{d['name']} ({d['type']}, {d['size']})" for d in targets))
     emit("method: " + describe(o))
     if o["secure_erase"]:

@@ -78,6 +78,24 @@ A window on the laptop shows what it is doing: connecting to the Wi-Fi, finding 
 
 ![Log window on a laptop](laptop.png)
 
+### Commands on the laptop
+
+At the bottom of the window is an input line (`labdoo>`). Commands typed there run on this laptop, also without a server. Tab completes, the line below shows the parameters of the command you type, and missing parameters are asked for. Commands run in the background, so a wipe and the tests can run at the same time. Ctrl+C cancels a question.
+
+| Command | What it does |
+|---|---|
+| `help` | lists the commands; `help shred` explains one |
+| `status` | connection to the server, what runs on the laptop, results |
+| `test` | runs all hardware checks and tests |
+| `shred` | wipes drives: `shred [all\|<drive>...] [random\|zeros] [<passes>] [shutdown\|stay-on] [ssd-erase]` |
+| `stop` | stops the tests, a wipe or an installation: `stop tests`, `stop shred` |
+| `connect` | uses the server at this address: `connect 192.168.1.10` or `connect 192.168.1.10:47810`; `connect auto` finds it on the network again |
+| `open` | opens a program: `connman` (network and Wi-Fi), `files` (zzzFM), `terminal`, `gparted`, `tasks` (htop), `sound`, `browser`, `debuglog` |
+| `shutdown`, `restart` | switch the laptop off or restart it |
+| `exit` | closes the window; the client keeps running (reopen it with `labdoo-rtk-log` in a terminal) |
+
+`shred` alone asks which drives (Enter = all drives that may be wiped, never the boot stick), random data or zeros, how many passes (Labdoo standard: 3), whether to use an SSD's built-in erase, whether to shut down afterwards, and then for a last confirmation. With everything given, for example `shred sda random 3 stay-on`, it starts at once. A wipe started on the laptop shows on the server like any other.
+
 The laptop and the server computer must be in the same network. The laptop finds the server by itself and keeps trying until it does; you can start the laptops before the server. Nothing is written to the laptop's disk or the stick.
 
 ## The server window
