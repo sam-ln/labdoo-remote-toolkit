@@ -104,7 +104,7 @@ def media_result():
 def test_install_dialog_plan_estimate_and_confirm(app, store):
     dlg, calls = make_dialog(store)
     assert calls == [("S1", False, None)]
-    assert dlg.host_edits["S1"].text() == "labdoo-00067212"
+    assert dlg.host_edits["S1"].text() == "labdoo-000067212"
     # the image is preselected on a laptop without an installation
     assert dlg.image.currentText() == IMAGE
     dlg.lst.setCurrentIndex(1)
@@ -119,7 +119,7 @@ def test_install_dialog_plan_estimate_and_confirm(app, store):
     p = dlg.params("S1")
     assert p["disk"] == "sda" and p["source"] == "server" and p["port"] == 47812
     assert p["plan"]["image"]["name"] == IMAGE and p["plan"]["content"]["list"] == "EN_1"
-    assert p["fragment"] == 1024 * 1024 * 1024 and p["hostname"] == "labdoo-00067212"
+    assert p["fragment"] == 1024 * 1024 * 1024 and p["hostname"] == "labdoo-000067212"
     # content only: nothing to confirm
     dlg.image.setCurrentIndex(0)
     assert not dlg.erase.isVisible() and ok.isEnabled()

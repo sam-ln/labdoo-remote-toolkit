@@ -85,7 +85,7 @@ def cpu_rate(report):
     return max(40, min(400, 60 * ghz)) * MB
 
 
-def estimate(plan, disk, report, source, server_link=None, client_link=None, media=None, laptops=1):
+def estimate(plan, disk, report, source, server_link=None, client_link=None, media=None, laptops=1, verify=True):
     """{"seconds", "bottleneck", "lines": [text]} for an install plan."""
     image = plan.get("image") or {}
     compressed = sum(s["size"] for p in image.get("parts", []) for s in p["slices"])
@@ -111,8 +111,8 @@ def estimate(plan, disk, report, source, server_link=None, client_link=None, med
     t_src = (compressed + content_bytes) / src_rate
     t_disk = (written + content_bytes) / d_rate
     t_cpu = written / c_rate
-    # the check reads the written data back once
-    t_check = (written + zim_bytes) / (d_rate * 1.2)
+    # the check reads the written image back once (if chosen); Kiwix files are always checked
+    t_check = ((written if image and verify else 0) + zim_bytes) / (d_rate * 1.2)
     t = max(t_src, t_disk, t_cpu) + t_check + (FIXED_SECONDS if image else 30)
     slowest = max((t_src, src_name), (t_disk, _("the laptop's disk")), (t_cpu, _("the laptop's processor")))
     lines.append(

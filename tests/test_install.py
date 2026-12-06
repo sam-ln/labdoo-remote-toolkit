@@ -787,3 +787,62 @@ def test_install_from_paths_on_two_drives(tmp_path):
         client.scan_paths(str(tmp_path / "b"), None)
     with pytest.raises(ValueError, match="not in a wiki-archive/content_list folder"):
         client.scan_paths(None, str(img / "disk"))
+
+
+def test_progress_counts_each_byte_once_and_stops_at_100():
+    import threading
+
+    from labdoo_rtk.client import install
+
+    plan = {"image": {"name": "IMG", "path": "i", "parts": [
+                {"part": "sda1", "fs": "vfat", "slices": [{"name": "a", "size": 100}]},
+                {"part": "sda2", "fs": "ext4", "slices": [{"name": "b", "size": 300}]}]},
+            "content": {"list": "EN_1", "langs": [{"lang": "EN", "homepages": "", "items": [
+                {"kind": "wiki", "name": "w.tar.gz", "path": "w", "size": 100, "lang": "EN"}]}]}}
+    seen = []
+    inst = install.Installer({"plan": plan}, None, lambda s: None,
+                             lambda d, f, e, i: seen.append((d, f, i)), lambda t: None, threading.Event())
+    assert inst.steps == ["partition", "write", "check", "boot", "system", "content", "permissions"]
+    inst.state["done"] += ["data:sda1"]
+    inst.report("writing sda2", "b", 150, phase="write", step_fraction=0.5)
+    d, f, i = seen[-1]
+    assert i["bytes_done"] == 250 and i["bytes_total"] == 500 and d.startswith("step 2/7 - writing sda2 50 %")
+    inst.state["done"] += ["data:sda2", "verify:sda1"]
+    inst.report("checking sda2", check=150, phase="check", step_fraction=0.5)
+    d, f, i = seen[-1]
+    # transfer 400 of 500, check 100 + 150 of 400
+    assert i["bytes_done"] == 400 and abs(f - 650 / 900) < 1e-9 and i["phase_no"] == 3
+    inst.state["done"] += ["verify:sda2", "content:w"]
+    inst.report("done", phase="permissions")
+    assert seen[-1][1] == 1.0
+
+    # without the check: no check step, all work is the transfer
+    inst = install.Installer({"plan": plan, "verify": False}, None, lambda s: None,
+                             lambda d, f, e, i: seen.append((d, f, i)), lambda t: None, threading.Event())
+    assert "check" not in inst.steps and inst.total_work == 500 and inst.state["options"]["verify"] is False
+
+
+def test_install_step_line():
+    from labdoo_rtk.server import present
+
+    line = present.install_step_line({"step": "checking sda2", "phase_no": 3, "phases": 7, "step_fraction": 0.4})
+    assert line == "Step 3 of 7: Checking partition sda2 - 40 %"
+    assert present.install_step_line({"step": "done", "phase_no": 7, "phases": 7}) == "Finished"
+
+
+def test_hostname_replaces_the_whole_old_name(tmp_path):
+    import threading
+
+    from labdoo_rtk.client import install
+    from labdoo_rtk.server.contentgui import default_hostname
+
+    assert default_hostname("000067209") == "labdoo-000067209"
+    etc = tmp_path / "etc"
+    etc.mkdir()
+    (etc / "hostname").write_text("labdoo-000xxxxx\n")
+    (etc / "hosts").write_text("127.0.0.1 localhost\n127.0.1.1 labdoo-000xxxxx\n")
+    inst = install.Installer({"plan": {"image": None, "content": None}, "hostname": "labdoo-000067209"}, None,
+                             lambda s: None, None, lambda t: None, threading.Event())
+    inst._hostname(str(tmp_path))
+    assert (etc / "hostname").read_text() == "labdoo-000067209\n"
+    assert "127.0.1.1 labdoo-000067209\n" in (etc / "hosts").read_text()

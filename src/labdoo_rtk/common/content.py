@@ -247,9 +247,10 @@ def plan_fragments(plan, fragment):
     return n
 
 
-def zim_ok(path, check=None):
+def zim_ok(path, check=None, progress=None):
     """True/False: a Kiwix file matches the MD5 it carries (the header field
-    checksumPos points to the last 16 bytes). None: not a ZIM file."""
+    checksumPos points to the last 16 bytes). None: not a ZIM file.
+    check(): called between reads (may raise to stop); progress(done, total)."""
     with open(path, "rb") as f:
         head = f.read(80)
         if len(head) < 80 or head[:4] != b"ZIM\x04":
@@ -263,6 +264,8 @@ def zim_ok(path, check=None):
         while left:
             if check:
                 check()
+            if progress:
+                progress(pos - left, pos)
             b = f.read(min(8 << 20, left))
             if not b:
                 return False

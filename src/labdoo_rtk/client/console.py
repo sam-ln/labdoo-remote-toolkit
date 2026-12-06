@@ -40,7 +40,7 @@ COMMANDS = [
     Command("shred", "[all|<drive>...] [random|zeros] [<passes>] [shutdown|stay-on] [ssd-erase]",
             "wipe drives", ("wipe",)),
     Command("install", "[<image folder>|no-image] [<package .txt>|no-package] [to <disk>] [hostname <name>] "
-            "[shutdown|stay-on]", "install a Labdoo image and language package from a drive on this laptop"),
+            "[no-check] [shutdown|stay-on]", "install a Labdoo image and language package from a drive on this laptop"),
     Command("stop", "[tests|shred|install]", "stop running tests, a wipe or an installation"),
     Command("connect", "[<IP>[:<port>]|auto]", "use this server, or find it on the network again (auto)"),
     Command("shutdown", "", "switch the laptop off", ("poweroff",)),
@@ -54,6 +54,7 @@ SHRED_WORDS = {"all": "every drive that may be wiped", "random": "random data (L
                "ssd-erase": "also the SSD's built-in erase", "zero-pass": "a last pass with zeros"}
 INSTALL_WORDS = {"no-image": "only the language package", "no-package": "only the image",
                  "to": "the disk to install on", "hostname": "name of the laptop",
+                 "no-check": "do not read the written image back", "check": "read the written image back (default)",
                  "shutdown": "switch off when done", "stay-on": "stay on when done"}
 STOP_WORDS = {"tests": "the hardware tests", "shred": "the wipe", "install": "the installation"}
 JOB_OF = {"tests": "tests", "shred": "wipe", "wipe": "wipe", "install": "install"}
@@ -203,7 +204,7 @@ def parse_install(tokens, disk_names):
         elif t == "hostname":
             nxt = next(it, None)
             if nxt is None:
-                errors.append("hostname needs a name, e.g. hostname labdoo-00067212")
+                errors.append("hostname needs a name, e.g. hostname labdoo-000067212")
             elif valid_hostname(nxt):
                 o["hostname"] = nxt
             else:
@@ -212,6 +213,10 @@ def parse_install(tokens, disk_names):
             o["shutdown"] = True
         elif t in ("stay-on", "stayon", "no-shutdown"):
             o["shutdown"] = False
+        elif t in ("no-check", "nocheck", "no-verify"):
+            o["verify"] = False
+        elif t in ("check", "verify"):
+            o["verify"] = True
         elif tok.startswith(("/", ".", "~")):
             path = os.path.expanduser(tok)
             if os.path.isdir(path):
@@ -258,9 +263,23 @@ def _job_text(job, act):
         return "testing" + (f": {detail}" if detail else "")
     p = act.get("progress")
     left = fmt.fmt_duration(act.get("eta"))
+    step = install_step(act.get("install")) if job == "install" else ""
     return (("wiping" if job == "wipe" else "installing")
             + (f" {p * 100:.0f} %" if isinstance(p, (int, float)) else "")
+            + (f" ({step})" if step else "")
             + (f", {left} left" if left else ""))
+
+
+def install_step(info):
+    """'step 3/6 checking sda2 40 %' from the installer's progress info."""
+    if not isinstance(info, dict) or not info.get("step") or info.get("step") == "done":
+        return ""
+    text = info["step"]
+    if isinstance(info.get("step_fraction"), (int, float)):
+        text += f" {info['step_fraction'] * 100:.0f} %"
+    if info.get("phase_no") and info.get("phases"):
+        text = f"step {info['phase_no']}/{info['phases']} {text}"
+    return text
 
 
 def server_text(st):
@@ -537,8 +556,9 @@ class Console:
         st = await request({"op": "status"}, timeout=10)
         busy = [j for j in st.get("jobs") or [] if j in ("wipe", "install")]
         if busy:
-            what = "A wipe" if busy[0] == "wipe" else "An installation"
-            if not _yes(await self.ask(f"{what} is running. {verb} anyway? ", ["yes", "no"], "no", "yes or no")):
+            what = ("A wipe is running; it stops and has to be started again." if busy[0] == "wipe"
+                    else "An installation is running; it stops and can be resumed later.")
+            if not _yes(await self.ask(f"{what} {verb} anyway? ", ["yes", "no"], "no", "yes or no")):
                 self.info("cancelled")
                 return
         self.background(verb.lower(), {"op": "run", "action": action})
@@ -721,7 +741,7 @@ class Console:
             asked = True
             while True:
                 answer = await self.ask("Hostname: ", [KEEP_NAME], KEEP_NAME,
-                                        "labdoo- and the last 8 digits of the Labdoo ID; Enter keeps the image's name")
+                                        "labdoo- and the 9-digit Labdoo ID, e.g. labdoo-000067212; Enter keeps the image's name")
                 if valid_hostname(answer):
                     o["hostname"] = answer
                     break
@@ -745,10 +765,10 @@ class Console:
         elif warn:
             self.error(warn.strip())
         params = {"plan": plan, "disk": o["disk"], "hostname": o.get("hostname") or KEEP_NAME,
-                  "shutdown": o["shutdown"], "source": "drive", "media": root}
+                  "shutdown": o["shutdown"], "source": "drive", "media": root, "verify": o.get("verify", True)}
         if roots:
             params["media_roots"] = roots  # the image and the package on different drives
-        self.info(f"installing {what} on {o['disk']}")
+        self.info(f"installing {what} on {o['disk']}" + ("" if o.get("verify", True) or not image else ", without the check"))
         self.background("install", {"op": "run", "action": "install", "params": params})
 
     async def _pick_media(self):

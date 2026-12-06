@@ -82,7 +82,8 @@ class Client:
         self.stage_eta = eta
         kind = JOB_OF_STAGE.get(stage)
         if kind:
-            self.activity[kind] = {"stage": stage, "detail": detail, "progress": progress, "eta": eta}
+            self.activity[kind] = {"stage": stage, "detail": detail, "progress": progress, "eta": eta,
+                                   "install": extra.get("install")}
         if not quiet:
             log.info("%s", _stage_line(stage, detail), extra={"kind": "stage"})
         # eta: estimated seconds left while wiping or installing
@@ -359,13 +360,15 @@ class Client:
             what = " + ".join(x for x in ((plan.get("image") or {}).get("name"), (plan.get("content") or {}).get("list")) if x)
             log.info("installing %s from the %s%s", what, "drive " + source.describe() if kind == "drive" else "server",
                      " (resuming)" if resume else "")
-            shown = [0.0]
+            shown = [0.0, None]
             last = [0.0]
 
             def progress(detail, fraction, eta, info):
                 now = time.monotonic()
-                if now - shown[0] >= 30:
+                # a line when a new step starts, then every 30 s
+                if now - shown[0] >= 30 or info.get("step") != shown[1]:
                     shown[0] = now
+                    shown[1] = info.get("step")
                     left = fmt.fmt_duration(eta)
                     pct = "" if fraction is None else f" {fraction * 100:.0f} %"
                     log.info("install:%s %s%s", pct, detail, f", {left} left" if left else "")

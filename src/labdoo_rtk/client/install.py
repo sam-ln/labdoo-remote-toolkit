@@ -435,14 +435,38 @@ class Installer:
             }
         self.state["finished"] = False
         self.state["error"] = None
+        opts = self.state.setdefault("options", {})
+        if opts.get("verify") is None:
+            opts["verify"] = params.get("verify") is not False
+        self.verify = bool(opts["verify"])
         self.total_bytes = content.plan_bytes(self.plan)
         self.total_frags = content.plan_fragments(self.plan, self.fragment)
-        self.rate = Rate()
+        image = self.plan.get("image") or {}
+        # reading back counts as much work as writing the same part
+        self.check_total = sum(self._part_bytes(p) for p in image.get("parts", [])) if self.verify else 0
+        self.total_work = self.total_bytes + self.check_total
+        self.steps = self._steps()
+        self.rate = Rate()  # transfer: bytes of the plan
+        self.check_rate = Rate()  # reading back: image bytes checked
+        self.last_rate = {}
+        self.phase = None
         self.meta_dir = None
         self.heads = {}
         self.frags = None
 
     # -- progress
+
+    def _steps(self):
+        steps = []
+        if self.plan.get("image"):
+            steps += ["partition", "write"] + (["check"] if self.verify else []) + ["boot", "system"]
+        if self.plan.get("content"):
+            steps.append("content")
+        return steps + ["permissions"]
+
+    @staticmethod
+    def _part_bytes(p):
+        return sum(s["size"] for s in p["slices"])
 
     def save(self):
         self.state["updated"] = time.time()
@@ -457,15 +481,24 @@ class Installer:
         self.save()
 
     def bytes_done(self, current=0):
-        """Bytes of the plan transferred: finished items plus current."""
+        """Bytes of the plan transferred: finished items plus current (the
+        bytes of the item being transferred)."""
         n = 0
         for p in (self.plan.get("image") or {}).get("parts", []):
             if self.done("data:" + p["part"]):
-                n += sum(s["size"] for s in p["slices"])
+                n += self._part_bytes(p)
         for lang in (self.plan.get("content") or {}).get("langs", []):
             for i in lang["items"]:
                 if self.done("content:" + i["path"]):
                     n += i["size"]
+        return n + current
+
+    def checked(self, current=0):
+        """Image bytes read back: checked parts plus current."""
+        if not self.verify:
+            return 0
+        n = sum(self._part_bytes(p) for p in (self.plan.get("image") or {}).get("parts", [])
+                if self.done("verify:" + p["part"]))
         return n + current
 
     def frags_done(self, current_item_frags=0):
@@ -479,32 +512,65 @@ class Installer:
                     n += content.fragments(i["size"], self.fragment)
         return n + current_item_frags
 
-    def report(self, step, item=None, current=0, frag=None, extra=None):
-        """Progress to the server: what is being transferred, fragments, time left."""
-        done = self.bytes_done(current)
-        self.rate.add(done)
-        rate = self.rate.value()
-        left = self.total_bytes - done
-        eta = left / rate if rate and left > 0 else None
+    def _eta(self, xfer, check):
+        """Seconds left: what is still to transfer at the transfer rate, what
+        is still to read back at the reading rate (the transfer rate while
+        that is not known yet: reading is not slower than writing)."""
+        for key, r in (("xfer", self.rate.value()), ("check", self.check_rate.value())):
+            if r:
+                self.last_rate[key] = r
+        xr = self.last_rate.get("xfer")
+        cr = self.last_rate.get("check") or xr
+        left_x = max(0, self.total_bytes - xfer)
+        left_c = max(0, self.check_total - check)
+        if (left_x and not xr) or (left_c and not cr):
+            return None
+        return (left_x / xr if left_x else 0) + (left_c / cr if left_c else 0)
+
+    def report(self, step, item=None, current=0, frag=None, extra=None, phase=None, check=0, step_fraction=None):
+        """Progress to the server. step: what happens ("writing sda2"),
+        phase: which of self.steps; current: bytes of the item being
+        transferred; check: bytes of the part being read back."""
+        if phase:
+            self.phase = phase
+        xfer = min(self.total_bytes, self.bytes_done(current))
+        checked = min(self.check_total, self.checked(check))
+        if self.phase == "check":
+            self.check_rate.add(checked)
+            rate = self.check_rate.value()
+        else:
+            self.rate.add(xfer)
+            rate = self.rate.value()
+        finished = step == "done"
+        eta = 0 if finished else self._eta(xfer, checked)
+        work = self.total_bytes + self.check_total
+        fraction = 1.0 if finished else (min(1.0, (xfer + checked) / work) if work else None)
+        phase_no = self.steps.index(self.phase) + 1 if self.phase in self.steps else None
         info = {
             "step": step,
             "item": item,
+            "phase": self.phase,
+            "phase_no": phase_no,
+            "phases": len(self.steps),
+            "step_fraction": step_fraction,
             "fragment": frag,
             "fragments": self.total_frags,
             "fragments_left": None if frag is None else max(0, self.total_frags - frag + 1),
-            "bytes_done": done,
+            "bytes_done": xfer,
             "bytes_total": self.total_bytes,
             "rate": rate,
         }
         info.update(extra or {})
-        parts = [step]
+        parts = []
+        if phase_no and not finished:
+            parts.append(f"step {phase_no}/{len(self.steps)}")
+        parts.append(step + (f" {step_fraction * 100:.0f} %" if step_fraction is not None else ""))
         if item:
             parts.append(item)
         if frag is not None:
             parts.append(f"fragment {frag}/{self.total_frags}")
         if rate:
             parts.append(f"{rate / 1e6:.1f} MB/s")
-        fraction = done / self.total_bytes if self.total_bytes else None
         self.on_progress(" - ".join(parts), fraction, eta, info)
 
     def check_stop(self):
@@ -547,28 +613,35 @@ class Installer:
                 raise InstallError("the laptop started in legacy BIOS mode; this image needs UEFI (switch the BIOS to UEFI and start the stick again)")
             if uefi() and not boot["uefi"]:
                 self.out("this image starts only in legacy BIOS mode: switch the BIOS to legacy mode (CSM) after the installation")
+            if not uefi() and boot["uefi"]:
+                self.out("the stick was started in legacy BIOS mode: no UEFI boot entry can be set, the laptop will "
+                         "start the system only in legacy mode (CSM). For UEFI, start the stick in UEFI mode.")
             if not self.done("partition"):
-                self.report("partition table")
+                self.report("partition table", phase="partition")
                 self._partition(disk)
                 self.mark("partition")
             for p in image["parts"]:
                 if not self.done("data:" + p["part"]):
                     self._write_part(disk, p)
-            for p in image["parts"]:
-                if not self.done("verify:" + p["part"]):
-                    self._verify_part(disk, p)
+            if self.verify:
+                for p in image["parts"]:
+                    if not self.done("verify:" + p["part"]):
+                        self._verify_part(disk, p)
+            elif not self.done("verify"):
+                self.out("check of the written data left out")
+                self.mark("verify")
             if not self.done("bootcode"):
-                self.report("boot code")
+                self.report("boot code", phase="boot")
                 self._boot_code(disk)
                 self.mark("bootcode")
             if not self.done("resize"):
-                self.report("resize")
+                self.report("resize", phase="boot")
                 for p in image["parts"]:
                     self._resize(self._part_dev(disk, p))
                 self.mark("resize")
             if not self.done("efi"):
                 if boot["table"] == "gpt" and uefi():
-                    self.report("boot entry")
+                    self.report("boot entry", phase="boot")
                     self._efi(disk)
                 self.mark("efi")
         cont = self.plan.get("content")
@@ -576,7 +649,7 @@ class Installer:
         labdoo = bool(root) and os.path.isdir(os.path.join(root, "home", "labdoo"))
         self.state["os"] = self._os_name(root) if root else None
         if image and root and not self.done("system"):
-            self.report("system")
+            self.report("system", phase="system")
             self._hostname(root)
             self.mark("system")
         if cont:
@@ -592,7 +665,7 @@ class Installer:
                         self._copy_kiwix(root, item)
         if (cont or image) and labdoo:
             if not self.done("permissions"):
-                self.report("permissions")
+                self.report("permissions", phase="permissions")
                 self._permissions(root)
                 self.mark("permissions")
         if image and root and os.path.isdir(os.path.join(root, "etc")) and not self.done("machine-id"):
@@ -601,7 +674,7 @@ class Installer:
         if image and not labdoo:
             self.out("no Labdoo system on the disk: hostname and permissions left as they are" if root else
                      "no Linux system found on the disk: only the image was written")
-        self.report("done")
+        self.report("done", phase="permissions")
 
     # -- disk
 
@@ -850,6 +923,7 @@ class Installer:
                 pc = clonezilla.Raw(write, size=size) if raw else clonezilla.Partclone(write, size=size)
                 st = clonezilla.Stream(pc)
             frag_before = self.frags_done()
+            total = self._part_bytes(p) or 1
             n_before = 0
             for name, start, ssize in self._slices(p):
                 nfr = content.fragments(ssize, self.fragment)
@@ -860,15 +934,15 @@ class Installer:
                         continue
                     a = max(fstart, st.c)
                     frag_no = frag_before + n_before + j + 1
-                    self.report("writing " + p["part"], name, self.bytes_done(st.c), frag_no,
-                                {"part": p["part"], "fs": p["fs"]})
+                    self.report("writing " + p["part"], name, st.c, frag_no,
+                                {"part": p["part"], "fs": p["fs"]}, phase="write", step_fraction=st.c / total)
                     last = [time.monotonic()]
                     for chunk in self.frags.read(self.source, f"{image['path']}/{name}", a - start, fend - start):
                         st.feed(chunk)
                         if time.monotonic() - last[0] > 2:
                             last[0] = time.monotonic()
-                            self.report("writing " + p["part"], name, self.bytes_done(st.c), frag_no,
-                                        {"part": p["part"], "fs": p["fs"]})
+                            self.report("writing " + p["part"], name, st.c, frag_no,
+                                        {"part": p["part"], "fs": p["fs"]}, phase="write", step_fraction=st.c / total)
                         self.check_stop()
                     # on the disk, then the checkpoint
                     os.fsync(fd)
@@ -904,6 +978,9 @@ class Installer:
         crc = 0
         done = 0
         total = sum(n for _f, n in runs) * block_size or 1
+        weight = self._part_bytes(p)
+        self.report("checking " + p["part"], None, phase="check", step_fraction=0.0,
+                    extra={"part": p["part"], "read": 0, "read_total": total})
         last = time.monotonic()
         try:
             drop_cache(fd)  # read from the disk, not from the cache
@@ -920,8 +997,9 @@ class Installer:
                     done += len(b)
                     if time.monotonic() - last > 2:
                         last = time.monotonic()
-                        self.report("checking " + p["part"], None, self.bytes_done(), None,
-                                    {"check": round(done / total, 4)})
+                        self.report("checking " + p["part"], None, check=int(weight * done / total),
+                                    phase="check", step_fraction=done / total,
+                                    extra={"part": p["part"], "read": done, "read_total": total})
                     self.check_stop()
         finally:
             os.close(fd)
@@ -949,6 +1027,9 @@ class Installer:
         if os.path.exists(nvram):
             args += ["-r", nvram]
         sh(args + ["-f", info, disk], self.out, check=False)
+        # what the firmware now has, for the log
+        if which("efibootmgr"):
+            sh(["efibootmgr", "-v"], self.out, check=False)
 
     # -- system
 
@@ -1013,9 +1094,14 @@ class Installer:
                     text = f.read()
             except OSError:
                 continue
-            # sed -i "s/labdoo........./${hostname}/g"
+            # the Labtix installer: sed -i "s/labdoo........./${hostname}/g", which
+            # fits the images' 15-character labdoo-000xxxxx; the whole old name
+            # is replaced here, so a longer one leaves nothing behind
+            new, n = re.subn(r"\blabdoo[-_][0-9A-Za-z]+\b", lambda _m: hostname, text)
+            if not n:
+                new = re.sub(r"labdoo.........", lambda _m: hostname, text)
             with open(path, "w", encoding="utf-8", errors="surrogateescape") as f:
-                f.write(re.sub(r"labdoo.........", lambda _m: hostname, text))
+                f.write(new)
         self.out(f"hostname {hostname}")
 
     def _machine_id(self, root):
@@ -1067,14 +1153,16 @@ class Installer:
         pos = 0
         try:
             for a, b, frag_no in self._item_frags(item, 0):
-                self.report("unpacking", item["name"], self.bytes_done(pos), frag_no, {"lang": item["lang"]})
+                self.report("unpacking", item["name"], pos, frag_no, {"lang": item["lang"]}, phase="content",
+                            step_fraction=pos / (item["size"] or 1))
                 last = time.monotonic()
                 for chunk in self.frags.read(self.source, item["path"], a, b):
                     proc.stdin.write(chunk)
                     pos += len(chunk)
                     if time.monotonic() - last > 2:
                         last = time.monotonic()
-                        self.report("unpacking", item["name"], self.bytes_done(pos), frag_no, {"lang": item["lang"]})
+                        self.report("unpacking", item["name"], pos, frag_no, {"lang": item["lang"]},
+                                    phase="content", step_fraction=pos / (item["size"] or 1))
                     self.check_stop()
             proc.stdin.close()
             rc = proc.wait()
@@ -1130,14 +1218,16 @@ class Installer:
                 os.ftruncate(fd, 0)
             pos = offset
             for a, b, frag_no in self._item_frags(item, offset):
-                self.report("copying", item["name"], self.bytes_done(pos), frag_no, {"lang": item["lang"]})
+                self.report("copying", item["name"], pos, frag_no, {"lang": item["lang"]}, phase="content",
+                            step_fraction=pos / (item["size"] or 1))
                 last = time.monotonic()
                 for chunk in self.frags.read(self.source, item["path"], a, b):
                     os.pwrite(fd, chunk, pos)
                     pos += len(chunk)
                     if time.monotonic() - last > 2:
                         last = time.monotonic()
-                        self.report("copying", item["name"], self.bytes_done(pos), frag_no, {"lang": item["lang"]})
+                        self.report("copying", item["name"], pos, frag_no, {"lang": item["lang"]},
+                                    phase="content", step_fraction=pos / (item["size"] or 1))
                     self.check_stop()
                 os.fsync(fd)
                 self.state["file"] = {"path": item["path"], "offset": pos}
@@ -1146,8 +1236,16 @@ class Installer:
             drop_cache(fd)
         finally:
             os.close(fd)
-        self.report("checking", item["name"], self.bytes_done(item["size"]))
-        ok = content.zim_ok(dest, self.check_stop)
+        self.report("checking", item["name"], item["size"], phase="content", step_fraction=0.0)
+        last = [time.monotonic()]
+
+        def zim_progress(done, total):
+            self.check_stop()
+            if time.monotonic() - last[0] > 2:
+                last[0] = time.monotonic()
+                self.report("checking", item["name"], item["size"], phase="content", step_fraction=done / (total or 1))
+
+        ok = content.zim_ok(dest, progress=zim_progress)
         if ok is False:
             raise InstallError(f"{item['name']}: the copy on the disk is damaged (MD5)")
         self.state["file"] = None

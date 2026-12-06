@@ -44,7 +44,7 @@ def test_completions_and_hints():
     assert "sda" not in [w for w, _t in c.completions("shred sda ")]  # given already
     assert c.hint("zzzfm") == "zzzfm  - opens: file manager"
     assert c.hint("ls -l").startswith("runs ")
-    assert [w for w, _t in c.completions("install no-")] == ["no-image", "no-package"]
+    assert [w for w, _t in c.completions("install no-")] == ["no-image", "no-package", "no-check"]
     assert c.completions("stop t") == [("tests", "the hardware tests")]
     assert c.hint("shred").startswith("shred [all|<drive>...]")
     assert "unknown command" in c.hint("xyz")
@@ -176,7 +176,7 @@ INSTALL_DRIVES = {"disks": [
 
 
 def test_install_from_the_drive_interactive(monkeypatch):
-    f = Fake(monkeypatch, answers=["", "2", "", "labdoo-00067212", "", "yes"])
+    f = Fake(monkeypatch, answers=["", "2", "", "labdoo-000067212", "", "yes"])
     monkeypatch.setitem(DRIVES, "disks", INSTALL_DRIVES["disks"])
     f.run("install")
     assert f.asked == ["Image (number, or none)? ", "Language package (number, or none)? ", "Install on which disk? ",
@@ -185,7 +185,7 @@ def test_install_from_the_drive_interactive(monkeypatch):
     p = f.runs()[0]["params"]
     assert p["disk"] == "sda" and p["media"] == "/m/labdoo" and p["source"] == "drive"  # not sdb: the content is there
     assert p["plan"]["image"]["name"] == "ubuntu-labdoo" and p["plan"]["content"]["list"] == "en_150"
-    assert p["hostname"] == "labdoo-00067212" and p["shutdown"] is False
+    assert p["hostname"] == "labdoo-000067212" and p["shutdown"] is False
 
 
 def test_install_with_paths_asks_nothing(monkeypatch, tmp_path):

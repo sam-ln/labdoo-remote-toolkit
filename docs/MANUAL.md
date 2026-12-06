@@ -91,14 +91,14 @@ The window has a status line at the top (server connection, and what runs: "test
 | `install` | installs a Labdoo image and language package from a drive plugged into the laptop |
 | `stop` | stops the tests, a wipe or an installation: `stop tests`, `stop shred`, `stop install` |
 | `connect` | uses the server at this address: `connect 192.168.1.10` or `connect 192.168.1.10:47810`; `connect auto` finds it on the network again |
-| `shutdown`, `restart` | switch the laptop off or restart it |
+| `shutdown`, `restart` | switch the laptop off or restart it (asks first while a wipe or installation runs) |
 | `exit` | closes the window; the client keeps running (reopen it with `labdoo-rtk-log` in a terminal) |
 
 Program names open the program: `connman` (network and Wi-Fi), `zzzfm` (files), `terminal`, `gparted`, `gsmartcontrol`, `htop`, `sound`, `browser`, `debuglog` (the full client log). Other programs, such as `lsblk`, run with their output in the log.
 
 `shred` alone asks which drives (Enter = all drives that may be wiped, never the boot stick), random data or zeros, how many passes (Labdoo standard: 3), whether to use an SSD's built-in erase, whether to shut down afterwards, and then for a last confirmation. With everything given, for example `shred sda random 3 stay-on`, it starts at once.
 
-`install` alone looks on the drives plugged into the laptop for Labdoo images and language packages (in the folder layout of Labdoo's install disk, or an image folder anywhere) and lets you choose the drive, the image and the language package, then the disk to install on, the hostname and whether to shut down. You can also name everything: `install /media/USB/GENERIC_images/<image> /media/USB/wiki-archive/content_list/<package>.txt to sda hostname labdoo-00067212 stay-on`. Use `no-image` or `no-package` to install only one of them.
+`install` alone looks on the drives plugged into the laptop for Labdoo images and language packages (in the folder layout of Labdoo's install disk, or an image folder anywhere) and lets you choose the drive, the image and the language package, then the disk to install on, the hostname and whether to shut down. You can also name everything: `install /media/USB/GENERIC_images/<image> /media/USB/wiki-archive/content_list/<package>.txt to sda hostname labdoo-000067212 stay-on`. Use `no-image` or `no-package` to install only one of them, `no-check` to leave out reading the image back.
 
 What is started on the laptop shows on the server like anything started there.
 
@@ -218,16 +218,17 @@ Select one or more connected laptops and click **Install content…**.
 ![Install dialog](manual/install-dialog.png)
 
 - **Disk:** the laptop's drive to install on. The USB stick is never offered.
-- **Hostname:** `labdoo-` and the last 8 digits of the Labdoo ID, as Labdoo names its laptops. Without an ID the image keeps its own name.
+- **Hostname:** `labdoo-` and the 9-digit Labdoo ID (`labdoo-000067212`), as Labdoo names its laptops. Without an ID the image keeps its own name.
 - **Source:** *From this computer* streams the files from the server. *From a drive on the laptop* (one laptop at a time) searches the drives plugged into the laptop for Labdoo content and lists what it found; pick the drive.
 - **System / Language package:** only what is downloaded or added by hand (or on the drive). **None** as system adds a language package to a laptop that already has the Labdoo system, so the system can be installed first and content added later.
 - **Fragment size:** the data comes in pieces of this size (default 1024 MB, at least 64 MB). Each piece is held in the laptop's RAM, written to the disk, and then the position is saved. The installation can stop at any point and go on from the last saved piece. The dialog warns when a piece does not fit into the laptop's free RAM.
 - **Estimate:** how long it takes and what limits the speed: the network (cable or Wi-Fi band on both sides, shared when several laptops install at once), the drive on the laptop (USB 2 or 3, hard disk or SSD), or the laptop's own disk (with the speed measured during the wipe, if there was one).
+- **Check the written image (read back)** is on by default: after writing, the image is read back from the disk and compared. Turn it off to save a few minutes.
 - Tick **All data on the selected disk will be erased** to confirm. Not needed when only adding a language package.
 
-The current Labdoo image needs UEFI: the laptop must have started the stick in UEFI mode. Older images for legacy BIOS install in either mode; after the installation, switch the laptop to legacy BIOS (CSM) so it starts. The dialog warns in both cases.
+The current Labdoo image needs UEFI: the laptop must have started the stick in UEFI mode. If the stick was started in legacy BIOS mode, no UEFI boot entry can be set and the dialog warns. Older images for legacy BIOS install in either mode; after the installation, switch the laptop to legacy BIOS (CSM) so it starts. The dialog warns in both cases.
 
-While a laptop installs, the list and its details show what is being written, the fragment and how many are left, the speed and the time left.
+While a laptop installs, the list and its details show the step (for example "Step 3 of 7: Checking partition sda2 - 40 %"), the fragment and how many are left, the speed and the time left. The percentage covers writing, the check and the language package.
 
 ![A laptop installing](manual/installing.png)
 
@@ -235,7 +236,7 @@ What happens on the laptop, in order:
 
 1. The partition table of the image (GPT or MBR) is written, stretched to the size of the disk (Clonezilla's own tools).
 2. Each partition is written from the image. The data is unpacked on the laptop as it arrives; nothing is stored on the stick.
-3. Everything written is read back from the disk and compared with a checksum taken while writing.
+3. Everything written is read back from the disk and compared with a checksum taken while writing (unless turned off).
 4. The boot code of the image is written, the file systems are checked and enlarged to fill their partitions, and the UEFI boot entry is set (only in UEFI mode).
 5. Hostname and a new machine ID are set.
 6. The language package: the learning collections are unpacked to `/home/labdoo/Public/wikis/`, the Kiwix files copied to `/home/labdoo/Public/kiwix/wikis/` and checked, and the Firefox start pages set.
@@ -255,7 +256,7 @@ Afterwards, the Information tab shows the installed system and language packages
 
 - **Re-run checks** runs all hardware checks and tests again, for example after plugging in a charger.
 - **Stop tests** ends tests that are running; the laptop stays untested.
-- **Reboot** / **Shut down** restart or switch off the laptops right away, without asking.
+- **Reboot** / **Shut down** restart or switch off the laptops right away. If one of them is wiping or installing, the server asks first: do it anyway, only the others, or cancel.
 - **Delete record** (or the Del key in the list) removes the laptops from the list (a connected laptop reappears with its next report). The question before it has a **Don't ask again** box; turn it back on in **Settings → Ask before deleting records**.
 - **File → Export…** opens a list of the laptops (the selected ones are preselected, else all). **Export as CSV** saves a table for Excel or LibreOffice; **Export as JSON** saves everything the server knows about them (reports, Labdoo data, markers, notes).
 - **File → Import…** reads such a JSON file, for example from another computer. If some laptops are in the list already, the server asks whether to overwrite their values or keep them.

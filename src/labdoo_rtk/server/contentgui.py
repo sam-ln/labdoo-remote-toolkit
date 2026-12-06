@@ -89,9 +89,9 @@ def job_text(job, pending=0):
 
 
 def default_hostname(labdoo_id):
-    """As Labdoo names its laptops: labdoo- and the last 8 digits of the ID."""
+    """As Labdoo names its laptops: labdoo- and the 9-digit ID (labdoo-000067212)."""
     digits = "".join(c for c in (labdoo_id or "") if c.isdigit())
-    return f"labdoo-{digits[-8:].zfill(8)}" if digits else "labdoo-000xxxxx"
+    return f"labdoo-{digits.zfill(9)}" if digits else "labdoo-000xxxxx"
 
 
 # ---------------------------------------------------------------- content manager
@@ -491,6 +491,12 @@ class InstallDialog(QDialog):
         )
         self.fragment.valueChanged.connect(self.update_info)
         form.addRow(_("Fragment size:"), self.fragment)
+        self.verify = QCheckBox(_("Check the written image (read back)"))
+        self.verify.setChecked(True)
+        self.verify.setToolTip(_("After writing, the image data is read back from the disk and compared. "
+                                 "Finds bad disks and write errors; takes a few minutes more."))
+        self.verify.toggled.connect(self.update_info)
+        form.addRow("", self.verify)
         self.shutdown = QCheckBox(_("Shut down when finished"))
         form.addRow("", self.shutdown)
         lay.addWidget(box)
@@ -701,6 +707,7 @@ class InstallDialog(QDialog):
             "hostname": self.host_edits[serial].text().strip(),
             "fragment": self.fragment.value() * 1024 * 1024,
             "shutdown": self.shutdown.isChecked(),
+            "verify": self.verify.isChecked(),
         }
         m = self.drive()
         if m:
@@ -745,6 +752,9 @@ class InstallDialog(QDialog):
                                          client=cv, server=__version__))
             if img and pr.get("uefi") is False and not (boot or {}).get("bios"):
                 warnings.append(name + _("Started in legacy BIOS mode; the image needs UEFI. Switch the BIOS to UEFI and start the stick again."))
+            if img and pr.get("uefi") is False and boot and boot.get("bios") and boot.get("uefi"):
+                warnings.append(name + _("The stick was started in legacy BIOS mode: no UEFI boot entry can be set, so the "
+                                         "laptop will start the system only in legacy mode (CSM). For UEFI, start the stick in UEFI mode."))
             if img and pr.get("uefi") and boot and boot.get("bios") and not boot.get("uefi"):
                 warnings.append(name + _("The image starts only in legacy BIOS mode: switch the BIOS to legacy mode (CSM) after the installation."))
             free = pr.get("ram_free")
@@ -765,7 +775,7 @@ class InstallDialog(QDialog):
                 media = self.drive() or {}
                 est = estimate.estimate(plan, disk, t.get("report"), "drive" if media else "server",
                                         server_link=self.links.get(t.get("ip")), client_link=pr.get("link"),
-                                        media=media, laptops=laptops)
+                                        media=media, laptops=laptops, verify=self.verify.isChecked())
                 total = fmt.fmt_duration(est["seconds"]) or _("a moment")
                 if len(self.targets) == 1:
                     lines.append("<b>" + _("Time needed: {t}", t=total) + "</b>")

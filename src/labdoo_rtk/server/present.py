@@ -693,16 +693,16 @@ def stage_detail(detail):
     return detail
 
 
-def status_text_with_online(dev, online, progress=None):
+def status_text_with_online(dev, online, progress=None, install=None):
     """Status text for the details and copied text, where no dot shows
     whether the laptop is online."""
-    text = status(dev, online, progress)["text"]
+    text = status(dev, online, progress, install=install)["text"]
     if not online and (dev.get("last_seen") or dev.get("report")):
         text = _("offline") + " - " + text
     return text
 
 
-def status(dev, online, progress=None, eta=None, wipe=True):
+def status(dev, online, progress=None, eta=None, wipe=True, install=None):
     """Values for the status column: text, overall state, shred progress.
     wipe=False: leave the wipe out of the text (the list has its own column)."""
     results = tests(dev, online)
@@ -717,7 +717,10 @@ def status(dev, online, progress=None, eta=None, wipe=True):
         text = _("not connected yet")
     elif installing:
         pct = progress if isinstance(progress, (int, float)) else None
-        text = _("Installing {pct} %", pct=f"{pct * 100:.0f}") if pct is not None else _("Installing")
+        text = _("Installing {pct} %", pct=f"{min(pct, 1.0) * 100:.0f}") if pct is not None else _("Installing")
+        step = install_step_text(install or {})
+        if step:
+            text += " - " + step
         left = fmt.fmt_duration(eta)
         if left:
             text += " - " + _("{t} left", t=left)
@@ -800,6 +803,20 @@ def install_status(dev):
     return ""
 
 
+def install_step_line(info):
+    """'Step 3 of 6: Checking partition sda2 - 40 %' for the details."""
+    info = info or {}
+    text = install_step_text(info)
+    if not text:
+        return ""
+    frac = info.get("step_fraction")
+    if isinstance(frac, (int, float)) and info.get("step") != "done":
+        text += f" - {min(frac, 1.0) * 100:.0f} %"
+    if info.get("phase_no") and info.get("phases") and info.get("step") != "done":
+        text = _("Step {n} of {total}: {step}", n=info["phase_no"], total=info["phases"], step=text)
+    return text
+
+
 def install_step_text(info):
     """What the installer does right now, from its progress message."""
     step = (info or {}).get("step") or ""
@@ -811,6 +828,7 @@ def install_step_text(info):
         "partition table": _("Creating the partition table"),
         "resize": _("Resizing the partitions"),
         "boot entry": _("Setting the boot entry"),
+        "boot code": _("Writing the boot code"),
         "system": _("Setting the hostname"),
         "unpacking": _("Unpacking"),
         "copying": _("Copying"),
@@ -855,10 +873,10 @@ def labdoo_values(dev):
         "progress": None,
         "added": dev.get("first_seen") or 0,
     })
-def summary(dev, online, progress=None, eta=None):
+def summary(dev, online, progress=None, eta=None, install=None):
     """Values for the device list."""
     shred = (dev.get("report") or {}).get("shred")
-    st = status(dev, online, progress, eta, wipe=False)
+    st = status(dev, online, progress, eta, wipe=False, install=install)
     return {
         "online": online,
         "serial": dev["serial"],

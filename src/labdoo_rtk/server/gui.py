@@ -685,7 +685,8 @@ class DeviceModel(QAbstractTableModel):
         self.rows = []
         for d in self.db.all():
             s = present.summary(
-                d, d["serial"] in online, self.backend.progress.get(d["serial"]), getattr(self.backend, "eta", {}).get(d["serial"])
+                d, d["serial"] in online, self.backend.progress.get(d["serial"]), getattr(self.backend, "eta", {}).get(d["serial"]),
+                install=getattr(self.backend, "install", {}).get(d["serial"]),
             )
             s["problems"] = present.problems(d)
             s["markers"] = [i for i in d.get("markers") or [] if i in self.markers]
@@ -1397,26 +1398,34 @@ class DetailPanel(QWidget):
             return
         self.install_box.show()
         info = info or {}
+        finished = info.get("step") == "done"
         if progress is None:
             self.install_bar.setRange(0, 0)
             self.install_bar.setFormat(_("Installing"))
         else:
+            progress = min(1.0, progress)
             self.install_bar.setRange(0, 1000)
             self.install_bar.setValue(int(progress * 1000))
             self.install_bar.setFormat(_("Installing {pct} %", pct=f"{progress * 100:.1f}"))
         lines = []
-        step = present.install_step_text(info) or dev.get("stage_detail") or ""
+        step = present.install_step_line(info) or dev.get("stage_detail") or ""
         lines.append(" - ".join(x for x in (step, info.get("item")) if x))
-        if info.get("fragment") and info.get("fragments"):
+        checking = info.get("phase") == "check"
+        if info.get("fragment") and info.get("fragments") and not checking and not finished:
             lines.append(_("Fragment {n} of {total} - {left} to go", n=info["fragment"], total=info["fragments"],
                            left=info.get("fragments_left", 0)))
         bits = []
-        if info.get("bytes_total"):
-            bits.append(_("{done} of {total}", done=fmt.fmt_bytes(info.get("bytes_done") or 0), total=fmt.fmt_bytes(info["bytes_total"])))
-        if info.get("rate"):
+        if checking and info.get("read_total"):
+            bits.append(_("{done} of {total} read back", done=fmt.fmt_bytes(info.get("read") or 0),
+                          total=fmt.fmt_bytes(info["read_total"])))
+        elif info.get("bytes_total"):
+            bits.append(_("{done} of {total} transferred", done=fmt.fmt_bytes(min(info.get("bytes_done") or 0, info["bytes_total"])),
+                          total=fmt.fmt_bytes(info["bytes_total"])))
+        if info.get("rate") and not finished:
             bits.append(f"{info['rate'] / 1e6:.1f} MB/s")
-        left = fmt.fmt_duration(eta)
-        bits.append(_("{t} left", t=left) if left else _("about to estimate the time left"))
+        if not finished:
+            left = fmt.fmt_duration(eta)
+            bits.append(_("{t} left", t=left) if left else _("about to estimate the time left"))
         lines.append(" - ".join(bits))
         self.install_label.setText("\n".join(x for x in lines if x))
 
@@ -3773,7 +3782,40 @@ class MainWindow(QMainWindow):
         serials = self._online_selected()
         if not serials:
             return
+        if action in ("reboot", "shutdown"):
+            serials = self._confirm_power(serials, action, label)
+            if not serials:
+                return
         self._send(serials, action)
+
+    def _confirm_power(self, serials, action, label):
+        """Ask before switching off laptops that are wiping or installing.
+        Returns the laptops to send the command to."""
+        wiping = set(self._wiping(serials))
+        installing = set(self._installing(serials))
+        busy = [s for s in serials if s in wiping or s in installing]
+        if not busy:
+            return serials
+        if len(serials) == 1:
+            text = _("This laptop is wiping its drives.") if busy[0] in wiping else _("This laptop is installing.")
+        else:
+            text = _("{n} of the {total} laptops are wiping or installing.", n=len(busy), total=len(serials))
+        info = _("This stops it. A wipe has to be started again; an installation can be resumed.")
+        box = QMessageBox(QMessageBox.Warning, label, text + "\n\n" + info, QMessageBox.Cancel, self)
+        anyway = box.addButton(_("Reboot anyway") if action == "reboot" else _("Shut down anyway"), QMessageBox.DestructiveRole)
+        others = None
+        if len(busy) < len(serials):
+            others = box.addButton(_("Only the others"), QMessageBox.AcceptRole)
+            box.setDefaultButton(others)
+        else:
+            box.setDefaultButton(box.button(QMessageBox.Cancel))
+        box.exec()
+        clicked = box.clickedButton()
+        if clicked is anyway:
+            return serials
+        if others is not None and clicked is others:
+            return [s for s in serials if s not in busy]
+        return []
 
     def do_shred(self):
         sel = self.selected_serials()

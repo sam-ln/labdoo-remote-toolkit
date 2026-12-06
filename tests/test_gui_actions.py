@@ -331,3 +331,34 @@ def test_tests_seen_next_to_a_wipe(tmp_path):
     assert be.stages["S"] == "shredding" and "S" in be.testing
     be._dispatch("S", {"type": "stage", "stage": "done", "detail": "tests stopped"})
     assert "S" not in be.testing and be.stages["S"] == "shredding"
+
+
+def test_power_asks_during_a_wipe(win, monkeypatch):
+    w = win
+    choice = {}
+
+    def fake_exec(box):
+        names = {b.text(): b for b in box.buttons()}
+        choice["buttons"] = sorted(names)
+        box._clicked = names.get(choice.get("press"))
+        return 0
+
+    monkeypatch.setattr(QtWidgets.QMessageBox, "exec", fake_exec)
+    monkeypatch.setattr(QtWidgets.QMessageBox, "clickedButton", lambda box: box._clicked)
+
+    select(w, "WIPING", "IDLE")
+    choice["press"] = "Only the others"
+    w.btn_shutdown.click()
+    assert "Shut down anyway" in choice["buttons"]
+    assert w.backend.sent == [("IDLE", "shutdown", {})]
+
+    w.backend.sent.clear()
+    choice["press"] = "Reboot anyway"
+    w.btn_reboot.click()
+    assert sorted(s for s, _a, _p in w.backend.sent) == ["IDLE", "WIPING"]
+
+    w.backend.sent.clear()
+    select(w, "WIPING")
+    choice["press"] = None  # Cancel
+    w.btn_shutdown.click()
+    assert w.backend.sent == [] and "Only the others" not in choice["buttons"]

@@ -122,7 +122,8 @@ def test_main_window(app, tmp_path, monkeypatch):
     w.table.selectAll()
     app.processEvents()
     assert w.btn_reboot.text() == "Reboot (2)" and w.btn_delete.text() == "Delete record (2)"
-    monkeypatch.setattr(gui.QMessageBox, "question", lambda *a, **k: pytest.fail("asked"))
+    # a wiping laptop is in the selection: asked, "Reboot anyway"
+    monkeypatch.setattr(w, "_confirm_power", lambda serials, action, label: serials)
     n = len(backend.sent)
     w.btn_reboot.click()
     assert sorted(x[0] for x in backend.sent[n:]) == ["PF0ABCDE", "WIPING"] and backend.sent[-1][1] == "reboot"
