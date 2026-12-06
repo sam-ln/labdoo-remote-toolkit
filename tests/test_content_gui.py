@@ -357,3 +357,29 @@ def test_content_manager_shows_downloads(app, store):
     assert not dlg.btn_download.isEnabled()
     store.jobs.current = None
     dlg.close()
+
+
+def test_install_dialog_greys_out_downloads(app, store):
+    import threading
+
+    gate = threading.Event()
+    store.jobs.add("blocker", lambda job: gate.wait(10))
+    store.download("list", "EN_1")
+    store.download("image", IMAGE)
+    try:
+        dlg, _calls = make_dialog(store)
+        for combo, name in ((dlg.image, IMAGE), (dlg.lst, "EN_1")):
+            texts = [combo.itemText(i) for i in range(combo.count())]
+            assert f"{name} - still downloading" in texts and name not in texts
+            i = texts.index(f"{name} - still downloading")
+            assert not combo.model().item(i).isEnabled()
+        assert dlg.image.currentIndex() == 0 and dlg.lst.currentIndex() == 0
+        with pytest.raises(ValueError, match="still downloading"):
+            store.plan(None, "EN_1")
+    finally:
+        gate.set()
+    while store.jobs.busy():
+        process()
+    dlg._downloads_changed()
+    assert dlg.lst.findText("EN_1") > 0 and dlg.image.findText(IMAGE) > 0
+    dlg.close()

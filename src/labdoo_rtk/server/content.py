@@ -426,6 +426,10 @@ class Store:
     def plan(self, image=None, lst=None):
         """Install plan for the laptop: image and/or language package from here."""
         plan = {"image": None, "content": None}
+        active = self.jobs.activity()
+        for kind, name in (("image", image), ("list", lst)):
+            if name and (kind, name) in active:
+                raise ValueError(_("{name} is still downloading", name=name))
         if image:
             img = next((i for i in self.local_images() if i["name"] == image), None)
             if img is None:

@@ -521,10 +521,19 @@ class InstallDialog(QDialog):
 
         self.async_ = _Async()
         self.async_.done.connect(self._async_done)
+        self._active = {}
         self._source_changed(False)
         for t in targets:
             self._ask(t["serial"], False)
             self._link(t.get("ip"))
+        # a download that finishes makes its image or package selectable
+        self.downloads_timer = QTimer(self)
+        self.downloads_timer.timeout.connect(self._downloads_changed)
+        self.downloads_timer.start(1500)
+
+    def _downloads_changed(self):
+        if not self.src_drive.isChecked() and self.store.jobs.activity() != self._active:
+            self._fill_content()
 
     # -- data from the laptops
 
@@ -638,20 +647,33 @@ class InstallDialog(QDialog):
                 self.lst.addItem(x["list"], {"content": {"list": x["list"], "langs": x["langs"], "missing": x.get("missing") or []},
                                              "description": content.list_description(parsed), "name": x["list"]})
         else:
+            active = self._active = self.store.jobs.activity()
             for img in sorted(self.store.local_images(), key=lambda i: (i["manual"], i["name"])):
+                if ("image", img["name"]) in active:
+                    continue  # listed below as still downloading
                 label = _("{name} (added manually)", name=img["name"]) if img["manual"] else img["name"]
                 self.image.addItem(label, {"name": img["name"], "description": content.image_description(img["name"]),
                                            "boot": img["plan"].get("boot"), "manual": img["manual"]})
             for x in sorted(self.store.local_lists(), key=lambda x: (x["manual"], x["name"])):
+                if ("list", x["name"]) in active:
+                    continue
                 label = _("{name} (added manually)", name=x["name"]) if x["manual"] else x["name"]
                 self.lst.addItem(label, {"name": x["name"], "description": content.list_description(x["parsed"]),
                                              "missing": x["missing"]})
+            # downloads that are running or waiting: shown, but cannot be chosen
+            for (kind, name) in sorted(active):
+                combo = self.image if kind == "image" else self.lst
+                combo.addItem(_("{name} - still downloading", name=name), None)
+                item = combo.model().item(combo.count() - 1)
+                item.setEnabled(False)
+                item.setToolTip(_("Can be chosen once the download is finished."))
         for combo, keep in ((self.image, keep_img), (self.lst, keep_lst)):
             for i in range(combo.count()):
                 if keep and (combo.itemData(i) or {}).get("name") == keep.get("name"):
                     combo.setCurrentIndex(i)
-        if (self.image.currentIndex() <= 0 and self.image.count() > 1 and not any(t.get("installed") for t in self.targets)
-                and not (self.image.itemData(1) or {}).get("manual")):
+        first = self.image.itemData(1) if self.image.count() > 1 else None
+        if (self.image.currentIndex() <= 0 and first and not any(t.get("installed") for t in self.targets)
+                and not first.get("manual")):
             self.image.setCurrentIndex(1)
         self.image.blockSignals(False)
         self.lst.blockSignals(False)
