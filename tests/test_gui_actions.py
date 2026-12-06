@@ -271,3 +271,33 @@ def test_marker_filter_and_about_not_squeezed(win):
     box = gui.about_box(w)
     label = box.findChild(QtWidgets.QLabel, "qt_msgbox_informativelabel")
     assert "MIT" in label.text() and label.minimumWidth() > 400
+
+
+def test_stop_tests(win):
+    w = win
+    w.backend.stages["IDLE"] = "stress_test"
+    try:
+        select(w, "IDLE")
+        w._update_buttons()
+        assert w.btn_stop_tests.isVisible() and not w.btn_recheck.isVisible()
+        assert "Stop tests" in menu_texts(w) and "Re-run checks" not in menu_texts(w)
+        w.btn_stop_tests.click()
+        assert w.backend.sent[-1] == ("IDLE", "stop_tests", {})
+        select(w, "IDLE", "WIPING")  # one testing, one not: both buttons, each for one laptop
+        w._update_buttons()
+        assert w.btn_stop_tests.isVisible() and w.btn_recheck.isVisible()
+        w.btn_recheck.click()
+        assert w.backend.sent[-1] == ("WIPING", "recheck", {})
+    finally:
+        w.backend.stages["IDLE"] = "done"
+    w._update_buttons()
+    assert not w.btn_stop_tests.isVisible()
+
+
+def test_auto_test_menu(win, monkeypatch):
+    w = win
+    saved = []
+    monkeypatch.setattr(gui.server_config, "set_value", lambda path, k, v: saved.append((k, v)))
+    w.cfg.auto_test = True
+    w.set_auto_test(False)
+    assert saved == [("auto_test", "no")] and w.cfg.auto_test is False

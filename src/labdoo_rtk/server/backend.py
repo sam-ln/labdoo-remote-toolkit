@@ -67,6 +67,11 @@ class Backend:
         self.ready.set()
         self.loop.run_forever()
 
+    def skip_tests(self, serial):
+        """True: the client only reads its information on this boot (tested
+        before, or automatic tests are off; "Re-run checks" tests it)."""
+        return present.tested_before(self.db.get(serial)) or not getattr(self.cfg, "auto_test", True)
+
     async def _serve(self):
         from websockets.asyncio.server import serve
 
@@ -170,8 +175,7 @@ class Backend:
                     server_time=time.time(),
                     version=__version__,
                     protocol=protocol.PROTOCOL_VERSION,
-                    # tested before: the client skips the tests on this boot
-                    tested=present.tested_before(self.db.get(serial)),
+                    tested=self.skip_tests(serial),
                 )
             )
             log.info("%s connected from %s (client %s)", serial, peer, client_version or "unknown")

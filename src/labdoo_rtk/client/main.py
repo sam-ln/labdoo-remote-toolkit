@@ -42,6 +42,7 @@ class Client:
         self.busy = threading.Lock()  # one shred at a time
         self.shred_stop = threading.Event()
         self.install_stop = threading.Event()
+        self.checks_stop = threading.Event()  # "Stop tests" on the server
         self.server = None
         self.server_host = None  # address of the server we are connected to
         self._reported = set()
@@ -86,13 +87,15 @@ class Client:
     def start_checks(self, tests=True):
         if self.checks_thread and self.checks_thread.is_alive():
             return False
+        self.checks_stop.clear()
         self.checks_thread = threading.Thread(target=self._run_checks, args=(tests,), daemon=True)
         self.checks_thread.start()
         return True
 
     def _run_checks(self, tests=True):
         try:
-            checks.run_all(self.cfg, self.serial_info, self.wifi_iface, self.set_stage, self.send_report, tests)
+            checks.run_all(self.cfg, self.serial_info, self.wifi_iface, self.set_stage, self.send_report, tests,
+                           stop=self.checks_stop)
         except Exception as exc:
             log.exception("checks failed")
             self.set_stage("done", f"checks aborted: {exc}")
@@ -139,6 +142,7 @@ class Client:
             "shutdown": lambda m: self._cmd_power(m, reboot=False),
             "reboot": lambda m: self._cmd_power(m, reboot=True),
             "recheck": self._cmd_recheck,
+            "stop_tests": self._cmd_stop_tests,
             "stop_shred": self._cmd_stop_shred,
             "play_sound": self._cmd_play_sound,
             "install_probe": self._cmd_install_probe,
@@ -398,6 +402,14 @@ class Client:
         if not ok:
             log.warning("speaker test: %s", err)
         self.send("cmd_done", id=cid, rc=0 if ok else 1, error=err)
+
+    def _cmd_stop_tests(self, msg):
+        if not (self.checks_thread and self.checks_thread.is_alive()):
+            self.send("cmd_done", id=msg["id"], rc=None, error="no tests running")
+            return
+        self.checks_stop.set()
+        self.checks_thread.join(30)  # the stress test ends within 2 s, a drive self-test is aborted
+        self.send("cmd_done", id=msg["id"], rc=0, error=None)
 
     def _cmd_recheck(self, msg):
         if self.start_checks():

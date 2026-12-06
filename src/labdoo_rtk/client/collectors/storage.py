@@ -428,12 +428,23 @@ def start_selftests(disks, say=lambda s: None):
     return running
 
 
-def wait_selftests(running, progress=lambda pct: None, timeout_min=SELFTEST_TIMEOUT_MIN, poll_s=10, sleep=time.sleep):
+def abort_selftests(running):
+    """Stop self-tests that are still running (smartctl -X)."""
+    for e in running:
+        if "result" not in e:
+            _smartctl(["-X"], e["path"], e.get("device_type"))
+            e.update(result="aborted", text="stopped from the server")
+
+
+def wait_selftests(running, progress=lambda pct: None, timeout_min=SELFTEST_TIMEOUT_MIN, poll_s=10, sleep=time.sleep,
+                   stop=None):
     """Wait for the self-tests from start_selftests and return their results
     (list of dicts: disk, serial, result, text, first_error_lba)."""
     deadline = time.monotonic() + timeout_min * 60
     pending = [e for e in running if "result" not in e]
     while pending:
+        if stop is not None and stop.is_set():
+            break  # the caller aborts the tests
         remaining = []
         for e in pending:
             busy, left, data = _selftest_state(e["path"], e["device_type"])
@@ -450,6 +461,9 @@ def wait_selftests(running, progress=lambda pct: None, timeout_min=SELFTEST_TIME
                 e.update(result="timeout", text=f"not finished after {timeout_min} min")
             break
         progress(100 - max(remaining) if remaining else None)
-        sleep(poll_s)
+        if stop is not None:
+            stop.wait(poll_s)
+        else:
+            sleep(poll_s)
     keep = ("disk", "serial", "result", "text", "first_error_lba")
     return [{k: e[k] for k in keep if e.get(k) is not None} for e in running]

@@ -1,5 +1,7 @@
 import os
 
+import pytest
+
 from labdoo_rtk.client.collectors import battery, keyboard, system
 from labdoo_rtk.client.util import clean_dmi
 
@@ -250,7 +252,7 @@ def test_checks_skip_tests_when_tested_before(monkeypatch):
     report, stages = {}, []
     checks.run_all(cfg, ("S", "dmi"), None, lambda s, d="": stages.append((s, d)), report.update, tests=False)
     assert not started and "stress" not in report and "checks_done" not in report
-    assert stages[-1] == ("done", "information read, tested before")
+    assert stages[-1] == ("done", "information read, no tests")
 
 
 def test_manufacture_year_imports():
@@ -275,3 +277,38 @@ def test_log_lines():
 
     rec = logging.LogRecord("x", logging.WARNING, "", 0, "no token", None, None)
     assert main.LogFormatter(color=False).format(rec).endswith("  ! no token")
+
+
+def test_checks_stop_from_the_server(monkeypatch):
+    import threading
+
+    from labdoo_rtk.client import checks
+    from labdoo_rtk.client.collectors import storage
+
+    stop = threading.Event()
+    monkeypatch.setattr(storage, "collect", lambda *a: {"disks": []})
+    running = [{"path": "/dev/sda", "device_type": None}]
+    monkeypatch.setattr(storage, "start_selftests", lambda *a: running)
+    calls = []
+    monkeypatch.setattr(storage, "_smartctl", lambda args, path, dtype=None: calls.append(args) or (0, {}, ""))
+    monkeypatch.setattr(checks.radio, "check_wifi", lambda *a: stop.set() or {"working": True})
+    cfg = type("C", (), {"assumed_load_watts": 10, "shred_exclude_usb": True, "stress_seconds": 60,
+                         "critical_temp_c": 80, "bluetooth_scan_seconds": 1})()
+    report, stages = {}, []
+    checks.run_all(cfg, ("S", "dmi"), None, lambda s, d="": stages.append((s, d)), report.update, stop=stop)
+    assert "checks_done" not in report and "stress" not in report
+    assert stages[-1] == ("done", "tests stopped")
+    assert ["-X"] in calls and running[0]["result"] == "aborted"
+
+
+def test_wait_selftests_and_stress_stop():
+    import threading
+
+    from labdoo_rtk.client.collectors import storage, stress
+
+    stop = threading.Event()
+    stop.set()
+    running = [{"path": "/dev/sda", "device_type": None}]
+    storage.wait_selftests(running, sleep=lambda s: pytest.fail("waited"), stop=stop)
+    r = stress.run_stress(seconds=60, stop=stop)
+    assert r.get("aborted") == "stopped"
