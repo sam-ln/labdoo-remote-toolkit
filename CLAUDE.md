@@ -43,7 +43,7 @@ Python 3.9+. Server data: `%APPDATA%\LabdooRTK\`, `~/Library/Application Support
 - Version lives in `src/labdoo_rtk/__init__.py` and `extension/manifest.json` (must match).
 - `tag.yml`: when the version changes on main, it creates tag `v<version>` and dispatches `build.yml` on the tag.
 - The release job publishes the release directly (not a draft), marks it latest, and writes notes: links to Quick start and the manual, plus the non-merge commits since the previous tag.
-- Extension signing: unlisted on AMO with secrets `AMO_JWT_ISSUER` / `AMO_JWT_SECRET`; retried up to 4 times; extension ID `labdoo-remote-toolkit@sam-ln`.
+- Extension signing: unlisted on AMO with secrets `AMO_JWT_ISSUER` / `AMO_JWT_SECRET`; waits up to two hours for Mozilla's approval (web-ext, then `ci/amo_fetch.py` polls the AMO API for the uploaded version), the build fails if it is not signed; extension ID `labdoo-remote-toolkit@sam-ln`.
 - macOS app is ad-hoc signed only (no Apple developer account); users click "Open Anyway" once.
 - Never bump the version, merge a version change or start a release unless the user explicitly asks for it in that message; proposing one is fine, doing it is not. A merge of a PR with a version change starts a release (`tag.yml`).
 - Usual flow when asked: "bump X and merge" means bump the version in both files, open a PR, merge it (merge commit), then watch the tag + release build.

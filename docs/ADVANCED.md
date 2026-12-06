@@ -80,7 +80,7 @@ The base root filesystem (about 5 minutes) is cached with `BASE_CACHE` and only 
 
 ## Build and release
 
-GitHub Actions (`.github/workflows/build.yml`) runs the tests and builds the binaries on every push; the ISO is built on `main`, on tags and on manual runs. A `v*` tag publishes a release with all files, links to the quick start and manual, and the commits since the previous tag (without merge commits). When the version in `src/labdoo_rtk/__init__.py` changes on `main`, `.github/workflows/tag.yml` creates the tag and starts the release build. With the `AMO_JWT_ISSUER` and `AMO_JWT_SECRET` secrets (an addons.mozilla.org API key) the extension is signed as an unlisted add-on.
+GitHub Actions (`.github/workflows/build.yml`) runs the tests and builds the binaries on every push; the ISO is built on `main`, on tags and on manual runs. A `v*` tag publishes a release with all files, links to the quick start and manual, and the commits since the previous tag (without merge commits). When the version in `src/labdoo_rtk/__init__.py` changes on `main`, `.github/workflows/tag.yml` creates the tag and starts the release build. With the `AMO_JWT_ISSUER` and `AMO_JWT_SECRET` secrets (an addons.mozilla.org API key) the extension is signed as an unlisted add-on; a release build waits up to two hours for Mozilla and fails if the extension is not signed.
 
 The extension ID is `labdoo-remote-toolkit@sam-ln`. Server, client and extension tolerate each other's missing or extra fields, so different versions keep working together.
 

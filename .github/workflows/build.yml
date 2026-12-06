@@ -187,6 +187,7 @@ jobs:
 
   firefox-extension:
     runs-on: ubuntu-latest
+    timeout-minutes: 150
     env:
       AMO_JWT_ISSUER: ${{ secrets.AMO_JWT_ISSUER }}
       AMO_JWT_SECRET: ${{ secrets.AMO_JWT_SECRET }}
@@ -210,27 +211,38 @@ jobs:
           mkdir -p out
           (cd extension && zip -q -r -X "../out/labdoo-rtk-firefox-$VERSION.xpi" .)
           echo "VERSION=$VERSION" >> "$GITHUB_ENV"
-      # Signed by Mozilla (unlisted) when the AMO API key is stored as
-      # secrets; otherwise the unsigned package is released.
+      # Signed by Mozilla (unlisted) on tags. Approval can take a while, so
+      # wait up to two hours; the release fails if the extension is not signed.
       - name: Sign
-        if: startsWith(github.ref, 'refs/tags/v') && env.AMO_JWT_ISSUER != ''
-        continue-on-error: true
+        if: startsWith(github.ref, 'refs/tags/v')
+        timeout-minutes: 130
         run: |
+          [ -n "$AMO_JWT_ISSUER" ] || { echo "::error title=Extension not signed::AMO_JWT_ISSUER / AMO_JWT_SECRET are not set"; exit 1; }
+          DEADLINE=$(( $(date +%s) + 7200 ))
           # web-ext gives up on the first network error while it waits for
-          # Mozilla's validation, so try again a few times
+          # Mozilla's validation, so try again; once the version is uploaded
+          # (approval timeout, or "Bad Request" because it exists already),
+          # wait for it with amo_fetch.py instead of submitting again
           for attempt in 1 2 3 4; do
+            LEFT=$(( (DEADLINE - $(date +%s)) * 1000 ))
+            [ "$LEFT" -gt 60000 ] || break
             if ci/web-ext/node_modules/.bin/web-ext sign --channel unlisted --source-dir extension --artifacts-dir signed \
-                --api-key "$AMO_JWT_ISSUER" --api-secret "$AMO_JWT_SECRET" --timeout 900000 --verbose \
+                --api-key "$AMO_JWT_ISSUER" --api-secret "$AMO_JWT_SECRET" --timeout 900000 --approval-timeout "$LEFT" --verbose \
                 > sign.log 2>&1; then
               grep -vE "Authorization|JWT" sign.log | tail -20
               cp signed/*.xpi "out/labdoo-rtk-firefox-$VERSION.xpi"
               exit 0
             fi
             grep -vE "Authorization|JWT" sign.log | tail -40
+            grep -qE "Approval: timeout|Submission failed|already exists" sign.log && break
             echo "attempt $attempt failed, retrying in $((attempt * 30)) s"
             sleep $((attempt * 30))
           done
-          echo "::warning title=Extension not signed::Signing failed, the release has the unsigned extension. See the Sign step log."
+          if python3 ci/amo_fetch.py "$VERSION" signed.xpi "$DEADLINE"; then
+            cp signed.xpi "out/labdoo-rtk-firefox-$VERSION.xpi"
+            exit 0
+          fi
+          echo "::error title=Extension not signed::Mozilla did not sign the extension within two hours. See the Sign step log."
           exit 1
       - uses: actions/upload-artifact@v4
         with:
