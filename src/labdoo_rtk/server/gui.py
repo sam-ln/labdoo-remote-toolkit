@@ -2084,6 +2084,39 @@ def label_document(labels, logo):
     return doc
 
 
+def bring_to_front(win):
+    """Show the window in front of the others. On Windows a window of a
+    process the user did not click directly (the one-file exe starts the
+    program as a second process) opens behind the window in front, e.g.
+    Explorer; attaching to that window's input thread lets us take over."""
+    if win.isMinimized():
+        win.showNormal()
+    win.raise_()
+    win.activateWindow()
+    if sys.platform != "win32":
+        return
+    try:
+        import ctypes
+
+        user32 = ctypes.windll.user32
+        kernel32 = ctypes.windll.kernel32
+        hwnd = int(win.winId())
+        front = user32.GetForegroundWindow()
+        if not front or front == hwnd:
+            return
+        front_thread = user32.GetWindowThreadProcessId(front, None)
+        me = kernel32.GetCurrentThreadId()
+        attached = front_thread != me and user32.AttachThreadInput(front_thread, me, True)
+        try:
+            user32.BringWindowToTop(hwnd)
+            user32.SetForegroundWindow(hwnd)
+        finally:
+            if attached:
+                user32.AttachThreadInput(front_thread, me, False)
+    except Exception:  # only a convenience
+        log.debug("could not bring the window to the front", exc_info=True)
+
+
 def print_label_document(doc, printer):
     """Print as a browser does: the page's 780 px at 96 dpi, made smaller
     to fit the paper (never larger), pages without headers or numbers."""

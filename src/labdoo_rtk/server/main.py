@@ -158,6 +158,14 @@ def main(argv=None):
 
     win = MainWindow(cfg, db, backend, bridge, usb_state=args.usb_dialog, store=store)
     win.show()
+    # in front of the other windows, also when Windows opened it behind them;
+    # again once the start (network, firewall question) has settled
+    from PySide6.QtCore import QTimer
+
+    from .gui import bring_to_front
+
+    QTimer.singleShot(0, lambda: bring_to_front(win))
+    QTimer.singleShot(1500, lambda: bring_to_front(win) if not QApplication.activeWindow() else None)
     rc = app.exec()
     store.jobs.cancel()
     content_server.stop()
