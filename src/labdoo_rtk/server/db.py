@@ -36,6 +36,23 @@ CREATE TABLE IF NOT EXISTS markers (
     color    TEXT NOT NULL,
     position INTEGER NOT NULL DEFAULT 0
 );
+CREATE TABLE IF NOT EXISTS tasks (
+    id       INTEGER PRIMARY KEY AUTOINCREMENT,
+    serial   TEXT NOT NULL,
+    kind     TEXT NOT NULL,
+    params   TEXT NOT NULL DEFAULT '{}',
+    state    TEXT NOT NULL,
+    origin   TEXT NOT NULL DEFAULT 'server',
+    created  REAL NOT NULL,
+    started  REAL,
+    finished REAL,
+    cmd_id   TEXT,
+    error    TEXT,
+    reviewed INTEGER NOT NULL DEFAULT 0,
+    tries    INTEGER NOT NULL DEFAULT 0,
+    log      TEXT NOT NULL DEFAULT ''
+);
+CREATE INDEX IF NOT EXISTS tasks_serial ON tasks(serial, id);
 CREATE TABLE IF NOT EXISTS meta (
     key   TEXT PRIMARY KEY,
     value TEXT
@@ -49,10 +66,12 @@ CREATE TABLE IF NOT EXISTS meta (
 # markers: the user's own markers on this laptop, JSON list of marker ids (only local)
 # installed: what the installer put on the laptop, JSON ({"os", "image", "content": [...], "finished_at"})
 # install_state: checkpoint of the running or interrupted installation, JSON (kept here to resume)
+# tasks_shutdown: 1 = shut the laptop down when all its tasks are done
 EXTRA_COLUMNS = (
     "labdoo_id TEXT", "labdoo_status TEXT", "labdoo_model TEXT", "notes TEXT", "manual TEXT", "markers TEXT",
-    "installed TEXT", "install_state TEXT",
+    "installed TEXT", "install_state TEXT", "tasks_shutdown INTEGER",
 )
+TASK_FIELDS = ("state", "started", "finished", "cmd_id", "error", "reviewed", "tries", "params")
 
 
 def merge(dst, src):
@@ -287,6 +306,7 @@ class Database:
         with self.lock:
             self.conn.execute("DELETE FROM devices WHERE serial=?", (serial,))
             self.conn.execute("DELETE FROM commands WHERE serial=?", (serial,))
+            self.conn.execute("DELETE FROM tasks WHERE serial=?", (serial,))
             self.conn.commit()
 
     # markers: the user's own labels for laptops ("Waiting for pickup", ...),
@@ -377,3 +397,86 @@ class Database:
                 "SELECT * FROM commands WHERE serial=? ORDER BY ts DESC LIMIT ?", (serial, limit)
             ).fetchall()
         return [dict(r) for r in reversed(rows)]
+
+    # tasks: what the laptop does next (wipe, installation, tests), in order
+
+    def _task(self, row):
+        if row is None:
+            return None
+        d = dict(row)
+        try:
+            p = json.loads(d.get("params") or "{}")
+            d["params"] = p if isinstance(p, dict) else {}
+        except ValueError:
+            d["params"] = {}
+        d["reviewed"] = bool(d.get("reviewed"))
+        return d
+
+    def add_task(self, serial, kind, params, state="queued", origin="server", log=""):
+        now = time.time()
+        with self.lock:
+            cur = self.conn.execute(
+                "INSERT INTO tasks(serial, kind, params, state, origin, created, started, log) VALUES(?,?,?,?,?,?,?,?)",
+                (serial, kind, json.dumps(params or {}), state, origin, now, now if state == "running" else None, log),
+            )
+            self.conn.commit()
+            return cur.lastrowid
+
+    def update_task(self, task_id, **fields):
+        bad = set(fields) - set(TASK_FIELDS)
+        if bad:
+            raise ValueError(f"not a task field: {bad}")
+        if "params" in fields:
+            fields["params"] = json.dumps(fields["params"] or {})
+        if "reviewed" in fields:
+            fields["reviewed"] = 1 if fields["reviewed"] else 0
+        cols = ", ".join(f"{k}=?" for k in fields)
+        with self.lock:
+            self.conn.execute(f"UPDATE tasks SET {cols} WHERE id=?", (*fields.values(), task_id))
+            self.conn.commit()
+
+    def append_task_log(self, task_id, text):
+        with self.lock:
+            self.conn.execute("UPDATE tasks SET log = log || ? WHERE id=?", (text, task_id))
+            self.conn.commit()
+
+    def task(self, task_id):
+        with self.lock:
+            return self._task(self.conn.execute("SELECT * FROM tasks WHERE id=?", (task_id,)).fetchone())
+
+    def tasks(self, serial):
+        """The laptop's tasks, oldest first (the planned ones in the order they run)."""
+        with self.lock:
+            rows = self.conn.execute("SELECT * FROM tasks WHERE serial=? ORDER BY id", (serial,)).fetchall()
+        return [self._task(r) for r in rows]
+
+    def task_by_cmd(self, cmd_id):
+        if not cmd_id:
+            return None
+        with self.lock:
+            return self._task(self.conn.execute("SELECT * FROM tasks WHERE cmd_id=?", (cmd_id,)).fetchone())
+
+    def delete_task(self, task_id):
+        with self.lock:
+            self.conn.execute("DELETE FROM tasks WHERE id=?", (task_id,))
+            self.conn.commit()
+
+    def task_overview(self):
+        """serial -> {"running": [kinds], "queued": n, "review": n} for the list."""
+        out = {}
+        with self.lock:
+            rows = self.conn.execute("SELECT serial, kind, state, reviewed FROM tasks").fetchall()
+        for r in rows:
+            o = out.setdefault(r["serial"], {"running": [], "queued": 0, "review": 0})
+            if r["state"] == "running":
+                o["running"].append(r["kind"])
+            elif r["state"] == "queued":
+                o["queued"] += 1
+            elif r["state"] == "failed" and not r["reviewed"]:
+                o["review"] += 1
+        return out
+
+    def set_tasks_shutdown(self, serial, on):
+        with self.lock:
+            self.conn.execute("UPDATE devices SET tasks_shutdown=? WHERE serial=?", (1 if on else 0, serial))
+            self.conn.commit()

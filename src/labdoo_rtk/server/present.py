@@ -702,7 +702,7 @@ def status_text_with_online(dev, online, progress=None, install=None):
     return text
 
 
-def status(dev, online, progress=None, eta=None, wipe=True, install=None):
+def status(dev, online, progress=None, eta=None, wipe=True, install=None, tasks=None):
     """Values for the status column: text, overall state, shred progress.
     wipe=False: leave the wipe out of the text (the list has its own column)."""
     results = tests(dev, online)
@@ -751,7 +751,12 @@ def status(dev, online, progress=None, eta=None, wipe=True, install=None):
         inst = install_status(dev)
         if inst:
             text += " - " + inst
-    if failed or (shred and not shred.get("ok")) or dev.get("lost_during"):
+    tasks = tasks or {}
+    if tasks.get("review"):
+        text += " - " + _("task failed, check it")
+    if tasks.get("queued"):
+        text += " - " + _("{n} task(s) planned", n=tasks["queued"])
+    if failed or (shred and not shred.get("ok")) or dev.get("lost_during") or tasks.get("review"):
         state = FAIL
     elif running or (online and stage in RUNNING_STAGES + ("installing",)):
         state = RUNNING
@@ -873,10 +878,10 @@ def labdoo_values(dev):
         "progress": None,
         "added": dev.get("first_seen") or 0,
     })
-def summary(dev, online, progress=None, eta=None, install=None):
-    """Values for the device list."""
+def summary(dev, online, progress=None, eta=None, install=None, tasks=None):
+    """Values for the device list. tasks: {"queued": n, "review": n} of its task list."""
     shred = (dev.get("report") or {}).get("shred")
-    st = status(dev, online, progress, eta, wipe=False, install=install)
+    st = status(dev, online, progress, eta, wipe=False, install=install, tasks=tasks)
     return {
         "online": online,
         "serial": dev["serial"],

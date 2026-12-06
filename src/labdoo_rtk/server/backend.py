@@ -16,6 +16,7 @@ from .. import __version__
 from ..common import protocol
 from ..common.discovery import Advertiser
 from . import labdoo, present
+from .tasks import TaskQueue
 
 log = logging.getLogger(__name__)
 
@@ -33,6 +34,7 @@ class Backend:
         self.progress = {}  # serial -> shred progress 0..1, None if unknown
         self.eta = {}  # serial -> estimated seconds left of the shred or installation, None if unknown
         self.install = {}  # serial -> details of the running installation (item, fragments, rate)
+        self.tasks = TaskQueue(db, self, notify)
         self.advertiser = None
         self.ready = threading.Event()
         self.error = None
@@ -40,6 +42,7 @@ class Backend:
     # ------------------------------------------------------------ lifecycle
 
     def start(self):
+        self.tasks.start()
         self.thread = threading.Thread(target=self._run, name="backend", daemon=True)
         self.thread.start()
         self.ready.wait(10)
@@ -170,13 +173,15 @@ class Backend:
             client_version = hello.get("version")
             if client_version:
                 self.db.update_report(serial, {"client_version": str(client_version)})
+            skip = self.skip_tests(serial)
+            self.tasks.event("online", serial, {"tests": not skip})
             await ws.send(
                 protocol.encode(
                     "welcome",
                     server_time=time.time(),
                     version=__version__,
                     protocol=protocol.PROTOCOL_VERSION,
-                    tested=self.skip_tests(serial),
+                    tested=skip,
                 )
             )
             log.info("%s connected from %s (client %s)", serial, peer, client_version or "unknown")
@@ -205,6 +210,7 @@ class Backend:
                 if stage in ("stress_test", "shredding", "collecting", "installing"):
                     self.db.mark_lost(serial, stage)
                     self._incident(serial, f"connection lost during {stage}")
+                self.tasks.event("offline", serial)
                 self.notify("offline", serial, {"stage": stage})
                 log.info("%s disconnected", serial)
 
@@ -222,10 +228,14 @@ class Backend:
                 self.testing.add(serial)
             elif stage in ("done", "connected"):
                 self.testing.discard(serial)
+            # for the task list, after the live state below is updated
+            task_event = {"stage": stage, "detail": msg.get("detail"),
+                          "install": msg.get("install") if isinstance(msg.get("install"), dict) else None}
             if self.stages.get(serial) in ("shredding", "installing") and stage in ("collecting", "stress_test", "done"):
                 # the checks still running next to a wipe or installation: that
                 # stays the stage, the check results show up in the tests anyway
                 log.debug("%s: %s during the wipe", serial, stage)
+                self.tasks.event("stage", serial, task_event)
                 self.notify("report", serial, {"sections": []})
                 return
             self.stages[serial] = stage
@@ -240,6 +250,7 @@ class Backend:
                 self.eta.pop(serial, None)
                 self.install.pop(serial, None)
             self.db.set_stage(serial, stage, msg.get("detail"))
+            self.tasks.event("stage", serial, task_event)
             self.notify("stage", serial, {"stage": stage, "detail": msg.get("detail"), "progress": msg.get("progress")})
         elif t == "report":
             data = msg.get("data") or {}
@@ -250,9 +261,11 @@ class Backend:
             self.notify("report", serial, {"sections": list(data)})
         elif t == "cmd_output":
             self.db.append_output(msg.get("id"), msg.get("text", ""))
+            self.tasks.event("cmd_output", serial, {"id": msg.get("id"), "text": msg.get("text", "")})
             self.notify("command_output", serial, {"id": msg.get("id"), "text": msg.get("text", "")})
         elif t == "cmd_done":
             self.db.finish_command(msg.get("id"), msg.get("rc"), msg.get("error"))
+            self.tasks.event("cmd_done", serial, {"id": msg.get("id"), "rc": msg.get("rc"), "error": msg.get("error")})
             self.notify("command_done", serial, {"id": msg.get("id"), "rc": msg.get("rc"), "error": msg.get("error"),
                                                  "result": msg.get("result")})
         elif t == "install_state":

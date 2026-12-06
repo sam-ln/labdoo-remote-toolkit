@@ -104,7 +104,8 @@ def test_main_window(app, tmp_path, monkeypatch):
         app.processEvents()
 
     select("WIPING")
-    assert w.btn_stop.isVisibleTo(w) and not w.btn_shred.isVisibleTo(w)
+    # Wipe stays: it adds a task that runs after the current wipe
+    assert w.btn_stop.isVisibleTo(w) and w.btn_shred.isVisibleTo(w)
     monkeypatch.setattr(gui.QMessageBox, "exec", lambda self: gui.QMessageBox.Yes)
     w.do_stop_shred()
     assert backend.sent[-1][:2] == ("WIPING", "stop_shred")

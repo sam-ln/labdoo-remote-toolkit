@@ -182,7 +182,7 @@ Select one or more connected laptops and click **Wipe drives…**.
 - **Passes / Write:** by default every drive is overwritten 3 times with random data, as Labdoo's Labtix does. More passes take longer.
 - **Finish with a pass of zeros:** the drive ends up blank.
 - **Use the drive's built-in erase on SSDs:** only shown when a selected laptop has an SSD. Uses the SSD's own erase command, which also reaches areas overwriting cannot. Faster and more thorough on SSDs; drives without it are overwritten instead. A laptop may go to sleep for a few seconds to unlock its SSD; some restart instead.
-- **Shut down after the wipe:** switches the laptop off when it is done and everything went well.
+- **Shut down when all tasks are done:** switches the laptop off when its last task ended well (see [Tasks](#tasks)).
 - Type `SHRED` to confirm. This cannot be undone.
 
 While a laptop wipes, its progress and the estimated time left are shown in the list, above its details and on the laptop's screen. The estimate appears after about half a minute and gets better over time.
@@ -245,6 +245,19 @@ What happens on the laptop, in order:
 **Stop installation** stops it. When the connection drops or the laptop restarts, the server keeps how far it got: right-click the laptop and choose **Resume installation** (or click **Install content…** again). It goes on from the last saved fragment on the same disk. A collection archive that was half unpacked is unpacked again from its start.
 
 Afterwards, the Information tab shows the installed system and language packages under **Installation**, and the Firefox extension fills "Current operating system" with it, for example `Linux Mint 22.3 MATE (EN_250)`.
+
+## Tasks
+
+Wipe, install and checks are tasks. If a laptop is busy (for example with its tests) when you click **Wipe drives…** or **Install…**, the dialog's button reads **Add task** instead of **Run**, and the task starts when the running one ends. With several laptops selected, every connected laptop gets the task.
+
+The **Tasks** tab in the details lists the laptop's tasks: done, failed, running and planned. Click a task to see its messages.
+
+- **Remove** removes a task that is not running; **Clear list** removes all but the running one.
+- **Add again** plans a task once more; an interrupted installation resumes.
+- **Shut down when all tasks are done** switches the laptop off after its last task ended well.
+- When a task fails, the laptop waits: check the messages, then click **Continue with the next tasks**, add it again or remove it. The list shows "task failed, check it" in the status.
+
+Rules: tasks only for connected laptops; one installation per laptop at a time; the server warns before a wipe on a laptop that has an installation planned or running, or a system installed. If the connection drops during a task, the task fails, unless the laptop comes back still at it.
 
 ## Other commands
 

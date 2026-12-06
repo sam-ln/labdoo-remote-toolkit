@@ -380,7 +380,7 @@ class InstallDialog(QDialog):
     probe(serial, media, callback, disk): sends install_probe; callback(result, error)
     """
 
-    def __init__(self, parent, store, cfg, targets, probe, open_manager):
+    def __init__(self, parent, store, cfg, targets, probe, open_manager, queued=False):
         super().__init__(parent)
         self.store = store
         self.cfg = cfg
@@ -497,7 +497,7 @@ class InstallDialog(QDialog):
                                  "Finds bad disks and write errors; takes a few minutes more."))
         self.verify.toggled.connect(self.update_info)
         form.addRow("", self.verify)
-        self.shutdown = QCheckBox(_("Shut down when finished"))
+        self.shutdown = QCheckBox(_("Shut down when all tasks are done"))
         form.addRow("", self.shutdown)
         lay.addWidget(box)
 
@@ -519,7 +519,7 @@ class InstallDialog(QDialog):
         lay.addWidget(self.erase)
 
         self.buttons = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel)
-        self.buttons.button(QDialogButtonBox.Ok).setText(_("Install"))
+        self.buttons.button(QDialogButtonBox.Ok).setText(_("Add task") if queued else _("Run"))
         self.buttons.button(QDialogButtonBox.Cancel).setText(_("Cancel"))
         self.buttons.accepted.connect(self.accept)
         self.buttons.rejected.connect(self.reject)

@@ -98,6 +98,7 @@ from . import clientconfig, contentgui, firefox, flash, labdoo, present, stick, 
 from . import content as content_store
 from . import config as server_config
 from . import labels as labelsheet
+from . import tasks as _tasks
 from . import i18n
 from .i18n import _
 
@@ -682,11 +683,13 @@ class DeviceModel(QAbstractTableModel):
         self.beginResetModel()
         self.markers = {m["id"]: m for m in self.db.markers()}
         online = self.backend.online()
+        overview = self.db.task_overview()
         self.rows = []
         for d in self.db.all():
             s = present.summary(
                 d, d["serial"] in online, self.backend.progress.get(d["serial"]), getattr(self.backend, "eta", {}).get(d["serial"]),
                 install=getattr(self.backend, "install", {}).get(d["serial"]),
+                tasks=overview.get(d["serial"]),
             )
             s["problems"] = present.problems(d)
             s["markers"] = [i for i in d.get("markers") or [] if i in self.markers]
@@ -1097,6 +1100,8 @@ class DetailPanel(QWidget):
         self.tests_scroll, self.tests_layout = self._scroll_page()
         self.tabs.addTab(self.info_scroll, _("Information"))
         self.tabs.addTab(self.tests_scroll, _("Tests"))
+        self.tasks_tab = TasksTab()
+        self.tabs.addTab(self.tasks_tab, _("Tasks"))
         split.addWidget(self.tabs)
 
         # personal notes: only in the local database, never sent to labdoo.org
@@ -1459,6 +1464,168 @@ def describe_shred(p):
     return txt
 
 
+def task_title(t):
+    """'Wipe drives - 3x random data' for a task in the list."""
+    p = t.get("params") or {}
+    if t["kind"] == "shred":
+        text = _("Wipe drives") + " - " + describe_shred(p)
+    elif t["kind"] == "install":
+        if p.get("resume"):
+            text = _("Resume installation")
+        else:
+            plan = p.get("plan") or {}
+            what = " + ".join(x for x in ((plan.get("image") or {}).get("name"), (plan.get("content") or {}).get("list")) if x)
+            text = _("Install") + (f" - {what}" if what else "")
+    else:
+        text = _("Tests")
+    if t.get("origin") == "laptop":
+        text += " " + _("(started on the laptop)")
+    elif t.get("origin") == "auto":
+        text += " " + _("(automatic)")
+    return text
+
+
+TASK_STATE = {"queued": "Planned", "running": "Running", "done": "Done", "failed": "Failed", "stopped": "Stopped"}
+TASK_COLOR = {"running": BLUE, "done": GREEN, "failed": RED, "stopped": ORANGE, "queued": GREY}
+
+
+class TasksTab(QWidget):
+    """The laptop's tasks: what runs, what is planned, what ran. A task's
+    messages show below the list."""
+
+    remove = Signal(int)
+    clear = Signal(str)
+    proceed = Signal(int)
+    retry = Signal(int)
+    shutdown_set = Signal(str, bool)
+
+    def __init__(self):
+        super().__init__()
+        lay = QVBoxLayout(self)
+        self.notice = QLabel()
+        self.notice.setWordWrap(True)
+        self.notice.setStyleSheet("color: #c62828; font-weight: bold;")
+        self.notice.hide()
+        lay.addWidget(self.notice)
+        self.table = QTableWidget(0, 4)
+        self.table.setHorizontalHeaderLabels([_("Task"), _("State"), _("Added"), _("Duration")])
+        self.table.setSelectionBehavior(QAbstractItemView.SelectRows)
+        self.table.setSelectionMode(QAbstractItemView.SingleSelection)
+        self.table.setEditTriggers(QAbstractItemView.NoEditTriggers)
+        self.table.verticalHeader().hide()
+        self.table.horizontalHeader().setSectionResizeMode(0, QHeaderView.Stretch)
+        for c in (1, 2, 3):
+            self.table.horizontalHeader().setSectionResizeMode(c, QHeaderView.ResizeToContents)
+        self.table.itemSelectionChanged.connect(self._selected)
+        lay.addWidget(self.table, 2)
+        row = QHBoxLayout()
+        self.btn_proceed = QPushButton(_("Continue with the next tasks"))
+        self.btn_proceed.setToolTip(_("You have looked at the failed task: run the planned tasks"))
+        self.btn_proceed.clicked.connect(lambda: self.current_id() and self.proceed.emit(self.current_id()))
+        self.btn_retry = QPushButton(_("Add again"))
+        self.btn_retry.clicked.connect(lambda: self.current_id() and self.retry.emit(self.current_id()))
+        self.btn_remove = QPushButton(_("Remove"))
+        self.btn_remove.clicked.connect(lambda: self.current_id() and self.remove.emit(self.current_id()))
+        self.btn_clear = QPushButton(_("Clear list"))
+        self.btn_clear.setToolTip(_("Removes all tasks except the running ones"))
+        self.btn_clear.clicked.connect(lambda: self.serial and self.clear.emit(self.serial))
+        for b in (self.btn_proceed, self.btn_retry, self.btn_remove, self.btn_clear):
+            row.addWidget(b)
+        row.addStretch(1)
+        lay.addLayout(row)
+        self.shutdown = QCheckBox(_("Shut down when all tasks are done"))
+        self.shutdown.setToolTip(_("Switches the laptop off after the last task has finished without errors"))
+        self.shutdown.toggled.connect(lambda on: self.serial and not self._filling and self.shutdown_set.emit(self.serial, on))
+        lay.addWidget(self.shutdown)
+        lay.addWidget(QLabel(_("Messages of the selected task")))
+        self.log = QPlainTextEdit()
+        self.log.setReadOnly(True)
+        mono = QFont("Monospace")
+        mono.setStyleHint(QFont.TypeWriter)
+        self.log.setFont(mono)
+        lay.addWidget(self.log, 1)
+        self.serial = None
+        self.tasks = []
+        self.online = False
+        self._filling = False
+        self.selected_id = None
+
+    def current_id(self):
+        return self.selected_id
+
+    def current(self):
+        return next((t for t in self.tasks if t["id"] == self.selected_id), None)
+
+    def show_tasks(self, serial, tasks, shutdown=False, online=False):
+        if serial != self.serial:
+            self.selected_id = None
+        self.serial = serial
+        self.tasks = list(tasks or [])
+        self.online = online
+        self._filling = True
+        try:
+            self.shutdown.setChecked(bool(shutdown))
+            self.shutdown.setEnabled(serial is not None)
+            self.table.setRowCount(len(self.tasks))
+            for i, t in enumerate(self.tasks):
+                state = _(TASK_STATE.get(t["state"], t["state"]))
+                if t["state"] == "failed" and not t.get("reviewed"):
+                    state += " - " + _("check it")
+                today = time.strftime("%Y-%m-%d") == time.strftime("%Y-%m-%d", time.localtime(t["created"]))
+                items = [
+                    QTableWidgetItem(task_title(t)),
+                    QTableWidgetItem(state),
+                    QTableWidgetItem(time.strftime("%H:%M" if today else "%Y-%m-%d %H:%M", time.localtime(t["created"]))),
+                    QTableWidgetItem(_tasks.duration(t)),
+                ]
+                items[0].setToolTip(task_title(t))
+                if t.get("error"):
+                    items[1].setToolTip(t["error"])
+                items[1].setForeground(QBrush(TASK_COLOR.get(t["state"], GREY)))
+                for c, it in enumerate(items):
+                    it.setData(Qt.UserRole, t["id"])
+                    self.table.setItem(i, c, it)
+            ids = [t["id"] for t in self.tasks]
+            if self.selected_id not in ids:
+                # the running task, else the newest
+                run = next((t["id"] for t in self.tasks if t["state"] == "running"), None)
+                self.selected_id = run or (ids[-1] if ids else None)
+            if self.selected_id is not None:
+                self.table.selectRow(ids.index(self.selected_id))
+            else:
+                self.table.clearSelection()
+        finally:
+            self._filling = False
+        review = next((t for t in self.tasks if t["state"] == "failed" and not t.get("reviewed")), None)
+        planned = sum(1 for t in self.tasks if t["state"] == "queued")
+        if review:
+            self.notice.setText(_("\"{task}\" failed. Check its messages below, then continue with the next tasks, "
+                                  "add it again or remove it.", task=task_title(review))
+                                + (" " + _("{n} planned task(s) wait.", n=planned) if planned else ""))
+        self.notice.setVisible(review is not None)
+        self._selected()
+
+    def _selected(self):
+        if not self._filling:
+            rows = self.table.selectionModel().selectedRows()
+            if rows:
+                self.selected_id = self.table.item(rows[0].row(), 0).data(Qt.UserRole)
+        t = self.current()
+        text = (t or {}).get("log") or ""
+        if self.log.toPlainText() != text:
+            self.log.setPlainText(text)
+            self.log.moveCursor(self.log.textCursor().MoveOperation.End)
+        state = (t or {}).get("state")
+        self.btn_proceed.setVisible(state == "failed" and not t.get("reviewed"))
+        # a job started on the laptop has no settings here to repeat (tests have none)
+        repeatable = t is not None and (t["kind"] == "tests" or t.get("origin") == "server")
+        self.btn_retry.setVisible(repeatable and state in ("failed", "stopped", "done"))
+        self.btn_retry.setEnabled(self.online)
+        self.btn_remove.setEnabled(t is not None and state != "running")
+        self.btn_remove.setToolTip(_("A running task cannot be removed; stop it first") if state == "running" else "")
+        self.btn_clear.setEnabled(any(x["state"] != "running" for x in self.tasks))
+
+
 # ---------------------------------------------------------------- dialogs
 
 
@@ -1466,7 +1633,7 @@ class ShredDialog(QDialog):
     """ssd: a laptop to wipe has an SSD (NVMe, SATA SSD or eMMC); only
     then the built-in erase is offered."""
 
-    def __init__(self, parent, targets, ssd=False):
+    def __init__(self, parent, targets, ssd=False, queued=False):
         super().__init__(parent)
         self.setWindowTitle(_("Wipe drives"))
         lay = QVBoxLayout(self)
@@ -1515,7 +1682,7 @@ class ShredDialog(QDialog):
         warn = QLabel(_("This cannot be undone."))
         warn.setStyleSheet("color: #c62828; font-weight: bold;")
         lay.addWidget(warn)
-        self.shutdown = QCheckBox(_("Shut down after the wipe"))
+        self.shutdown = QCheckBox(_("Shut down when all tasks are done"))
         self.shutdown.setChecked(True)
         lay.addWidget(self.shutdown)
         form = QFormLayout()
@@ -1524,7 +1691,8 @@ class ShredDialog(QDialog):
         form.addRow(_("Type SHRED to confirm:"), self.confirm)
         lay.addLayout(form)
         self.buttons = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel)
-        self.buttons.button(QDialogButtonBox.Ok).setText(_("Wipe"))
+        # Run: starts at once; Add task: waits for what runs or is planned
+        self.buttons.button(QDialogButtonBox.Ok).setText(_("Add task") if queued else _("Run"))
         self.buttons.button(QDialogButtonBox.Cancel).setText(_("Cancel"))
         self.buttons.button(QDialogButtonBox.Ok).setEnabled(False)
         self.buttons.accepted.connect(self.accept)
@@ -2954,6 +3122,8 @@ class MainWindow(QMainWindow):
         self.cfg = cfg
         self.db = db
         self.backend = backend
+        # the laptops' task lists (the backend's; one of its own without a running backend)
+        self.tasks = getattr(backend, "tasks", None) or _tasks.TaskQueue(db, backend, bridge.notify)
         # educational content (images, language packages) and its jobs
         self.store = store or content_store.Store(
             getattr(cfg, "content_dir", "") or server_config.default_content_dir(cfg.path),
@@ -3075,6 +3245,12 @@ class MainWindow(QMainWindow):
         self.detail.speaker_result.connect(self.set_speaker_result)
         self.detail.markers_set.connect(self.set_device_markers)
         self.detail.new_marker.connect(self.new_marker_for)
+        tt = self.detail.tasks_tab
+        tt.remove.connect(self.remove_task)
+        tt.clear.connect(self.clear_tasks)
+        tt.proceed.connect(self.proceed_tasks)
+        tt.retry.connect(self.retry_task)
+        tt.shutdown_set.connect(self.set_tasks_shutdown)
 
         split = QSplitter()
         split.addWidget(left)
@@ -3350,6 +3526,8 @@ class MainWindow(QMainWindow):
         labdoo.org is on."""
         for key in ("labdoo_id", "labdoo_status"):
             self.table.setColumnHidden([k for k, _l in COLUMNS].index(key), not on)
+        # with Labdoo ID and status the serial number is not needed in the list
+        self.table.setColumnHidden([k for k, _l in COLUMNS].index("serial"), on)
         self.btn_labdoo_update.setVisible(on)
         self.btn_labdoo_import.setVisible(on)
         self.btn_labels.setVisible(on)
@@ -3609,6 +3787,10 @@ class MainWindow(QMainWindow):
             self.detail.show_log(self.db.commands(serial))
         if kind == "command_done" and payload.get("error"):
             self.statusBar().showMessage(f"{serial}: {payload['error']}", 8000)
+        if kind == "tasks":
+            if serial == self.current:
+                self.show_tasks(serial)
+            self._update_buttons()
         if kind == "install_state" and (payload or {}).get("finished"):
             self.statusBar().showMessage(_("{serial}: installation finished", serial=serial), 10000)
         if kind in ("stage", "online", "offline", "install_state"):
@@ -3637,16 +3819,30 @@ class MainWindow(QMainWindow):
         self.show_detail(cur)
         self._update_buttons()
 
+    def show_tasks(self, serial):
+        """The Tasks tab of the laptop in the details."""
+        dev = self.db.get(serial) if serial else None
+        tasks = self.tasks.tasks(serial) if dev else []
+        self.detail.tasks_tab.show_tasks(serial if dev else None, tasks, bool((dev or {}).get("tasks_shutdown")),
+                                         bool(dev) and self.backend.is_online(serial))
+        open_ = sum(1 for t in tasks if t["state"] in ("queued", "running"))
+        review = any(t["state"] == "failed" and not t.get("reviewed") for t in tasks)
+        idx = self.detail.tabs.indexOf(self.detail.tasks_tab)
+        self.detail.tabs.setTabText(idx, _("Tasks") + (f" ({open_})" if open_ else "") + (" !" if review else ""))
+
     def show_detail(self, serial, keep_log=False):
         if serial is None:
             self.detail.show_device(None, False)
             self.detail.log.clear()
+            self.show_tasks(None)
             return
         dev = self.db.get(serial)
         if dev is None:
             self.current = None
             self.detail.show_device(None, False)
+            self.show_tasks(None)
             return
+        self.show_tasks(serial)
         self.detail.show_device(
             dev, self.backend.is_online(serial), self.backend.progress.get(serial), getattr(self.backend, "eta", {}).get(serial),
             install=getattr(self.backend, "install", {}).get(serial),
@@ -3660,14 +3856,18 @@ class MainWindow(QMainWindow):
         wiping = self._wiping(serials)
         installing = self._installing(serials)
         testing = self._testing(serials)
+        # wipe and installation are added as tasks: also for busy laptops;
+        # one installation and one test run at a time
+        can_install = self._can_add(serials, "install")
+        can_test = self._can_add(serials, "tests")
         # with several laptops selected the buttons act on all online ones
         for b, label, n in (
-            (self.btn_shred, "Wipe drives…", n_online - len(wiping) - len(installing)),
+            (self.btn_shred, "Wipe drives…", n_online),
             (self.btn_stop, "Stop wipe", len(wiping)),
-            (self.btn_install, "Install content…", n_online - len(wiping) - len(installing)),
+            (self.btn_install, "Install content…", len(can_install)),
             (self.btn_stop_install, "Stop installation", len(installing)),
             (self.btn_cmd, "Run command…", n_online),
-            (self.btn_recheck, "Re-run checks", n_online - len(testing)),
+            (self.btn_recheck, "Re-run checks", len(can_test)),
             (self.btn_stop_tests, "Stop tests", len(testing)),
             (self.btn_reboot, "Reboot", n_online),
             (self.btn_shutdown, "Shut down", n_online),
@@ -3678,11 +3878,21 @@ class MainWindow(QMainWindow):
             b.setEnabled(n > 0)
         # both while some selected laptops wipe and others could
         self.btn_stop.setVisible(bool(wiping))
-        self.btn_shred.setVisible(not wiping or n_online > len(wiping))
         self.btn_stop_install.setVisible(bool(installing))
-        self.btn_install.setVisible(not installing or n_online > len(installing))
+        self.btn_install.setVisible(not installing or bool(can_install))
         self.btn_stop_tests.setVisible(bool(testing))
-        self.btn_recheck.setVisible(not testing or n_online > len(testing))
+        self.btn_recheck.setVisible(not testing or bool(can_test))
+
+    def _can_add(self, serials, kind):
+        """The selected laptops that take a task of this kind now."""
+        out = []
+        for s in serials:
+            try:
+                self.tasks.check_add(s, kind)
+            except _tasks.TaskRefused:
+                continue
+            out.append(s)
+        return out
 
     def _wiping(self, serials):
         return [s for s in serials if self.backend.is_online(s) and self.backend.stages.get(s) == "shredding"]
@@ -3717,13 +3927,12 @@ class MainWindow(QMainWindow):
         testing = self._testing(serials)
         n_online = sum(1 for s in serials if self.backend.is_online(s))
         for b, shown in (
-            # a wipe and an installation never run together on one laptop
-            (self.btn_shred, n_online > len(wiping) + len(installing) or not (wiping or installing)),
+            (self.btn_shred, True),
             (self.btn_stop, bool(wiping)),
-            (self.btn_install, n_online > len(wiping) + len(installing) or not (wiping or installing)),
+            (self.btn_install, not installing or bool(self._can_add(serials, "install"))),
             (self.btn_stop_install, bool(installing)),
             (self.btn_cmd, True),
-            (self.btn_recheck, not testing or n_online > len(testing)),
+            (self.btn_recheck, not testing or bool(self._can_add(serials, "tests"))),
             (self.btn_stop_tests, bool(testing)),
             (self.btn_reboot, True),
             (self.btn_shutdown, True),
@@ -3817,10 +4026,54 @@ class MainWindow(QMainWindow):
             return [s for s in serials if s not in busy]
         return []
 
+    def _add_tasks(self, serials, kind, params):
+        """Add a task to each laptop; params: one dict for all, or serial -> dict."""
+        refused = []
+        added = 0
+        for s in serials:
+            p = params.get(s) if isinstance(params, dict) and s in params else params
+            try:
+                self.tasks.add(s, kind, p)
+                added += 1
+            except _tasks.TaskRefused as exc:
+                refused.append(f"{s}: {_(str(exc))}")
+        if refused:
+            QMessageBox.warning(self, _("Not added"), _("These tasks were not added:") + "\n" + "\n".join(refused))
+        if added:
+            self.statusBar().showMessage(_("Task added for {n} laptop(s)", n=added), 5000)
+        self._update_buttons()
+
+    def _shred_conflicts(self, serials):
+        """Ask before wiping laptops that install, will install or have an
+        installed system. Returns the laptops to wipe."""
+        lines, risky = [], []
+        for s in serials:
+            dev = self.db.get(s) or {}
+            if self.tasks.planned(s, "install") or self.backend.stages.get(s) == "installing":
+                lines.append(_("{serial}: an installation is planned or running; a wipe after it erases it", serial=s))
+            elif dev.get("installed"):
+                lines.append(_("{serial}: {system} is installed; the wipe erases it", serial=s,
+                               system=present.installed_text(dev) or _("a system")))
+            elif self.tasks.planned(s, "shred") or self.backend.stages.get(s) == "shredding":
+                lines.append(_("{serial}: a wipe is already planned or running", serial=s))
+            else:
+                continue
+            risky.append(s)
+        if not risky:
+            return serials
+        box = QMessageBox(QMessageBox.Warning, _("Wipe drives"), "\n".join(lines), QMessageBox.Cancel, self)
+        anyway = box.addButton(_("Wipe anyway"), QMessageBox.DestructiveRole)
+        others = box.addButton(_("Only the others"), QMessageBox.AcceptRole) if len(risky) < len(serials) else None
+        box.setDefaultButton(others or box.button(QMessageBox.Cancel))
+        box.exec()
+        if box.clickedButton() is anyway:
+            return serials
+        if others is not None and box.clickedButton() is others:
+            return [s for s in serials if s not in risky]
+        return []
+
     def do_shred(self):
-        sel = self.selected_serials()
-        busy = set(self._wiping(sel)) | set(self._installing(sel))  # not twice, not during an installation
-        serials = [s for s in self._online_selected() if s not in busy]
+        serials = self._shred_conflicts(self._online_selected())
         if not serials:
             return
         targets = []
@@ -3832,15 +4085,14 @@ class MainWindow(QMainWindow):
             ssd = ssd or any((d.get("type") or "HDD") != "HDD" for d in drives)
             disks = [f"{d['name']}: {d.get('size')} {d.get('type')} {d.get('model') or ''}" for d in drives]
             targets.append((s, (r.get("system") or {}).get("model"), disks or [_("(drive list not reported yet)")]))
-        dlg = ShredDialog(self, targets, ssd=ssd)
+        dlg = ShredDialog(self, targets, ssd=ssd, queued=any(self.tasks.busy(s) for s in serials))
         if dlg.exec() == QDialog.Accepted:
-            self._send(serials, "shred", **dlg.params())
+            self._add_tasks(serials, "shred", dlg.params())
 
     def do_recheck(self):
-        testing = set(self._testing(self.selected_serials()))
-        serials = [s for s in self._online_selected() if s not in testing]  # running already
+        serials = self._can_add(self._online_selected(), "tests")  # not while tests run or are planned
         if serials:
-            self._send(serials, "recheck")
+            self._add_tasks(serials, "tests", {})
 
     def do_stop_tests(self):
         serials = self._testing(self.selected_serials())
@@ -3959,8 +4211,11 @@ class MainWindow(QMainWindow):
                 and present.install_interrupted(self.db.get(s) or {})]
 
     def do_install(self):
-        busy = set(self._wiping(self.selected_serials())) | set(self._installing(self.selected_serials()))
-        serials = [s for s in self._online_selected() if s not in busy]
+        online = self._online_selected()
+        serials = self._can_add(online, "install")
+        if len(serials) < len(online):
+            self.statusBar().showMessage(
+                _("{n} laptop(s) skipped: an installation is already planned or running", n=len(online) - len(serials)), 8000)
         if not serials:
             return
         resumable = self._resumable(serials)
@@ -3995,7 +4250,8 @@ class MainWindow(QMainWindow):
                 "report": dev.get("report"),
                 "installed": dev.get("installed"),
             })
-        dlg = contentgui.InstallDialog(self, self.store, self.cfg, targets, self._probe, self.open_content_manager)
+        dlg = contentgui.InstallDialog(self, self.store, self.cfg, targets, self._probe, self.open_content_manager,
+                                       queued=any(self.tasks.busy(s) for s in serials))
         if dlg.exec() != QDialog.Accepted:
             return
         try:
@@ -4009,20 +4265,62 @@ class MainWindow(QMainWindow):
                 server_config.set_value(self.cfg.path, "fragment_mb", str(dlg.fragment.value()))
             except OSError as exc:
                 log.warning("could not store fragment_mb: %s", exc)
-        failed = [s for s in serials if self.backend.send_command(s, "install", **params[s]) is None]
-        if failed:
-            QMessageBox.warning(self, _("Not sent"), _("Could not send to:") + "\n" + "\n".join(failed))
+        self._add_tasks(serials, "install", params)
+
+    def _resume_params(self, serial):
+        st = present.install_interrupted(self.db.get(serial) or {})
+        if not st:
+            return None
+        opts = st.get("options") or {}
+        return {"resume": st, "port": self.cfg.content_port,
+                "fragment": opts.get("fragment") or getattr(self.cfg, "fragment_mb", 1024) * 1024 * 1024}
 
     def resume_install(self, serials):
-        for s in serials:
-            st = present.install_interrupted(self.db.get(s) or {})
-            if not st:
-                continue
-            opts = st.get("options") or {}
-            params = {"resume": st, "port": self.cfg.content_port,
-                      "fragment": opts.get("fragment") or getattr(self.cfg, "fragment_mb", 1024) * 1024 * 1024}
-            if self.backend.send_command(s, "install", **params) is None:
-                QMessageBox.warning(self, _("Not sent"), _("Could not send to:") + "\n" + s)
+        params = {s: self._resume_params(s) for s in serials}
+        self._add_tasks([s for s in serials if params[s]], "install", params)
+
+    # ---------------------------------------------------------- task list
+
+    def remove_task(self, task_id):
+        try:
+            self.tasks.remove(task_id)
+        except _tasks.TaskRefused as exc:
+            self.statusBar().showMessage(_(str(exc)), 6000)
+
+    def clear_tasks(self, serial):
+        planned = [t for t in self.tasks.tasks(serial) if t["state"] == "queued"]
+        if planned:
+            box = QMessageBox(QMessageBox.Question, _("Clear list"),
+                              _("Also remove {n} planned task(s)? They will not run.", n=len(planned)),
+                              QMessageBox.Yes | QMessageBox.Cancel, self)
+            box.button(QMessageBox.Yes).setText(_("Clear list"))
+            box.setDefaultButton(QMessageBox.Cancel)
+            if box.exec() != QMessageBox.Yes:
+                return
+        self.tasks.clear(serial)
+
+    def proceed_tasks(self, task_id):
+        self.tasks.proceed(task_id)
+
+    def retry_task(self, task_id):
+        """Add a task again with the same settings; an interrupted
+        installation goes on where it stopped."""
+        t = self.db.task(task_id)
+        if t is None:
+            return
+        params = dict(t["params"])
+        if t["kind"] == "install":
+            params = self._resume_params(t["serial"]) or params
+        try:
+            self.tasks.add(t["serial"], t["kind"], params)
+        except _tasks.TaskRefused as exc:
+            QMessageBox.warning(self, _("Not added"), _(str(exc)))
+            return
+        if t["state"] == "failed" and not t["reviewed"]:
+            self.tasks.proceed(task_id)  # the new one replaces it
+
+    def set_tasks_shutdown(self, serial, on):
+        self.tasks.set_shutdown(serial, on)
 
     def do_stop_install(self):
         serials = self._installing(self.selected_serials())
