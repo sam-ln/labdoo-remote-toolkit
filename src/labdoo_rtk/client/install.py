@@ -285,8 +285,6 @@ def block_size_bytes(dev):
 
 
 def lsblk(dev=None):
-    import json
-
     args = ["lsblk", "-J", "-b", "-o", "NAME,KNAME,PATH,TYPE,SIZE,FSTYPE,LABEL,MOUNTPOINT,TRAN,ROTA,MODEL,SERIAL,PKNAME"]
     if dev:
         args.append(dev)
@@ -325,6 +323,19 @@ def release_disk(disk, out):
             sh(["swapoff", path], out, check=False)
         for mp in m.get(path, []):
             sh(["umount", mp], out, check=False)
+
+
+def source_on_disk(root, disk):
+    """True when the folder root is on a partition of disk."""
+    if not root:
+        return False
+    real = os.path.realpath(root)
+    m = mounts()
+    for d in _walk(lsblk(disk)):
+        for mp in m.get(d.get("path") or f"/dev/{d.get('kname')}", []):
+            if real == mp or real.startswith(mp.rstrip("/") + "/"):
+                return True
+    return False
 
 
 def usb_speed(kname):
@@ -515,6 +526,8 @@ class Installer:
             raise InstallError("the installation needs Linux and root")
         disk = self._target_disk()
         image = self.plan.get("image")
+        if image and source_on_disk(getattr(self.source, "root", None), disk):
+            raise InstallError("the content comes from the disk the image would be written to; choose another disk")
         self.frags = Fragments(self.fragment)
         if image:
             self._fetch_meta(image)
@@ -1312,6 +1325,7 @@ def scan_media(exclude_disk=None):
                 continue
             entry.update({
                 "device": path,
+                "disk": disk,
                 "label": d.get("label"),
                 "fstype": d.get("fstype"),
                 "usb_mbit": usb_speed(disk),

@@ -823,6 +823,7 @@ DE = {
     "The database {path} cannot be opened ({error}). Keep it under another name and start with an empty list?": "Die Datenbank {path} kann nicht geöffnet werden ({error}). Unter anderem Namen aufbewahren und mit einer leeren Liste starten?",
     "The content folder {path} was not found. Connect its drive or choose another folder.": "Der Inhaltsordner {path} wurde nicht gefunden. Sein Laufwerk anschließen oder einen anderen Ordner wählen.",
     "(not found - is the drive connected?)": "(nicht gefunden - ist das Laufwerk angeschlossen?)",
+    "The content is on {disk}; choose another disk for the image.": "Die Inhalte liegen auf {disk}; für das Image eine andere Festplatte wählen.",
     "Started in legacy BIOS mode; the image needs UEFI. Switch the BIOS to UEFI and start the stick again.": "Im Legacy-BIOS-Modus gestartet; das Image braucht UEFI. Im BIOS auf UEFI umstellen und den Stick neu starten.",
     "Starting": "Startet",
     "Stop": "Stopp",

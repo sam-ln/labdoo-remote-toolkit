@@ -730,3 +730,15 @@ def test_missing_chosen_folder_is_not_created(store):
     store.check_updates()
     wait_jobs(store)
     assert os.path.isdir(store.root)
+
+
+def test_source_on_target_disk(monkeypatch):
+    from labdoo_rtk.client import install
+
+    monkeypatch.setattr(install, "lsblk", lambda dev=None: [
+        {"path": "/dev/sdb", "children": [{"path": "/dev/sdb1"}]}])
+    monkeypatch.setattr(install, "mounts", lambda: {"/dev/sdb1": ["/media/usb"], "/dev/sda1": ["/media/other"]})
+    assert install.source_on_disk("/media/usb/content", "/dev/sdb")
+    assert not install.source_on_disk("/media/usb2/content", "/dev/sdb")
+    assert not install.source_on_disk("/media/other", "/dev/sdb")
+    assert not install.source_on_disk(None, "/dev/sdb")

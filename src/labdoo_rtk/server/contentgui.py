@@ -694,7 +694,7 @@ class InstallDialog(QDialog):
             warnings.append(_("Not in the language package, installed without them: {files}", files=", ".join(missing)))
         frag = self.fragment.value() * 1024 * 1024
         lines = []
-        old_client = []
+        blocked = []
         laptops = len(self.targets) if not self.src_drive.isChecked() else 1
         for t in self.targets:
             s = t["serial"]
@@ -706,7 +706,7 @@ class InstallDialog(QDialog):
             boot = (img or {}).get("boot")
             cv = (t.get("report") or {}).get("client_version")
             if needs_new_client((plan or {}).get("image")) and versions.compare(cv, NEW_IMAGE_CLIENT) == -1:
-                old_client.append(s)
+                blocked.append(s)
                 warnings.append(name + _("The stick has client {client}, which cannot install this image. Update the stick to {server}.",
                                          client=cv, server=__version__))
             if img and pr.get("uefi") is False and not (boot or {}).get("bios"):
@@ -724,6 +724,9 @@ class InstallDialog(QDialog):
                                          size=content.human(disk["size_bytes"]), n=gb))
             if not disk:
                 warnings.append(name + _("No disk to install on"))
+            elif img and (self.drive() or {}).get("disk") and self.drive()["disk"] == disk.get("name"):
+                blocked.append(s)  # blocks the installation as well
+                warnings.append(name + _("The content is on {disk}; choose another disk for the image.", disk=disk["name"]))
             if plan and (plan.get("image") or plan.get("content")) and pr and not pr.get("error"):
                 media = self.drive() or {}
                 est = estimate.estimate(plan, disk, t.get("report"), "drive" if media else "server",
@@ -749,7 +752,7 @@ class InstallDialog(QDialog):
             self.disk_combos[t["serial"]].currentData() for t in self.targets)
         if img and not self.erase.isChecked():
             ok = False
-        if old_client:
+        if blocked:
             ok = False
         if self.src_drive.isChecked() and not self.drive():
             ok = False
