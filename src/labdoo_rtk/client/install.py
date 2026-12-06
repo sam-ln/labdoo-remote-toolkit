@@ -811,6 +811,13 @@ class Installer:
         raise InstallError(f"{p['part']}: no partclone header")
 
     def _write_part(self, disk, p):
+        try:
+            self._write_part_data(disk, p)
+        except clonezilla.ImageError as exc:
+            # name the partition and file type, e.g. "sda1 (dd): not a partclone image"
+            raise InstallError(f"{p['part']} ({p['fs']}): {exc}") from None
+
+    def _write_part_data(self, disk, p):
         image = self.plan["image"]
         dev = self._part_dev(disk, p)
         size = block_size_bytes(dev)
