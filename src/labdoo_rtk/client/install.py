@@ -124,6 +124,8 @@ class HttpSource:
             except urllib.error.HTTPError as exc:
                 if exc.code in (403, 404):
                     raise InstallError(f"server: {rel}: {exc.code} {exc.reason}") from None
+                if exc.code == 416:  # shorter than in the plan
+                    raise InstallError(f"server: {rel} changed since the installation started") from None
                 failures += 1
                 self._wait(failures, exc)
             except (OSError, ValueError) as exc:

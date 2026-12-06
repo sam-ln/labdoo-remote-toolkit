@@ -371,6 +371,17 @@ def test_http_source_refuses_wrong_token(served):
         list(src.chunks("wiki-archive/content_list/EN_1.txt", 0, 10))
 
 
+def test_sources_notice_a_shorter_file(served, tmp_path):
+    data, port = served
+    rel = "wiki-archive/content_list/EN_1.txt"
+    size = len(data["files"][rel])
+    stop = threading.Event()
+    with pytest.raises(install.InstallError, match="changed"):
+        list(install.HttpSource(f"http://127.0.0.1:{port}/", "tok", stop).chunks(rel, size + 5, size + 10))
+    with pytest.raises(install.InstallError, match="shorter"):
+        list(install.DirSource(str(tmp_path / "root"), stop).chunks(rel, 0, size + 10))
+
+
 def test_fragment_must_fit_in_ram(monkeypatch):
     monkeypatch.setattr(install, "mem_available", lambda: 512 * 1024 * 1024)
     install.check_fragment_fits(128 * 1024 * 1024)
