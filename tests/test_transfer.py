@@ -66,3 +66,13 @@ def test_import_ignores_wrong_types(tmp_path):
     from labdoo_rtk.server import present
 
     present.summary(d, False)  # shows without errors
+
+
+def test_import_odd_values(tmp_path):
+    db = Database(str(tmp_path / "a.sqlite3"))
+    data = {"format": transfer.FORMAT, "markers": [{"name": "Bad", "color": "red; x"}],
+            "devices": [{"serial": " S9 ", "markers": ["Bad", "bad", "Bad"]}, {"serial": "S9"}]}
+    assert transfer.import_devices(db, data, overwrite=False) == (1, 0, 1)
+    assert db.get("S9") and transfer.existing(db, data) == ["S9"]
+    (marker,) = db.markers()
+    assert marker["color"] == "#c9ced6" and db.get("S9")["markers"] == [marker["id"]]

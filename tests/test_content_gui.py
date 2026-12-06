@@ -307,3 +307,13 @@ def test_manual_images_in_manager_and_install_dialog(app, store):
     ilg2, _c = make_dialog(store, dict(PROBE, uefi=False))
     ilg2.image.setCurrentIndex(labels.index(f"{MBR_IMAGE} (added manually)"))
     assert "UEFI" not in ilg2.warnings.text() and "legacy" not in ilg2.warnings.text()
+
+
+def test_needs_new_client():
+    from labdoo_rtk.server.contentgui import needs_new_client
+
+    gpt = {"boot": {"table": "gpt"}, "parts": [{"fs": "ext4"}], "meta": ["sda-pt.sf"]}
+    assert not needs_new_client(gpt) and not needs_new_client(None)
+    assert needs_new_client({**gpt, "parts": [{"fs": "dd"}, {"fs": "ext4"}]})
+    assert needs_new_client({**gpt, "boot": {"table": "dos"}})
+    assert needs_new_client({**gpt, "meta": ["swappt-sda5.info"]})

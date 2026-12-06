@@ -47,6 +47,7 @@ class Client:
         self._reported = set()
         self.started = False
         self.registered = False
+        self.install_state = None  # last state of an installation, sent again after a reconnect
 
     # ------------------------------------------------------------ outgoing
 
@@ -341,7 +342,7 @@ class Client:
                 self.set_stage("installing", detail, None if fraction is None else round(fraction, 4), quiet=True,
                                eta=eta, install=info)
 
-            inst = install.Installer(msg, source, lambda st: self.send("install_state", state=st), progress, out,
+            inst = install.Installer(msg, source, self._send_install_state, progress, out,
                                      self.install_stop)
             self.set_stage("installing", "starting", 0.0)
             try:
@@ -370,6 +371,10 @@ class Client:
             self.send("cmd_done", id=cid, rc=1, error=str(exc))
         finally:
             self.busy.release()
+
+    def _send_install_state(self, state):
+        self.install_state = state
+        self.send("install_state", state=state)
 
     def _cmd_stop_install(self, msg):
         if not self.busy.locked():
@@ -512,6 +517,9 @@ class Client:
         if snapshot:
             await ws.send(protocol.encode("report", data=snapshot, full=True))
         await ws.send(protocol.encode("stage", stage=self.stage[0], detail=self.stage[1], progress=self.stage[2]))
+        if self.install_state:
+            # the last state may have been lost with the old connection
+            await ws.send(protocol.encode("install_state", state=self.install_state))
         if not self.started:
             self.started = True
             step("Hardware checks")

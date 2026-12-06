@@ -38,6 +38,7 @@ checkpoint goes to the server, which keeps it; "Resume" sends it back.
 """
 
 import hashlib
+import json
 import logging
 import os
 import re
@@ -585,9 +586,21 @@ class Installer:
         disks = {d["name"]: d for d in storage.list_disks(False)}
         if self.state.get("disk"):
             want = self.state["disk"]
+
+            def same(d):
+                return d and d.get("serial") == want.get("serial") and d.get("size_bytes") == want.get("size_bytes")
+
             d = disks.get(want["name"])
-            if not d or d.get("serial") != want.get("serial") or d.get("size_bytes") != want.get("size_bytes"):
+            if not same(d) and want.get("serial"):
+                # the names can change after a restart (USB stick found first)
+                found = [x for x in disks.values() if same(x) and not x.get("is_boot_device")]
+                d = found[0] if len(found) == 1 else None
+            if not same(d):
                 raise InstallError(f"disk {want['name']} is not the one the installation started on")
+            if d["name"] != want["name"]:
+                self.out(f"the disk is now called {d['name']} (was {want['name']})")
+                self.state["disk"] = dict(want, name=d["name"], path=d["path"])
+                self.save()
             return d["path"]
         name = self.p.get("disk")
         d = disks.get(name)
@@ -957,6 +970,9 @@ class Installer:
         hostname = (self.state["options"].get("hostname") or "").strip()
         if not hostname or hostname == "labdoo-000xxxxx":
             return
+        if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9-]{0,62}", hostname):
+            self.out(f"hostname {hostname!r} is not valid; left as it is")
+            return
         for rel in ("etc/hosts", "etc/hostname"):
             path = os.path.join(root, rel)
             try:
@@ -1059,11 +1075,11 @@ class Installer:
                             continue
                         with open(prefs, encoding="utf-8", errors="surrogateescape") as f:
                             text = f.read()
-                        text = re.sub(
-                            r'user_pref\("browser\.startup\.homepage",.*',
-                            lambda _m: f'user_pref("browser.startup.homepage", "{homepages}");',
-                            text,
-                        )
+                        line = 'user_pref("browser.startup.homepage", %s);' % json.dumps(homepages)
+                        text, n = re.subn(r'user_pref\("browser\.startup\.homepage",.*', lambda _m: line, text)
+                        if not n:
+                            # a profile without its own start page yet
+                            text = text + ("" if not text or text.endswith("\n") else "\n") + line + "\n"
                         with open(prefs, "w", encoding="utf-8", errors="surrogateescape") as f:
                             f.write(text)
         self.out("Firefox start pages set")

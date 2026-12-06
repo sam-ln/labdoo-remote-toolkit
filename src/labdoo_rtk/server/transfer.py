@@ -8,6 +8,7 @@ passing.
 """
 
 import json
+import re
 import time
 
 from .. import __version__
@@ -91,7 +92,8 @@ def read(path):
 
 def existing(db, data):
     """Serials in the file that are already in the database."""
-    return [d["serial"] for d in data["devices"] if isinstance(d, dict) and d.get("serial") and db.get(d["serial"])]
+    serials = [d["serial"].strip() for d in data["devices"] if isinstance(d, dict) and isinstance(d.get("serial"), str)]
+    return list(dict.fromkeys(s for s in serials if s and db.get(s)))
 
 
 def import_devices(db, data, overwrite):
@@ -100,13 +102,14 @@ def import_devices(db, data, overwrite):
     markers are created by name. Returns (added, updated, skipped)."""
     by_name = {m["name"].casefold(): m["id"] for m in db.markers()}
     listed = data.get("markers") if isinstance(data.get("markers"), list) else []
-    colors = {m.get("name"): m.get("color") for m in listed if isinstance(m, dict) and isinstance(m.get("color"), str)}
+    colors = {m.get("name"): m.get("color") for m in listed
+              if isinstance(m, dict) and isinstance(m.get("color"), str) and re.fullmatch(r"#[0-9a-fA-F]{6}", m["color"])}
     added = updated = skipped = 0
     for d in data["devices"]:
         if not isinstance(d, dict) or not isinstance(d.get("serial"), str) or not d["serial"].strip():
             skipped += 1
             continue
-        serial = d["serial"]
+        serial = d["serial"].strip()
         known = db.get(serial) is not None
         if known and not overwrite:
             skipped += 1
@@ -119,7 +122,8 @@ def import_devices(db, data, overwrite):
             key = name.casefold()
             if key not in by_name:
                 by_name[key] = db.add_marker(name, colors.get(name) or "#c9ced6")
-            ids.append(by_name[key])
+            if by_name[key] not in ids:
+                ids.append(by_name[key])
         fields = {k: d.get(k) if isinstance(d.get(k), TYPES[k]) else None for k in FIELDS if k != "serial"}
         db.put_device(serial, fields, ids)
         if known:
