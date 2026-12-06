@@ -365,68 +365,6 @@ def usb_speed(kname):
     return None
 
 
-def _child(parent, name):
-    """The entry of parent named name in any letter case, or None."""
-    try:
-        return next((e for e in sorted(os.listdir(parent)) if e.lower() == name.lower()), None)
-    except OSError:
-        return None
-
-
-VENDOR_ORDER = ("ubuntu", "debian")
-FALLBACK_SKIP = ("bootx64.csv", "fbx64.efi")
-
-
-def fallback_loader(esp_root, say=lambda text: None):
-    """Put the system's loader at the firmware's fallback path
-    EFI/BOOT/BOOTX64.EFI on a mounted EFI partition, unless one is there.
-
-    The Labdoo image starts from EFI/ubuntu/shimx64.efi, which needs a boot
-    entry in the firmware (NVRAM). Some laptops drop or ignore that entry and
-    then find no bootable device. Shim at EFI/BOOT loads grubx64.efi from its
-    own folder, and Ubuntu's signed GRUB reads /EFI/ubuntu/grub.cfg, so the
-    system starts without a boot entry. Returns a text, or None if nothing
-    was done."""
-    efi_name = _child(esp_root, "EFI")
-    if efi_name is None:
-        say("no EFI folder on the EFI partition")
-        return None
-    efi = os.path.join(esp_root, efi_name)
-    boot_name = _child(efi, "BOOT")
-    if boot_name and _child(os.path.join(efi, boot_name), "BOOTX64.EFI"):
-        say(f"UEFI fallback loader EFI/{boot_name}/{_child(os.path.join(efi, boot_name), 'BOOTX64.EFI')} is there already")
-        return None
-    vendors = [d for d in sorted(os.listdir(efi), key=str.lower)
-               if os.path.isdir(os.path.join(efi, d)) and d.lower() != "boot"]
-    vendors.sort(key=lambda d: (VENDOR_ORDER.index(d.lower()) if d.lower() in VENDOR_ORDER else len(VENDOR_ORDER),
-                                d.lower()))
-    for loader_name in ("shimx64.efi", "grubx64.efi"):
-        for v in vendors:
-            loader = _child(os.path.join(efi, v), loader_name)
-            if loader:
-                break
-        else:
-            continue
-        break
-    else:
-        say("no shimx64.efi or grubx64.efi on the EFI partition: no fallback loader set")
-        return None
-    src = os.path.join(efi, v)
-    boot_name = boot_name or "BOOT"
-    boot = os.path.join(efi, boot_name)
-    os.makedirs(boot, exist_ok=True)
-    shutil.copyfile(os.path.join(src, loader), os.path.join(boot, "BOOTX64.EFI"))
-    for name in sorted(os.listdir(src)):
-        low = name.lower()
-        if name == loader or low in FALLBACK_SKIP or not (low.endswith(".efi") or low == "grub.cfg"):
-            continue
-        if os.path.isfile(os.path.join(src, name)) and not _child(boot, name):
-            shutil.copyfile(os.path.join(src, name), os.path.join(boot, name))
-    text = f"UEFI fallback loader: EFI/{boot_name}/BOOTX64.EFI from EFI/{v}/{loader} (starts without a boot entry)"
-    say(text)
-    return text
-
-
 def uefi():
     """Started in UEFI mode (the Labdoo image boots with UEFI)."""
     return os.path.isdir("/sys/firmware/efi")
@@ -676,9 +614,8 @@ class Installer:
             if uefi() and not boot["uefi"]:
                 self.out("this image starts only in legacy BIOS mode: switch the BIOS to legacy mode (CSM) after the installation")
             if not uefi() and boot["uefi"]:
-                self.out("the stick was started in legacy BIOS mode: no UEFI boot entry can be set; the system starts "
-                         "through the fallback loader EFI/BOOT/BOOTX64.EFI. If the laptop does not start it, start the "
-                         "stick in UEFI mode and resume or install again.")
+                self.out("the stick was started in legacy BIOS mode: no UEFI boot entry can be set, the laptop will "
+                         "start the system only in legacy mode (CSM). For UEFI, start the stick in UEFI mode.")
             if not self.done("partition"):
                 self.report("partition table", phase="partition")
                 self._partition(disk)
@@ -703,11 +640,9 @@ class Installer:
                     self._resize(self._part_dev(disk, p))
                 self.mark("resize")
             if not self.done("efi"):
-                if boot["table"] == "gpt" and boot["uefi"]:
+                if boot["table"] == "gpt" and uefi():
                     self.report("boot entry", phase="boot")
-                    self._fallback(disk)
-                    if uefi():
-                        self._efi(disk)
+                    self._efi(disk)
                 self.mark("efi")
         cont = self.plan.get("content")
         root = self._mount_root(disk, need=bool(cont))
@@ -1082,35 +1017,6 @@ class Installer:
         if fs in ("ext2", "ext3", "ext4"):
             sh(["e2fsck", "-f", "-y", dev], self.out, check=False)
             sh(["resize2fs", "-p", "-f", dev], self.out)
-
-    def _fallback(self, disk):
-        """The fallback loader on the image's EFI partition (see
-        fallback_loader); never stops the installation."""
-        esp = next((p for p in (self.plan.get("image") or {}).get("parts") or []
-                    if str(p.get("fs", "")).lower() == "vfat" or str(p.get("fs", "")).lower().startswith("fat")), None)
-        if esp is None:
-            self.out("no EFI partition in the image: no fallback loader set")
-            return
-        dev = self._part_dev(disk, esp)
-        mnt = tempfile.mkdtemp(prefix="labdoo-rtk-esp-")
-        mounted = False
-        try:
-            r = subprocess.run(["mount", "-t", "vfat", dev, mnt], capture_output=True, text=True, env=clean_env())
-            if r.returncode != 0:
-                self.out(f"cannot mount the EFI partition {dev}: {(r.stderr or r.stdout).strip()}; no fallback loader set")
-                return
-            mounted = True
-            fallback_loader(mnt, self.out)
-        except Exception as exc:
-            self.out(f"fallback loader not set: {exc}")
-        finally:
-            if mounted:
-                subprocess.run(["sync"], env=clean_env())
-                subprocess.run(["umount", mnt], capture_output=True, env=clean_env())
-            try:
-                os.rmdir(mnt)
-            except OSError:
-                pass
 
     def _efi(self, disk):
         if not which("update-efi-nvram-boot-entry"):
