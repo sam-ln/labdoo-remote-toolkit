@@ -51,6 +51,7 @@ class Client:
         self.job = None  # "wipe" or "install" while self.busy is held
         self.stage_eta = None
         self.local = {}  # id -> emit(event) for commands from the console
+        self.activity = {}  # job -> last stage of it, for the console's status line
         self._local_n = 0
         self._reported = set()
         self.started = False
@@ -79,6 +80,9 @@ class Client:
     def set_stage(self, stage, detail="", progress=None, quiet=False, eta=None, **extra):
         self.stage = (stage, detail, progress)
         self.stage_eta = eta
+        kind = JOB_OF_STAGE.get(stage)
+        if kind:
+            self.activity[kind] = {"stage": stage, "detail": detail, "progress": progress, "eta": eta}
         if not quiet:
             log.info("%s", _stage_line(stage, detail), extra={"kind": "stage"})
         # eta: estimated seconds left while wiping or installing
@@ -334,6 +338,8 @@ class Client:
             return
         self.job = "install"
         try:
+            if str(cid).startswith("local:") and not msg.get("fragment"):
+                msg = dict(msg, fragment=install.auto_fragment())
             self.install_stop.clear()
             resume = msg.get("resume") if isinstance(msg.get("resume"), dict) else None
             opts = (resume or {}).get("options") or msg
@@ -470,10 +476,12 @@ class Client:
             "connected": self.ws is not None,
             "server": f"{self.server_host}:{self.server_port}" if self.server_host else None,
             "override": f"{self.override[0]}:{self.override[1]}" if self.override else None,
+            "configured": bool(self.cfg.token),
             "stage": _stage_line(stage, detail),
             "progress": progress,
             "eta": self.stage_eta,
             "jobs": jobs,
+            "activity": {j: self.activity.get(j) for j in jobs},
             "tested": bool(self.report.get("checks_done")),
             "wiped": (self.report.get("shred") or {}).get("ok"),
             "wifi": self.wifi_iface,
@@ -502,9 +510,61 @@ class Client:
             out.append({k: d.get(k) for k in ("name", "size", "type", "model", "transport")} | {"target": why is None, "why": why})
         return {"disks": out, "refused": refused}
 
+    def media(self):
+        """Drives on the laptop with Labdoo images or language packages."""
+        return {"media": install.scan_media()}
+
+    def scan_paths(self, image=None, package=None):
+        """Install plan from paths typed in the console: an image folder
+        and/or a language package list (wiki-archive/content_list/xx.txt)."""
+        plan, roots = {"image": None, "content": None}, []
+        if image:
+            image = os.path.realpath(image)
+            if not os.path.isdir(image):
+                raise ValueError(f"no folder {image}")
+            root = os.path.dirname(image)
+            if os.path.basename(root) == install.content.IMAGES_DIR:
+                root = os.path.dirname(root)
+            found = [i for i in install.scan_root(root)["images"]
+                     if os.path.realpath(os.path.join(root, i["path"])) == image]
+            if not found:
+                raise ValueError(f"no Clonezilla image that can be installed in {image}")
+            plan["image"] = found[0]
+            roots.append((root, "image"))
+        if package:
+            package = os.path.realpath(package)
+            if not os.path.isfile(package):
+                raise ValueError(f"no file {package}")
+            lists_dir = os.path.dirname(package)
+            root = os.path.dirname(os.path.dirname(lists_dir))
+            if not lists_dir.endswith(os.path.join(*install.content.LISTS_DIR.split("/"))):
+                raise ValueError(f"{package} is not in a {install.content.LISTS_DIR} folder")
+            name = install.content.list_name(os.path.basename(package))
+            found = [x for x in install.scan_root(root)["lists"] if x["list"] == name]
+            if not found:
+                raise ValueError(f"{os.path.basename(package)} names no content found next to it")
+            x = found[0]
+            plan["content"] = {"list": x["list"], "langs": x["langs"], "missing": x.get("missing") or []}
+            roots.append((root, "content"))
+        if not roots:
+            raise ValueError("nothing to install")
+        common = os.path.commonpath([r for r, _k in roots])
+        for root, kind in roots:
+            if root != common:  # paths in the plan are relative to the common folder
+                prefix = os.path.relpath(root, common)
+                if kind == "image":
+                    plan["image"] = dict(plan["image"], path=f"{prefix}/{plan['image']['path']}")
+                else:
+                    plan["content"]["langs"] = [
+                        dict(lang, items=[dict(i, path=f"{prefix}/{i['path']}") for i in lang["items"]])
+                        for lang in plan["content"]["langs"]]
+        return {"media": common, "plan": plan, "roots": [r for r, _k in roots]}
+
     def connect_to(self, host, port=None):
         """Console "connect": use this server from now on; empty or "auto"
         finds the server again. Called in the event loop."""
+        if not self.cfg.token:
+            raise ValueError(NOT_CONFIGURED_SHORT)
         host = (host or "").strip()
         if host in ("", "auto"):
             self.override = None
@@ -558,6 +618,9 @@ class Client:
         self.started = False
         if IS_LINUX:
             self.control, _path = await control.serve(self)
+        if not self.cfg.token:
+            # no server configuration: no token, so no server would accept us
+            await asyncio.Event().wait()
         attempt = 0
         while True:
             attempt += 1
@@ -706,6 +769,15 @@ def _stage_line(stage, detail):
     return f"{label}: {detail}" if detail else label
 
 
+JOB_OF_STAGE = {"collecting": "tests", "stress_test": "tests", "shredding": "wipe", "installing": "install"}
+NOT_CONFIGURED_SHORT = "this stick is not set up for a server; the client works only on this laptop"
+NOT_CONFIGURED = (
+    "Not set up for a server: this client works only on this laptop.",
+    "To use the server, set up the stick in the server: Prepare USB Boot Device,",
+    "step 2 \"Configure client\".",
+)
+
+
 def _addresses():
     """{interface: [IPv4]} without loopback."""
     try:
@@ -800,6 +872,8 @@ class LogFormatter(logging.Formatter):
         c = (lambda code, text: f"{code}{text}{_RESET}") if self.color else (lambda code, text: text)
         if kind == "banner":
             return c(_ORANGE, msg)
+        if kind == "notice":
+            return "\n" + c(_YELLOW + _BOLD, msg) + "\n"
         if kind == "heading":
             return "\n" + c(_BOLD + _ORANGE, msg)
         t = c(_DIM, self.formatTime(record, "%H:%M:%S"))
@@ -901,14 +975,16 @@ def main(argv=None):
     step(f"Labdoo Remote Toolkit Client {__version__}")
     log.info("config     %s", cfg.source)
     local = args.report or args.wifi_test  # no server involved
-    if not local:
+    if not local and cfg.token:
         log.info("server     %s:%d, discovery %s", cfg.host, cfg.port, "on" if cfg.discovery else "off")
     if not args.report:
         log.info("Wi-Fi      %s", repr(cfg.wifi_ssid) if cfg.wifi_ssid else "not configured")
     if not args.wifi_test:
         log.info("stress     %s", f"{cfg.stress_seconds} s" if cfg.stress_seconds else "off")
     if not cfg.token and not local:
-        log.warning("no token in the config: the server will reject this client")
+        width = max(len(line) for line in NOT_CONFIGURED) + 4
+        box = ["#" * width] + [f"# {line:<{width - 4}} #" for line in NOT_CONFIGURED] + ["#" * width]
+        log.warning("%s", "\n".join(box), extra={"kind": "notice"})
     if IS_LINUX and os.geteuid() != 0:
         log.warning("not running as root: serial number, SMART and shred will not work")
 

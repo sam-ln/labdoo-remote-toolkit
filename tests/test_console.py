@@ -35,12 +35,16 @@ def test_parse_address():
 def test_completions_and_hints():
     c = console.Console(say=lambda *a: None)
     c.drive_names = {"sda"}
-    c.programs = {"connman": ("network", ["cmst"])}
+    c.programs = {"connman": ("network", ["cmst"]), "zzzfm": ("file manager", ["zzzfm"])}
     assert [w for w, _t in c.completions("s")] == ["status", "shred", "stop", "shutdown"]
+    assert ("zzzfm", "file manager") in c.completions("z") and ("zzfm", "file manager") in c.completions("zz")
+    assert ("cmst", "network and Wi-Fi settings") in c.completions("cm")
     assert ("sda", "drive") in c.completions("shred ")
     assert [w for w, _t in c.completions("shred sda ra")] == ["random"]
     assert "sda" not in [w for w, _t in c.completions("shred sda ")]  # given already
-    assert c.completions("open ") == [("connman", "network")]
+    assert c.hint("zzzfm") == "zzzfm  - opens: file manager"
+    assert c.hint("ls -l").startswith("runs ")
+    assert [w for w, _t in c.completions("install no-")] == ["no-image", "no-package"]
     assert c.completions("stop t") == [("tests", "the hardware tests")]
     assert c.hint("shred").startswith("shred [all|<drive>...]")
     assert "unknown command" in c.hint("xyz")
@@ -55,12 +59,18 @@ class Fake:
         self.answers = list(answers)
         self.status = status or {"jobs": []}
 
-        async def ask(question, choices, default, hint):
+        async def ask(question, choices, default, hint, paths=False):
             self.asked.append(question)
             return (self.answers.pop(0) if self.answers else "") or default or ""
 
         async def request(req, timeout=None):
             self.sent.append(req)
+            if req["op"] == "media":
+                return {"type": "result", "media": MEDIA}
+            if req["op"] == "scan_paths":
+                return {"type": "result", "media": "/m", "plan": {
+                    "image": {"name": "img"} if req["image"] else None,
+                    "content": {"list": "de_150", "langs": []} if req["package"] else None}}
             if req["op"] == "drives":
                 return dict(DRIVES, type="result")
             if req["op"] == "status":
@@ -136,12 +146,83 @@ def test_stop_power_connect_open(monkeypatch):
     assert f.runs()[-1]["action"] == "reboot"
     f.run("connect 10.0.0.9:4000")
     assert {"op": "connect", "host": "10.0.0.9", "port": 4000} in f.sent and "connecting to 10.0.0.9" in f.said
-    f.c.programs = {"connman": ("network", ["cmst"])}
     monkeypatch.setattr(console, "available_programs", lambda: {"connman": ("network", ["cmst"])})
-    f.run("open connman")
-    assert ["cmst"] in f.sent
-    f.run("open gparted")
+    f.run("connman")
+    assert ["cmst"] in f.sent and "opening connman" in f.said
+    f.run("cmst")
+    assert f.sent.count(["cmst"]) == 2
+    f.run("gparted")
     assert "gparted is not installed here" in f.said
+
+
+def test_other_programs_run_with_output(monkeypatch):
+    f = Fake(monkeypatch)
+    f.run("echo hello world")
+    assert "hello world" in f.said
+    f.run("false")
+    assert "false: exit code 1" in f.said
+    f.run("no-such-program-xyz")
+    assert any("unknown command no-such-program-xyz" in s for s in f.said)
+
+
+MEDIA = [{"root": "/m/labdoo", "disk": "sdb", "device": "/dev/sdb1", "label": "LABDOO", "fstype": "exfat",
+          "images": [{"name": "ubuntu-labdoo", "path": "GENERIC_images/ubuntu-labdoo"}],
+          "lists": [{"list": "de_150", "langs": [{"lang": "de", "items": []}], "missing": []},
+                    {"list": "en_150", "langs": [{"lang": "en", "items": []}], "missing": []}]}]
+INSTALL_DRIVES = {"disks": [
+    {"name": "sda", "size": "500 GB", "type": "HDD", "transport": "sata", "target": True, "why": None},
+    {"name": "sdb", "size": "1 TB", "type": "HDD", "transport": "usb", "target": False, "why": "USB drive"},
+    {"name": "sdc", "size": "16 GB", "type": "USB", "transport": "usb", "target": False, "why": "boot drive"}]}
+
+
+def test_install_from_the_drive_interactive(monkeypatch):
+    f = Fake(monkeypatch, answers=["", "2", "", "labdoo-00067212", "", "yes"])
+    monkeypatch.setitem(DRIVES, "disks", INSTALL_DRIVES["disks"])
+    f.run("install")
+    assert f.asked == ["Image (number, or none)? ", "Language package (number, or none)? ", "Install on which disk? ",
+                       "Hostname: ", "Shut down when done? ",
+                       "Install ubuntu-labdoo and en_150 on sda? Everything on sda is lost. "]
+    p = f.runs()[0]["params"]
+    assert p["disk"] == "sda" and p["media"] == "/m/labdoo" and p["source"] == "drive"  # not sdb: the content is there
+    assert p["plan"]["image"]["name"] == "ubuntu-labdoo" and p["plan"]["content"]["list"] == "en_150"
+    assert p["hostname"] == "labdoo-00067212" and p["shutdown"] is False
+
+
+def test_install_with_paths_asks_nothing(monkeypatch, tmp_path):
+    img = tmp_path / "img"
+    img.mkdir()
+    lst = tmp_path / "de_150.txt"
+    lst.write_text("x")
+    f = Fake(monkeypatch)
+    monkeypatch.setitem(DRIVES, "disks", INSTALL_DRIVES["disks"])
+    f.run(f"install {img} {lst} to sda hostname labdoo-00000001 shutdown")
+    assert f.asked == []
+    assert {"op": "scan_paths", "image": str(img), "package": str(lst)} in f.sent
+    p = f.runs()[0]["params"]
+    assert p["disk"] == "sda" and p["hostname"] == "labdoo-00000001" and p["shutdown"] is True and p["media"] == "/m"
+    f.run("install no-image /nowhere.txt to sdc")
+    assert "not found: /nowhere.txt" in f.said and "not a disk to install on: sdc" in f.said
+
+
+def test_install_content_only_asks_rest(monkeypatch, tmp_path):
+    lst = tmp_path / "de_150.txt"
+    lst.write_text("x")
+    f = Fake(monkeypatch, answers=["", "", "", "yes"])
+    monkeypatch.setitem(DRIVES, "disks", INSTALL_DRIVES["disks"])
+    f.run(f"install {lst}")
+    assert f.asked == ["Image folder: ", "Install on which disk? ", "Shut down when done? ",
+                       "Install de_150 into the system on sda? "]  # no hostname without an image
+    assert f.runs()[0]["params"]["plan"]["image"] is None
+
+
+def test_wipe_and_install_not_together(monkeypatch):
+    f = Fake(monkeypatch, status={"jobs": ["tests", "install"]})
+    f.run("shred all random 3 stay-on")
+    assert "wipe not possible: an installation is running" in f.said
+    f.status = {"jobs": ["wipe"]}
+    f.run("install")
+    assert "installation not possible: a wipe is running" in f.said
+    assert f.runs() == []
 
 
 def test_help_and_unknown(monkeypatch):
@@ -153,12 +234,23 @@ def test_help_and_unknown(monkeypatch):
     assert asyncio.run(f.c.handle("exit")) is False
 
 
+def test_status_bar():
+    assert console.status_bar(None) == "Client service not running"
+    assert console.status_bar({"configured": False, "jobs": []}) == "Local only - not set up for a server"
+    bar = console.status_bar({"configured": True, "connected": True, "server": "10.0.0.5:47810",
+                              "jobs": ["tests", "wipe"],
+                              "activity": {"tests": {"stage": "stress_test", "detail": "30/60s"},
+                                           "wipe": {"stage": "shredding", "progress": 0.5, "eta": None}}})
+    assert bar == "Server 10.0.0.5:47810 - connected   testing: stress test 30/60s   wiping 50 %"
+    assert console.status_bar({"jobs": ["install"], "activity": {"install": {"progress": 0.19}}}).endswith("installing 19 %")
+
+
 def test_status_lines():
     lines = console.status_lines({"connected": False, "server": "10.0.0.5:47810", "serial": "S", "version": "1",
-                                  "addresses": {"wlan0": ["10.0.0.7"]}, "jobs": ["tests", "wipe"], "progress": 0.5,
-                                  "eta": 3600, "stage": "wiping: sda 50%", "tested": False, "wiped": None})
-    assert lines[0] == "server     not connected (trying 10.0.0.5:47810)"
-    assert lines[3].startswith("running    tests, wipe 50 %, ") and "left" in lines[3]
+                                  "addresses": {"wlan0": ["10.0.0.7"]}, "jobs": ["tests", "wipe"],
+                                  "activity": {"wipe": {"progress": 0.5, "eta": 3600}}, "stage": "wiping: sda 50%", "tested": False, "wiped": None})
+    assert lines[0] == "server     Server - not connected, trying 10.0.0.5:47810"
+    assert lines[3].startswith("running    testing, wiping") and "left" in lines[3]
 
 
 def test_follow_reads_new_lines_and_restarts(tmp_path):
@@ -213,6 +305,11 @@ def test_control_socket_with_the_client(tmp_path, monkeypatch):
             assert done["error"] == "refused: not a drive to wipe: sdc"
             done = await console.request({"op": "run", "action": "exec", "params": {"cmd": "id"}})
             assert "unknown command" in done["error"]
+            res = await console.request({"op": "connect", "host": "10.0.0.9", "port": 4000})
+            assert "not set up for a server" in res["error"]  # no token: no server would accept us
+            st = await console.request({"op": "status"})
+            assert st["configured"] is False
+            client.cfg.token = "t"
             res = await console.request({"op": "connect", "host": "10.0.0.9", "port": 4000})
             assert res["text"] == "connecting to 10.0.0.9:4000" and client.override == ("10.0.0.9", 4000)
             assert client.wake.is_set() and client.resolve_server() == [("10.0.0.9", 4000)]

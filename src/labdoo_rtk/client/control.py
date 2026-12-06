@@ -7,6 +7,8 @@ per connection, answered with JSON lines:
     {"op": "status"}                          -> {"type": "result", ...}
     {"op": "drives"}                          -> {"type": "result", "disks": [...], "refused": ...}
     {"op": "connect", "host": h, "port": p}   -> {"type": "result", ...}
+    {"op": "media"}                           -> {"type": "result", "media": [...]} (install.scan_media)
+    {"op": "scan_paths", "image": p, "package": p} -> {"type": "result", "media": root, "plan": {...}}
     {"op": "run", "action": a, "params": {}}  -> {"type": "cmd_output", ...}* {"type": "cmd_done", ...}
 
 The socket is open to all local users: whoever sits at the laptop can do
@@ -22,7 +24,7 @@ log = logging.getLogger(__name__)
 
 SOCKETS = ("/run/labdoo-rtk-client.sock", "/tmp/labdoo-rtk-client.sock")
 # what the console may run (the server can do more, e.g. exec and install)
-LOCAL_ACTIONS = {"recheck", "stop_tests", "shred", "stop_shred", "stop_install", "shutdown", "reboot"}
+LOCAL_ACTIONS = {"recheck", "stop_tests", "shred", "stop_shred", "install", "stop_install", "shutdown", "reboot"}
 
 
 async def serve(client, paths=None):
@@ -58,6 +60,17 @@ async def _connection(client, reader, writer):
             loop = asyncio.get_running_loop()
             result = await loop.run_in_executor(None, client.drives)
             await _write(writer, dict(result, type="result"))
+        elif op == "media":
+            loop = asyncio.get_running_loop()
+            result = await loop.run_in_executor(None, client.media)
+            await _write(writer, dict(result, type="result"))
+        elif op == "scan_paths":
+            loop = asyncio.get_running_loop()
+            try:
+                result = await loop.run_in_executor(None, client.scan_paths, req.get("image"), req.get("package"))
+                await _write(writer, dict(result, type="result"))
+            except ValueError as exc:
+                await _write(writer, {"type": "result", "error": str(exc)})
         elif op == "connect":
             try:
                 text = client.connect_to(req.get("host"), req.get("port"))

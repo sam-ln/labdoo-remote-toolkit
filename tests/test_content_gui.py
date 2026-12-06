@@ -383,3 +383,23 @@ def test_install_dialog_greys_out_downloads(app, store):
     dlg._downloads_changed()
     assert dlg.lst.findText("EN_1") > 0 and dlg.image.findText(IMAGE) > 0
     dlg.close()
+
+
+def test_wifi_detected_by_adapter_type(monkeypatch):
+    from labdoo_rtk.server import estimate
+
+    text = ("Hardware Port: Ethernet\nDevice: en0\nEthernet Address: aa\n\n"
+            "Hardware Port: Wi-Fi\nDevice: en1\nEthernet Address: bb\n")
+    assert estimate.mac_hardware_ports(text) == {"en0": "other", "en1": "wifi"}
+    import psutil
+    from types import SimpleNamespace
+
+    monkeypatch.setattr(psutil, "net_if_addrs", lambda: {"wlan0": [SimpleNamespace(address="127.0.0.1")]})
+    monkeypatch.setattr(psutil, "net_if_stats", lambda: {"wlan0": SimpleNamespace(speed=300)})
+    monkeypatch.setattr(estimate, "is_wifi", lambda iface: True)
+    monkeypatch.setattr(estimate, "wifi_details", lambda iface: {})  # e.g. netsh without location permission
+    link = estimate.server_link("127.0.0.1")
+    assert link["kind"] == "wifi" and link["bitrate_mbit"] == 300.0
+    assert estimate.link_rate(link)[1] == "Wi-Fi (300 Mbit/s)"
+    monkeypatch.setattr(estimate, "is_wifi", lambda iface: None)  # unknown: not called a cable
+    assert estimate.server_link("127.0.0.1")["kind"] is None

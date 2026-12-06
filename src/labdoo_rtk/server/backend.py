@@ -29,6 +29,7 @@ class Backend:
         self.thread = None
         self.clients = {}  # serial -> websocket
         self.stages = {}  # serial -> stage name (live)
+        self.testing = set()  # serials whose checks run, also next to a wipe or installation
         self.progress = {}  # serial -> shred progress 0..1, None if unknown
         self.eta = {}  # serial -> estimated seconds left of the shred or installation, None if unknown
         self.install = {}  # serial -> details of the running installation (item, fragments, rate)
@@ -197,6 +198,7 @@ class Backend:
             if serial and self.clients.get(serial) is ws:
                 del self.clients[serial]
                 stage = self.stages.pop(serial, None)
+                self.testing.discard(serial)
                 self.progress.pop(serial, None)
                 self.eta.pop(serial, None)
                 self.install.pop(serial, None)
@@ -216,6 +218,10 @@ class Backend:
         t = msg["type"]
         if t == "stage":
             stage = msg.get("stage")
+            if stage in ("collecting", "stress_test"):
+                self.testing.add(serial)
+            elif stage in ("done", "connected"):
+                self.testing.discard(serial)
             if self.stages.get(serial) in ("shredding", "installing") and stage in ("collecting", "stress_test", "done"):
                 # the checks still running next to a wipe or installation: that
                 # stays the stage, the check results show up in the tests anyway

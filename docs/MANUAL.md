@@ -80,7 +80,7 @@ A window on the laptop shows what it is doing: connecting to the Wi-Fi, finding 
 
 ### Commands on the laptop
 
-At the bottom of the window is an input line (`labdoo>`). Commands typed there run on this laptop, also without a server. Tab completes, the line below shows the parameters of the command you type, and missing parameters are asked for. Commands run in the background, so a wipe and the tests can run at the same time. Ctrl+C cancels a question.
+The window has a status line at the top (server connection, and what runs: "testing: stress test 30/60s", "wiping 50 %, 1 h left", "installing 19 %"), the log in the middle and an input line (`labdoo>`) at the bottom. Commands typed there run on this laptop, also without a server. Tab completes, the line below shows the parameters of the command you type, and missing parameters are asked for. Commands run in the background, so the tests can run during a wipe. A wipe and an installation never run at the same time. Ctrl+C cancels a question, PageUp and PageDown scroll the log.
 
 | Command | What it does |
 |---|---|
@@ -88,13 +88,21 @@ At the bottom of the window is an input line (`labdoo>`). Commands typed there r
 | `status` | connection to the server, what runs on the laptop, results |
 | `test` | runs all hardware checks and tests |
 | `shred` | wipes drives: `shred [all\|<drive>...] [random\|zeros] [<passes>] [shutdown\|stay-on] [ssd-erase]` |
-| `stop` | stops the tests, a wipe or an installation: `stop tests`, `stop shred` |
+| `install` | installs a Labdoo image and language package from a drive plugged into the laptop |
+| `stop` | stops the tests, a wipe or an installation: `stop tests`, `stop shred`, `stop install` |
 | `connect` | uses the server at this address: `connect 192.168.1.10` or `connect 192.168.1.10:47810`; `connect auto` finds it on the network again |
-| `open` | opens a program: `connman` (network and Wi-Fi), `files` (zzzFM), `terminal`, `gparted`, `tasks` (htop), `sound`, `browser`, `debuglog` |
 | `shutdown`, `restart` | switch the laptop off or restart it |
 | `exit` | closes the window; the client keeps running (reopen it with `labdoo-rtk-log` in a terminal) |
 
-`shred` alone asks which drives (Enter = all drives that may be wiped, never the boot stick), random data or zeros, how many passes (Labdoo standard: 3), whether to use an SSD's built-in erase, whether to shut down afterwards, and then for a last confirmation. With everything given, for example `shred sda random 3 stay-on`, it starts at once. A wipe started on the laptop shows on the server like any other.
+Program names open the program: `connman` (network and Wi-Fi), `zzzfm` (files), `terminal`, `gparted`, `gsmartcontrol`, `htop`, `sound`, `browser`, `debuglog` (the full client log). Other programs, such as `lsblk`, run with their output in the log.
+
+`shred` alone asks which drives (Enter = all drives that may be wiped, never the boot stick), random data or zeros, how many passes (Labdoo standard: 3), whether to use an SSD's built-in erase, whether to shut down afterwards, and then for a last confirmation. With everything given, for example `shred sda random 3 stay-on`, it starts at once.
+
+`install` alone looks on the drives plugged into the laptop for Labdoo images and language packages (in the folder layout of Labdoo's install disk, or an image folder anywhere) and lets you choose the drive, the image and the language package, then the disk to install on, the hostname and whether to shut down. You can also name everything: `install /media/USB/GENERIC_images/<image> /media/USB/wiki-archive/content_list/<package>.txt to sda hostname labdoo-00067212 stay-on`. Use `no-image` or `no-package` to install only one of them.
+
+What is started on the laptop shows on the server like anything started there.
+
+**Stick without server configuration:** when step 2 "Configure client" was skipped, the client does not look for a server. The window says so, the status line shows "Local only", and only the commands on the laptop work. To use the server, configure the stick in Prepare USB Boot Device, step 2.
 
 The laptop and the server computer must be in the same network. The laptop finds the server by itself and keeps trying until it does; you can start the laptops before the server. Nothing is written to the laptop's disk or the stick.
 

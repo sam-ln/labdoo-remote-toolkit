@@ -3683,7 +3683,10 @@ class MainWindow(QMainWindow):
 
     def _testing(self, serials):
         """Laptops whose checks run (started at connect or with "Re-run checks")."""
-        return [s for s in serials if self.backend.is_online(s) and self.backend.stages.get(s) in ("collecting", "stress_test")]
+        testing = getattr(self.backend, "testing", None)
+        if testing is None:
+            return [s for s in serials if self.backend.is_online(s) and self.backend.stages.get(s) in ("collecting", "stress_test")]
+        return [s for s in serials if self.backend.is_online(s) and s in testing]
 
     def _context_menu(self, pos):
         """Right click on the list: copy, the laptop actions, Labdoo page, remove."""
@@ -3705,9 +3708,10 @@ class MainWindow(QMainWindow):
         testing = self._testing(serials)
         n_online = sum(1 for s in serials if self.backend.is_online(s))
         for b, shown in (
-            (self.btn_shred, not wiping or n_online > len(wiping)),
+            # a wipe and an installation never run together on one laptop
+            (self.btn_shred, n_online > len(wiping) + len(installing) or not (wiping or installing)),
             (self.btn_stop, bool(wiping)),
-            (self.btn_install, not installing or n_online > len(installing)),
+            (self.btn_install, n_online > len(wiping) + len(installing) or not (wiping or installing)),
             (self.btn_stop_install, bool(installing)),
             (self.btn_cmd, True),
             (self.btn_recheck, not testing or n_online > len(testing)),
@@ -3772,8 +3776,9 @@ class MainWindow(QMainWindow):
         self._send(serials, action)
 
     def do_shred(self):
-        wiping = set(self._wiping(self.selected_serials()))
-        serials = [s for s in self._online_selected() if s not in wiping]  # not twice
+        sel = self.selected_serials()
+        busy = set(self._wiping(sel)) | set(self._installing(sel))  # not twice, not during an installation
+        serials = [s for s in self._online_selected() if s not in busy]
         if not serials:
             return
         targets = []

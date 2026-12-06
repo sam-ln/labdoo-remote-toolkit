@@ -134,7 +134,6 @@ def human(n):
 def server_link(client_ip):
     """How this computer reaches a laptop: {"kind", "band", "speed_mbit", ...}."""
     import socket
-    import sys
 
     import psutil
 
@@ -154,24 +153,118 @@ def server_link(client_ip):
         return info
     info["interface"] = iface
     stats = psutil.net_if_stats().get(iface)
-    wifi = None
     try:
-        if sys.platform.startswith("linux"):
-            wifi = _linux_wifi(iface)
-        elif sys.platform == "win32":
-            wifi = _windows_wifi(iface)
-        elif sys.platform == "darwin":
-            wifi = _mac_wifi(iface)
+        wifi = is_wifi(iface)
     except Exception:
         wifi = None
-    if wifi is not None:
-        info.update(wifi)
+    if wifi:
         info["kind"] = "wifi"
-    else:
+        try:
+            info.update(wifi_details(iface) or {})
+        except Exception:
+            pass
+        if not info.get("bitrate_mbit") and stats and stats.speed:
+            info["bitrate_mbit"] = float(stats.speed)  # the current Wi-Fi rate on Windows and Linux
+    elif wifi is False:
         info["kind"] = "ethernet"
         if stats and stats.speed:
             info["speed_mbit"] = stats.speed
     return info
+
+
+def is_wifi(iface):
+    """True for a Wi-Fi adapter, False for another one, None when unknown.
+    By the adapter type, not by the name or by netsh (which needs location
+    permission on Windows 11 and answers in the system language)."""
+    import os
+    import sys
+
+    if sys.platform.startswith("linux"):
+        return os.path.isdir(f"/sys/class/net/{iface}/wireless") or os.path.exists(f"/sys/class/net/{iface}/phy80211")
+    if sys.platform == "win32":
+        kind = windows_adapters().get(iface)
+        return None if kind is None else kind["type"] == IF_TYPE_IEEE80211
+    if sys.platform == "darwin":
+        ports = mac_hardware_ports()
+        return None if not ports else ports.get(iface) == "wifi"
+    return None
+
+
+def wifi_details(iface):
+    """Band and rate of a Wi-Fi adapter, as far as the system tells."""
+    import sys
+
+    if sys.platform.startswith("linux"):
+        return _linux_wifi(iface)
+    if sys.platform == "win32":
+        out = _windows_wifi(iface) or {}
+        rx = (windows_adapters().get(iface) or {}).get("rx")
+        if rx and not out.get("bitrate_mbit"):
+            out["bitrate_mbit"] = rx / 1e6
+        return out
+    if sys.platform == "darwin":
+        return _mac_wifi(iface)
+    return None
+
+
+IF_TYPE_IEEE80211 = 71
+
+
+def windows_adapters():
+    """{friendly name: {"type": IfType, "rx": receive link speed in bit/s}}
+    from GetAdaptersAddresses (psutil uses the same friendly names)."""
+    import ctypes
+    from ctypes import wintypes
+
+    class Adapter(ctypes.Structure):
+        pass
+
+    Adapter._fields_ = [
+        ("Length", wintypes.ULONG), ("IfIndex", wintypes.DWORD), ("Next", ctypes.POINTER(Adapter)),
+        ("AdapterName", ctypes.c_char_p), ("FirstUnicastAddress", ctypes.c_void_p),
+        ("FirstAnycastAddress", ctypes.c_void_p), ("FirstMulticastAddress", ctypes.c_void_p),
+        ("FirstDnsServerAddress", ctypes.c_void_p), ("DnsSuffix", ctypes.c_wchar_p),
+        ("Description", ctypes.c_wchar_p), ("FriendlyName", ctypes.c_wchar_p),
+        ("PhysicalAddress", ctypes.c_ubyte * 8), ("PhysicalAddressLength", wintypes.ULONG),
+        ("Flags", wintypes.ULONG), ("Mtu", wintypes.ULONG), ("IfType", wintypes.ULONG),
+        ("OperStatus", ctypes.c_int), ("Ipv6IfIndex", wintypes.ULONG), ("ZoneIndices", wintypes.ULONG * 16),
+        ("FirstPrefix", ctypes.c_void_p), ("TransmitLinkSpeed", ctypes.c_uint64),
+        ("ReceiveLinkSpeed", ctypes.c_uint64),
+    ]
+    get = ctypes.windll.iphlpapi.GetAdaptersAddresses
+    size = wintypes.ULONG(16384)
+    for _attempt in range(4):
+        buf = ctypes.create_string_buffer(size.value)
+        rc = get(0, 0, None, buf, ctypes.byref(size))  # AF_UNSPEC, no flags
+        if rc == 111:  # ERROR_BUFFER_OVERFLOW: size holds the size needed
+            continue
+        if rc != 0:
+            return {}
+        break
+    else:
+        return {}
+    out = {}
+    p = ctypes.cast(buf, ctypes.POINTER(Adapter))
+    while p:
+        a = p.contents
+        if a.FriendlyName:
+            out[a.FriendlyName] = {"type": a.IfType, "rx": a.ReceiveLinkSpeed}
+        p = a.Next
+    return out
+
+
+def mac_hardware_ports(text=None):
+    """{device: "wifi" or "other"} from networksetup -listallhardwareports."""
+    import re
+    import subprocess
+
+    if text is None:
+        text = subprocess.run(["networksetup", "-listallhardwareports"], capture_output=True, text=True,
+                              timeout=10).stdout or ""
+    out = {}
+    for port, dev in re.findall(r"Hardware Port:\s*(.+?)\s*\n\s*Device:\s*(\S+)", text):
+        out[dev] = "wifi" if port in ("Wi-Fi", "AirPort") else "other"
+    return out
 
 
 def _band(mhz=None, channel=None):
