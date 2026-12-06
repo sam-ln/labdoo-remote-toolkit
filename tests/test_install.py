@@ -468,3 +468,33 @@ def test_empty_none_list_is_not_offered(tmp_path):
     assert [r["name"] for r in s.overview()[1]] == ["EN_1"]
     (tmp_path / "ftp" / "wiki-archive" / "content_list" / "none.txt").write_bytes(b"")
     assert [x["list"] for x in install.scan_root(str(tmp_path / "ftp"))["lists"]] == ["EN_1"]
+
+
+def test_newest_kiwix_file_of_a_pattern():
+    parsed = layout.parse_list("####lang_1\nEN\n\n####kiwix_1\nwiktionary_en_simple_all_maxi_*.zim\n")
+    kiwix = {"EN": {"wiktionary_en_simple_all_maxi_2023-11.zim": 5, "wiktionary_en_simple_all_maxi_2024-06.zim": 6}}
+    langs, missing = layout.resolve_list(parsed, {}, kiwix)
+    assert [i["name"] for i in langs[0]["items"]] == ["wiktionary_en_simple_all_maxi_2024-06.zim"] and not missing
+    assert layout.version_stem("phet_en_all_2026-05.zim") == "phet_en_all_*.zim"
+    assert layout.version_stem("en-afristory.tar.gz") == "en-afristory.tar.gz"
+
+
+def test_newer_kiwix_file_is_an_update_and_replaces_the_old_one(store, ftp):
+    store.check_updates()
+    store.download("list", "EN_1")
+    wait_jobs(store)
+    old = "wiki-archive/kiwix/wikis/EN/wikipedia_en_test_2026-01.zim"
+    new = "wiki-archive/kiwix/wikis/EN/wikipedia_en_test_2026-05.zim"
+    from content_fixture import zim
+
+    ftp.files[new] = zim(b"y" * 6000)
+    store.check_updates()
+    wait_jobs(store)
+    assert store.overview()[1][0]["state"] == "update"
+    store.update_all()
+    wait_jobs(store)
+    assert [e for k, e in store.events if k == "finished"][-1]["error"] is None
+    assert store.overview()[1][0]["state"] == "complete"
+    assert os.path.exists(store.path(new)) and not os.path.exists(store.path(old))
+    items = [i["path"] for i in store.plan(lst="EN_1")["content"]["langs"][0]["items"]]
+    assert new in items and old not in items

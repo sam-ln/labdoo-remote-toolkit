@@ -105,14 +105,29 @@ def resolve_list(parsed, wiki_files, kiwix_files):
                 missing.append(f"{lang}/{name}")
         have = kiwix_files.get(lang) or {}
         for pattern in entry["kiwix"]:
-            # the installer copies every file the pattern matches
-            found = sorted(n for n in have if fnmatch.fnmatchcase(n, pattern))
+            # Kiwix files carry their date in the name: only the newest of
+            # several matches (the installer would copy all of them)
+            found = [n for n in have if fnmatch.fnmatchcase(n, pattern)]
             if not found:
                 missing.append(f"{lang}/{pattern}")
-            for name in found:
+            for name in found and [newest(found)]:
                 items.append({"kind": "kiwix", "lang": lang, "name": name, "path": f"{KIWIX_DIR}/{lang}/{name}", "size": have[name]})
         langs.append({"lang": lang, "homepages": entry["homepages"], "items": items})
     return langs, missing
+
+
+DATE_RE = re.compile(r"(?<!\d)(\d{4})-(\d\d)(?!\d)")
+
+
+def version_stem(name):
+    """"wikipedia_en_all_mini_2026-06.zim" -> "wikipedia_en_all_mini_*.zim";
+    the name itself when it has no date."""
+    return DATE_RE.sub("*", name)
+
+
+def newest(names):
+    """The name with the latest date (YYYY-MM) in it."""
+    return max(names, key=lambda n: ([m.group(0) for m in DATE_RE.finditer(n)], n))
 
 
 def image_plan(path, files):

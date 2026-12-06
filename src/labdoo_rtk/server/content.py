@@ -443,11 +443,24 @@ class Store:
                 have += 1
                 if rec.get("mtime") and mtime and rec["mtime"] != mtime:
                     update = True
+            elif self._older_versions(rel):
+                # an older Kiwix file of the same kind is here
+                have += 1
+                update = True
         if not have:
             return "missing"
         if have < len(files):
             return "partial"
         return "update" if update else "complete"
+
+    def _older_versions(self, rel):
+        """Files here that are other dates of the Kiwix file rel."""
+        folder, name = rel.rsplit("/", 1)
+        stem = layout.version_stem(name)
+        if stem == name:
+            return []
+        return [f"{folder}/{n}" for n in self.local_files(folder, verified=False)
+                if n != name and layout.version_stem(n) == stem]
 
     def overview(self):
         """Rows for the content manager: images and language packages, from
@@ -523,6 +536,12 @@ class Store:
                     self._remove_file(rel)
             else:
                 self.manifest.setdefault("lists", {})[name] = {"complete": True}
+                # a newer Kiwix file replaces the older ones (all lists use the newest)
+                for rel, _s, _m in files:
+                    if rel.startswith(layout.KIWIX_DIR + "/"):
+                        for old in self._older_versions(rel):
+                            if layout.newest([old.rsplit("/", 1)[1], rel.rsplit("/", 1)[1]]) != old.rsplit("/", 1)[1]:
+                                self._remove_file(old)
             self.save()
 
     def _have(self, f):
