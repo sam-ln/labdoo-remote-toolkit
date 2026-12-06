@@ -742,3 +742,107 @@ def test_source_on_target_disk(monkeypatch):
     assert not install.source_on_disk("/media/usb2/content", "/dev/sdb")
     assert not install.source_on_disk("/media/other", "/dev/sdb")
     assert not install.source_on_disk(None, "/dev/sdb")
+
+
+def test_overview_shows_running_and_waiting_downloads(store):
+    store.check_updates()
+    wait_jobs(store)
+    gate = threading.Event()
+    store.jobs.add("blocker", lambda job: gate.wait(10))
+    store.download("list", "EN_1")
+    state = {r["name"]: r["state"] for r in store.overview()[1]}
+    assert state["EN_1"] == "queued"
+    gate.set()
+    t0 = time.time()
+    while store.jobs.busy() and time.time() - t0 < 20:
+        states = {r["state"] for r in store.overview()[1] if r["name"] == "EN_1"}
+        assert states <= {"queued", "downloading", "complete"}
+        time.sleep(0.01)
+    wait_jobs(store)
+    assert {r["name"]: r["state"] for r in store.overview()[1]}["EN_1"] == "complete"
+
+
+def test_install_from_paths_on_two_drives(tmp_path):
+    """Console "install <image folder> <package .txt>": one plan with paths
+    relative to a common folder, also when image and package are on
+    different drives."""
+    from labdoo_rtk.client import config, main
+
+    make_root(str(tmp_path / "a" / "labdoo"))
+    make_root(str(tmp_path / "b" / "content"))
+    client = main.Client.__new__(main.Client)
+    client.cfg = config.load(str(tmp_path / "none.ini"))
+    img = tmp_path / "a" / "labdoo" / "GENERIC_images" / IMAGE
+    lst = tmp_path / "b" / "content" / "wiki-archive" / "content_list" / "EN_1.txt"
+    got = client.scan_paths(str(img), str(lst))
+    root, plan = got["media"], got["plan"]
+    assert root == str(tmp_path)
+    assert plan["image"]["name"] == IMAGE and os.path.isdir(os.path.join(root, plan["image"]["path"]))
+    items = [i for lang in plan["content"]["langs"] for i in lang["items"]]
+    assert items and all(os.path.isfile(os.path.join(root, i["path"])) for i in items)
+    assert plan["content"]["list"] == "EN_1"
+    one = client.scan_paths(str(img), None)  # only the image: its install-disk folder
+    assert one["media"] == str(tmp_path / "a" / "labdoo") and one["plan"]["content"] is None
+    with pytest.raises(ValueError, match="no Clonezilla image"):
+        client.scan_paths(str(tmp_path / "b"), None)
+    with pytest.raises(ValueError, match="not in a wiki-archive/content_list folder"):
+        client.scan_paths(None, str(img / "disk"))
+
+
+def test_progress_counts_each_byte_once_and_stops_at_100():
+    import threading
+
+    from labdoo_rtk.client import install
+
+    plan = {"image": {"name": "IMG", "path": "i", "parts": [
+                {"part": "sda1", "fs": "vfat", "slices": [{"name": "a", "size": 100}]},
+                {"part": "sda2", "fs": "ext4", "slices": [{"name": "b", "size": 300}]}]},
+            "content": {"list": "EN_1", "langs": [{"lang": "EN", "homepages": "", "items": [
+                {"kind": "wiki", "name": "w.tar.gz", "path": "w", "size": 100, "lang": "EN"}]}]}}
+    seen = []
+    inst = install.Installer({"plan": plan}, None, lambda s: None,
+                             lambda d, f, e, i: seen.append((d, f, i)), lambda t: None, threading.Event())
+    assert inst.steps == ["partition", "write", "check", "boot", "system", "content", "permissions"]
+    inst.state["done"] += ["data:sda1"]
+    inst.report("writing sda2", "b", 150, phase="write", step_fraction=0.5)
+    d, f, i = seen[-1]
+    assert i["bytes_done"] == 250 and i["bytes_total"] == 500 and d.startswith("step 2/7 - writing sda2 50 %")
+    inst.state["done"] += ["data:sda2", "verify:sda1"]
+    inst.report("checking sda2", check=150, phase="check", step_fraction=0.5)
+    d, f, i = seen[-1]
+    # transfer 400 of 500, check 100 + 150 of 400
+    assert i["bytes_done"] == 400 and abs(f - 650 / 900) < 1e-9 and i["phase_no"] == 3
+    inst.state["done"] += ["verify:sda2", "content:w"]
+    inst.report("done", phase="permissions")
+    assert seen[-1][1] == 1.0
+
+    # without the check: no check step, all work is the transfer
+    inst = install.Installer({"plan": plan, "verify": False}, None, lambda s: None,
+                             lambda d, f, e, i: seen.append((d, f, i)), lambda t: None, threading.Event())
+    assert "check" not in inst.steps and inst.total_work == 500 and inst.state["options"]["verify"] is False
+
+
+def test_install_step_line():
+    from labdoo_rtk.server import present
+
+    line = present.install_step_line({"step": "checking sda2", "phase_no": 3, "phases": 7, "step_fraction": 0.4})
+    assert line == "Step 3 of 7: Checking partition sda2 - 40 %"
+    assert present.install_step_line({"step": "done", "phase_no": 7, "phases": 7}) == "Finished"
+
+
+def test_hostname_replaces_the_whole_old_name(tmp_path):
+    import threading
+
+    from labdoo_rtk.client import install
+    from labdoo_rtk.server.contentgui import default_hostname
+
+    assert default_hostname("000067209") == "labdoo-000067209"
+    etc = tmp_path / "etc"
+    etc.mkdir()
+    (etc / "hostname").write_text("labdoo-000xxxxx\n")
+    (etc / "hosts").write_text("127.0.0.1 localhost\n127.0.1.1 labdoo-000xxxxx\n")
+    inst = install.Installer({"plan": {"image": None, "content": None}, "hostname": "labdoo-000067209"}, None,
+                             lambda s: None, None, lambda t: None, threading.Event())
+    inst._hostname(str(tmp_path))
+    assert (etc / "hostname").read_text() == "labdoo-000067209\n"
+    assert "127.0.1.1 labdoo-000067209\n" in (etc / "hosts").read_text()

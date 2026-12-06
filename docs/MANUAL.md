@@ -35,7 +35,7 @@ Click **Prepare USB Boot Device…** (top right of the main window, or File menu
 1. **Image:** "Download from GitHub" takes the Labtix image that belongs to this server version (about 1.3 GB, downloaded once and kept for the next sticks, also without internet; an interrupted download goes on where it stopped; an older version is removed). "ISO file" uses an image you already have.
 2. **Method:**
    - *Write directly to the stick* — the usual choice. The stick then only holds Labtix.
-   - *Ventoy* — installs [Ventoy](https://www.ventoy.net), a boot menu that can hold several ISO files, and copies Labtix onto it. Ventoy is downloaded once after asking. If the stick already has Ventoy, the image is only added and your other ISOs stay. If it already holds a Labtix RTK image, you choose whether to replace it or keep both.
+   - *Ventoy* — installs [Ventoy](https://www.ventoy.net), a boot menu that can hold several ISO files, and copies Labtix onto it. Ventoy is downloaded once after asking. If the stick already has Ventoy, the image is only added and your other ISOs stay. If it already holds a Labtix RTK image, you choose whether to replace it or keep both. Ventoy starts the copied image after 5 seconds (set in `ventoy/ventoy.json` on the stick; other settings there stay).
 3. **USB stick:** pick the stick. Only USB drives are listed, never your computer's own disks. **Refresh** looks again after plugging one in; **Eject** removes it safely.
 4. Click **Flash…** and confirm. Writing takes a few minutes; a direct write is read back and checked.
 
@@ -77,6 +77,36 @@ You can write a new configuration at any time, for example for another Wi-Fi, wi
 A window on the laptop shows what it is doing: connecting to the Wi-Fi, finding the server, the hardware checks and, later, the wipe with the time left. If something fails, the reason is written there (Wi-Fi not in range, wrong password, Wi-Fi switched off, no driver).
 
 ![Log window on a laptop](laptop.png)
+
+### Commands on the laptop
+
+The window has a status line at the top (server connection, and what runs: "testing: stress test 30/60s", "wiping 50 %, 1 h left", "installing 19 %"), the log in the middle and an input line (`labdoo>`) at the bottom. Commands typed there run on this laptop, also without a server. Tab completes, the line below shows the parameters of the command you type, and missing parameters are asked for. Commands run in the background, so the tests can run during a wipe. A wipe and an installation never run at the same time. Ctrl+C cancels a question, PageUp and PageDown scroll the log.
+
+| Command | What it does |
+|---|---|
+| `help` | lists the commands; `help shred` explains one |
+| `status` | connection to the server, what runs on the laptop, results |
+| `test` | runs all hardware checks and tests |
+| `shred` | wipes drives: `shred [all\|<drive>...] [random\|zeros] [<passes>] [shutdown\|stay-on] [ssd-erase]` |
+| `install` | installs a Labdoo image and language package from a drive plugged into the laptop |
+| `pause` | pauses the wipe or installation; `resume` goes on from there |
+| `resume` | goes on with the paused wipe or installation |
+| `cancel` | cancels the running or paused wipe or installation (asks first for a wipe) |
+| `stop` | stops the running tests |
+| `connect` | uses the server at this address: `connect 192.168.1.10` or `connect 192.168.1.10:47810`; `connect auto` finds it on the network again |
+| `disconnect`, `reconnect` | leave the server (the laptop works on its own), connect to it again |
+| `shutdown`, `restart` | switch the laptop off or restart it (asks first while a wipe or installation runs) |
+| `exit` | closes the window; the client keeps running (reopen it with `labdoo-rtk-log` in a terminal) |
+
+Program names open the program: `connman` (network and Wi-Fi), `zzzfm` (files), `terminal`, `gparted`, `gsmartcontrol`, `htop`, `sound`, `browser`, `debuglog` (the full client log). Other programs, such as `lsblk`, run with their output in the log.
+
+`shred` alone asks which drives (Enter = all drives that may be wiped, never the boot stick), random data or zeros, how many passes (Labdoo standard: 3), whether to use an SSD's built-in erase, whether to shut down afterwards, and then for a last confirmation. With everything given, for example `shred sda random 3 stay-on`, it starts at once.
+
+`install` alone looks on the drives plugged into the laptop for Labdoo images and language packages (in the folder layout of Labdoo's install disk, or an image folder anywhere) and lets you choose the drive, the image and the language package, then the disk to install on, the hostname and whether to shut down. You can also name everything: `install /media/USB/GENERIC_images/<image> /media/USB/wiki-archive/content_list/<package>.txt to sda hostname labdoo-000067212 stay-on`. Use `no-image` or `no-package` to install only one of them, `no-check` to leave out reading the image back.
+
+What is started on the laptop shows on the server like anything started there.
+
+**Stick without server configuration:** when step 2 "Configure client" was skipped, the client does not look for a server. The window says so, the status line shows "Local only", and only the commands on the laptop work. To use the server, configure the stick in Prepare USB Boot Device, step 2.
 
 The laptop and the server computer must be in the same network. The laptop finds the server by itself and keeps trying until it does; you can start the laptops before the server. Nothing is written to the laptop's disk or the stick.
 
@@ -137,6 +167,8 @@ Each test has a check mark, a red X, or a dash when it does not apply. Click a t
 
 The tests run once when a laptop connects for the first time. When a laptop the list has tested before starts again (for example after the wipe), it only reads its information; **Re-run checks** runs the tests again.
 
+With **Settings → Automatically test untested laptops** off (it is on by default), new laptops only send their information too; **Re-run checks** tests them. **Stop tests** (instead of "Re-run checks" while a selected laptop is testing) ends the running tests, including a drive self-test; the laptop stays untested. The tests are no task: they can run while the laptop wipes or installs, and tasks do not wait for them.
+
 - **Drives:** every internal drive runs its short SMART self-test (1-2 minutes, while the other checks go on), and its SMART values are read. The boot stick is left out. The test fails when SMART or the self-test fails, the drive reports a critical condition or an SSD has used up its rated life. It warns at reallocated, unreadable or uncorrectable sectors, media errors, trouble spinning up, 90 % of an SSD's rated life used, 10 or more errors in the drive's error log, or 50 or more transfer errors (connector or cable). After a wipe the drive is judged again: SMART is read once more, I/O errors during the wipe and unreadable sectors left after it fail the drive, new reallocated sectors and an average speed under 20 MB/s (5 MB/s on eMMC) give a warning.
 - **Battery:** passes only once its charge is seen rising on AC or falling on battery. Until then it shows a yellow **?**; a full battery needs the charger unplugged for a few minutes. It fails when the laptop reports it as defect, below 20 % of its original capacity (Labdoo's limit for replacing it), below 10 Wh capacity, under 30 minutes estimated runtime, or with no charge increase after 5 minutes on AC. Unplugging also gives a measured runtime instead of an estimate.
 - **Wi-Fi:** the laptop connected or found networks.
@@ -154,14 +186,14 @@ Select one or more connected laptops and click **Wipe drives…**.
 - **Passes / Write:** by default every drive is overwritten 3 times with random data, as Labdoo's Labtix does. More passes take longer.
 - **Finish with a pass of zeros:** the drive ends up blank.
 - **Use the drive's built-in erase on SSDs:** only shown when a selected laptop has an SSD. Uses the SSD's own erase command, which also reaches areas overwriting cannot. Faster and more thorough on SSDs; drives without it are overwritten instead. A laptop may go to sleep for a few seconds to unlock its SSD; some restart instead.
-- **Shut down after the wipe:** switches the laptop off when it is done and everything went well.
+- **Shut down when all tasks are done:** switches the laptop off when its last task ended well (see [Tasks](#tasks)).
 - Type `SHRED` to confirm. This cannot be undone.
 
 While a laptop wipes, its progress and the estimated time left are shown in the list, above its details and on the laptop's screen. The estimate appears after about half a minute and gets better over time.
 
 ![A laptop being wiped](manual/wiping.png)
 
-**Stop wipe** (instead of "Wipe drives…" while a selected laptop wipes) stops overwriting at once. An SSD's built-in erase that has already started runs to its end, because interrupting it can lock the drive. The laptop then shows `WIPE STOPPED` and stays on; the drives are only partly wiped.
+**Pause** halts the wipe; **Resume** goes on where it stopped (each pass is its own run, and a paused pass goes on from the last position the laptop reported). **Cancel task** ends it; the drives are only partly wiped and the laptop shows `WIPE CANCELLED`. An SSD's built-in erase that has already started runs to its end, because interrupting it can lock the drive. If the laptop is restarted or switched off during a wipe, the task shows as paused and resumes from the last position, as long as the same drives are in the laptop.
 
 After the wipe, the result per drive is under **Wipe** in the Information tab, and the Labdoo form gets "Data has been securely wiped." (see below).
 
@@ -190,16 +222,17 @@ Select one or more connected laptops and click **Install content…**.
 ![Install dialog](manual/install-dialog.png)
 
 - **Disk:** the laptop's drive to install on. The USB stick is never offered.
-- **Hostname:** `labdoo-` and the last 8 digits of the Labdoo ID, as Labdoo names its laptops. Without an ID the image keeps its own name.
+- **Hostname:** `labdoo-` and the 9-digit Labdoo ID (`labdoo-000067212`), as Labdoo names its laptops. Without an ID the image keeps its own name.
 - **Source:** *From this computer* streams the files from the server. *From a drive on the laptop* (one laptop at a time) searches the drives plugged into the laptop for Labdoo content and lists what it found; pick the drive.
 - **System / Language package:** only what is downloaded or added by hand (or on the drive). **None** as system adds a language package to a laptop that already has the Labdoo system, so the system can be installed first and content added later.
 - **Fragment size:** the data comes in pieces of this size (default 1024 MB, at least 64 MB). Each piece is held in the laptop's RAM, written to the disk, and then the position is saved. The installation can stop at any point and go on from the last saved piece. The dialog warns when a piece does not fit into the laptop's free RAM.
 - **Estimate:** how long it takes and what limits the speed: the network (cable or Wi-Fi band on both sides, shared when several laptops install at once), the drive on the laptop (USB 2 or 3, hard disk or SSD), or the laptop's own disk (with the speed measured during the wipe, if there was one).
+- **Check the written image (read back)** is on by default: after writing, the image is read back from the disk and compared. Turn it off to save a few minutes.
 - Tick **All data on the selected disk will be erased** to confirm. Not needed when only adding a language package.
 
-The current Labdoo image needs UEFI: the laptop must have started the stick in UEFI mode. Older images for legacy BIOS install in either mode; after the installation, switch the laptop to legacy BIOS (CSM) so it starts. The dialog warns in both cases.
+The current Labdoo image needs UEFI: the laptop must have started the stick in UEFI mode. If the stick was started in legacy BIOS mode, no UEFI boot entry can be set and the dialog warns. Older images for legacy BIOS install in either mode; after the installation, switch the laptop to legacy BIOS (CSM) so it starts. The dialog warns in both cases.
 
-While a laptop installs, the list and its details show what is being written, the fragment and how many are left, the speed and the time left.
+While a laptop installs, the list and its details show the step (for example "Step 3 of 7: Checking partition sda2 - 40 %"), the fragment and how many are left, the speed and the time left. The percentage covers writing, the check and the language package.
 
 ![A laptop installing](manual/installing.png)
 
@@ -207,15 +240,38 @@ What happens on the laptop, in order:
 
 1. The partition table of the image (GPT or MBR) is written, stretched to the size of the disk (Clonezilla's own tools).
 2. Each partition is written from the image. The data is unpacked on the laptop as it arrives; nothing is stored on the stick.
-3. Everything written is read back from the disk and compared with a checksum taken while writing.
+3. Everything written is read back from the disk and compared with a checksum taken while writing (unless turned off).
 4. The boot code of the image is written, the file systems are checked and enlarged to fill their partitions, and the UEFI boot entry is set (only in UEFI mode).
 5. Hostname and a new machine ID are set.
 6. The language package: the learning collections are unpacked to `/home/labdoo/Public/wikis/`, the Kiwix files copied to `/home/labdoo/Public/kiwix/wikis/` and checked, and the Firefox start pages set.
 7. Owners and permissions of the Public folder are set as the Labtix installer does.
 
-**Stop installation** stops it. When the connection drops or the laptop restarts, the server keeps how far it got: right-click the laptop and choose **Resume installation** (or click **Install content…** again). It goes on from the last saved fragment on the same disk. A collection archive that was half unpacked is unpacked again from its start.
+**Pause** halts the installation and **Resume** goes on from the last saved fragment on the same disk; **Cancel task** ends it. When the laptop restarts or is switched off during the installation, the task shows as paused and resumes the same way. A collection archive that was half unpacked is unpacked again from its start.
 
 Afterwards, the Information tab shows the installed system and language packages under **Installation**, and the Firefox extension fills "Current operating system" with it, for example `Linux Mint 22.3 MATE (EN_250)`.
+
+## Tasks
+
+Wipes and installations are tasks. A laptop runs one task at a time; the others wait in its list. If a task would wait when you click **Wipe drives…** or **Install content…**, the dialog's button reads **Add task** instead of **Run**. With several laptops selected, every connected laptop gets the task. Wipes and installations started in the laptop's own window are listed too.
+
+The **Tasks** tab in the details appears once a laptop has tasks. It has three parts:
+
+- **Active:** the running task with its progress. **Pause** asks the laptop to pause it ("Pausing…" until the laptop has done so); **Resume** goes on from where it stopped; **Cancel task** ends it and the next task starts.
+- **Scheduled:** the tasks waiting. **Up** and **Down** change the order, **Cancel task** removes one, **Clear scheduled** removes them all.
+- **Previous:** ended tasks with their messages. **Retry** plans a failed or cancelled task again with the same settings (a failed installation goes on from its last state), **Run again** plans a done one again, **Remove** and **Clear** delete them.
+
+Click a task to see its messages.
+
+- A paused task holds the list until you resume or cancel it.
+- When a task fails, the laptop waits: check the messages, then click **Continue with the next tasks** or **Retry**. The list shows "task failed, check it" in the status.
+- Cancelling a task that has not started removes it. A task that ran stays in the list with its messages.
+- **Shut down when all tasks are done** (off by default, only when the laptop has tasks) switches the laptop off after its last task ended well. When the last task fails or is cancelled, the box is cleared and the laptop stays on.
+- With **Settings → Start tasks immediately** off, planned tasks wait until you click **Run tasks**.
+- When the connection drops during a task, it shows **Connection lost**; when the laptop connects again, it tells how the task went. If the laptop was restarted or switched off meanwhile, the task is paused and can be resumed.
+
+**File → Tasks Monitor…** lists the laptops with open tasks (and those whose tasks ended while the server runs): the active task and how many more are scheduled. Click a row to open the laptop's Tasks tab. Its buttons pause, resume or cancel the active task, clear the scheduled ones or run them; **Cancel all tasks** cancels every task of every laptop.
+
+Rules: tasks only for connected laptops; one installation at a time; a second wipe is possible after a warning; the server warns before a wipe on a laptop that has an installation planned or running, or a system installed.
 
 ## Other commands
 
@@ -226,7 +282,8 @@ Afterwards, the Information tab shows the installed system and language packages
   ![Command log with output](manual/command-log.png)
 
 - **Re-run checks** runs all hardware checks and tests again, for example after plugging in a charger.
-- **Reboot** / **Shut down** restart or switch off the laptops right away, without asking.
+- **Stop tests** ends tests that are running; the laptop stays untested.
+- **Reboot** / **Shut down** restart or switch off the laptops right away. If one of them is wiping or installing, the server asks first: do it anyway, only the others, or cancel.
 - **Delete record** (or the Del key in the list) removes the laptops from the list (a connected laptop reappears with its next report). The question before it has a **Don't ask again** box; turn it back on in **Settings → Ask before deleting records**.
 - **File → Export…** opens a list of the laptops (the selected ones are preselected, else all). **Export as CSV** saves a table for Excel or LibreOffice; **Export as JSON** saves everything the server knows about them (reports, Labdoo data, markers, notes).
 - **File → Import…** reads such a JSON file, for example from another computer. If some laptops are in the list already, the server asks whether to overwrite their values or keep them.

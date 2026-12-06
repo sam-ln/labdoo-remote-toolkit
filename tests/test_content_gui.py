@@ -13,6 +13,7 @@ from labdoo_rtk.server import content, contentgui, gui  # noqa: E402
 from labdoo_rtk.server.db import Database  # noqa: E402
 
 from content_fixture import IMAGE, FakeFtp, make_root  # noqa: E402
+from fakes import LaptopJobs, connect  # noqa: E402
 from sample_report import SAMPLE  # noqa: E402
 
 PROBE = {
@@ -104,7 +105,7 @@ def media_result():
 def test_install_dialog_plan_estimate_and_confirm(app, store):
     dlg, calls = make_dialog(store)
     assert calls == [("S1", False, None)]
-    assert dlg.host_edits["S1"].text() == "labdoo-00067212"
+    assert dlg.host_edits["S1"].text() == "labdoo-000067212"
     # the image is preselected on a laptop without an installation
     assert dlg.image.currentText() == IMAGE
     dlg.lst.setCurrentIndex(1)
@@ -119,7 +120,7 @@ def test_install_dialog_plan_estimate_and_confirm(app, store):
     p = dlg.params("S1")
     assert p["disk"] == "sda" and p["source"] == "server" and p["port"] == 47812
     assert p["plan"]["image"]["name"] == IMAGE and p["plan"]["content"]["list"] == "EN_1"
-    assert p["fragment"] == 1024 * 1024 * 1024 and p["hostname"] == "labdoo-00067212"
+    assert p["fragment"] == 1024 * 1024 * 1024 and p["hostname"] == "labdoo-000067212"
     # content only: nothing to confirm
     dlg.image.setCurrentIndex(0)
     assert not dlg.erase.isVisible() and ok.isEnabled()
@@ -153,8 +154,9 @@ def test_install_dialog_from_a_drive(app, store):
 # ---------------------------------------------------------------- main window
 
 
-class Backend:
+class Backend(LaptopJobs):
     def __init__(self):
+        self.start_job("BUSY", "install")
         self.progress = {"BUSY": 0.4}
         self.eta = {"BUSY": 300}
         self.install = {"BUSY": {"step": "writing sda2", "item": "sda2.ext4-ptcl-img.gz.ab", "fragment": 3, "fragments": 9,
@@ -168,9 +170,9 @@ class Backend:
     def is_online(self, s):
         return s in self.online()
 
-    def send_command(self, serial, action, **params):
+    def send_command(self, serial, action, command_id=None, **params):
         self.sent.append((serial, action, params))
-        return f"id{len(self.sent)}"
+        return command_id or f"id{len(self.sent)}"
 
 
 @pytest.fixture
@@ -182,6 +184,7 @@ def win(app, tmp_path, monkeypatch, store):
         db.update_report(s, copy.deepcopy(SAMPLE))
     db.set_stage("BUSY", "installing", "writing sda2")
     w = gui.MainWindow(Cfg(), db, Backend(), gui.Bridge(), store=store)
+    connect(w)
     w.show()
     yield w
     w.close()
@@ -200,12 +203,12 @@ def select(w, *serials):
 def test_install_buttons_and_progress(win):
     w = win
     select(w, "BUSY")
-    assert w.btn_stop_install.isVisible() and not w.btn_install.isVisible()
+    assert not w.btn_install.isVisible()  # installs (no task of the list here: nothing to pause)
     assert w.detail.install_box.isVisible()
     text = w.detail.install_label.text()
     assert "Writing partition sda2" in text and "Fragment 3 of 9 - 7 to go" in text and "11.5 MB/s" in text
     select(w, "IDLE")
-    assert w.btn_install.isVisible() and w.btn_install.isEnabled() and not w.btn_stop_install.isVisible()
+    assert w.btn_install.isVisible() and w.btn_install.isEnabled() and not w.btn_pause.isVisible()
     assert not w.detail.install_box.isVisible()
 
 
@@ -227,18 +230,22 @@ def test_install_sends_the_plan(win, monkeypatch):
     assert sent[1] == "install" and sent[2]["disk"] == "sda" and sent[2]["plan"]["content"]["list"] == "EN_1"
 
 
-def test_resume_from_the_context_menu(win):
+def test_paused_installation_resumes_from_its_checkpoint(win):
+    """Resuming is done through the paused task, not from the context menu."""
     w = win
-    state = {"id": "x", "finished": False, "error": "stopped", "plan": {"image": {"name": IMAGE}}, "done": ["partition"],
-             "options": {"fragment": 128 * 1024 * 1024}}
-    w.db.set_install_state("IDLE", state)
+    tid = w.tasks.add("IDLE", "install", {"plan": {"image": {"name": IMAGE}}, "port": 47812})
+    job = w.db.task(tid)["job"]
+    state = {"id": "x", "finished": False, "plan": {"image": {"name": IMAGE}}, "done": ["partition"]}
+    w.tasks.event("checkpoint", "IDLE", {"id": job, "state": state})
+    w.tasks.event("job", "IDLE", {"job": {"id": job, "kind": "install", "state": "paused", "origin": "server"}})
     select(w, "IDLE")
-    menu = w.context_menu(["IDLE"])
-    action = next(a for a in menu.actions() if a.text() == "Resume installation")
-    action.trigger()
+    assert "Resume installation" not in [a.text() for a in w.context_menu(["IDLE"]).actions()]
+    w._update_buttons()
+    assert w.btn_resume.isVisible()
+    w.btn_resume.click()
     serial, action_name, params = w.backend.sent[-1]
     assert (serial, action_name) == ("IDLE", "install")
-    assert params["resume"]["id"] == "x" and params["fragment"] == 128 * 1024 * 1024 and params["port"] == 47812
+    assert params["resume"]["id"] == "x" and params["resume_of"] == job and params["port"] == 47812
 
 
 def test_content_events_show_progress_and_notify(win, monkeypatch):
@@ -326,3 +333,80 @@ def test_estimate_unknown_link_speed():
     assert rate > 0 and "Mbit" not in text
     rate, _text = estimate.link_rate({"kind": "wifi", "band": "5", "bitrate_mbit": 0})
     assert rate > 0
+
+
+def test_content_manager_shows_downloads(app, store):
+    import threading
+
+    dlg = contentgui.ContentManagerDialog(None, store, Cfg())
+
+    def row(name):
+        for i in range(dlg.tree.topLevelItemCount()):
+            it = dlg.tree.topLevelItem(i)
+            if (it.data(0, gui.Qt.UserRole) or {}).get("name") == name:
+                return it
+
+    gate = threading.Event()
+    store.jobs.add("blocker", lambda job: gate.wait(10))
+    store.download("list", "EN_1")
+    dlg._poll()
+    assert row("EN_1").text(3) == "waiting to download"
+    gate.set()
+    while store.jobs.busy():
+        process()
+    # a running download shows its share in its row
+    job = content.Job("Download EN_1", None, download=True, key=("list", "EN_1"))
+    job.total, job.done = 200, 90
+    store.jobs.current = job
+    dlg.refresh()
+    dlg._poll()
+    assert row("EN_1").text(3) == "downloading 45 %"
+    assert not dlg.btn_download.isEnabled()
+    store.jobs.current = None
+    dlg.close()
+
+
+def test_install_dialog_greys_out_downloads(app, store):
+    import threading
+
+    gate = threading.Event()
+    store.jobs.add("blocker", lambda job: gate.wait(10))
+    store.download("list", "EN_1")
+    store.download("image", IMAGE)
+    try:
+        dlg, _calls = make_dialog(store)
+        for combo, name in ((dlg.image, IMAGE), (dlg.lst, "EN_1")):
+            texts = [combo.itemText(i) for i in range(combo.count())]
+            assert f"{name} - still downloading" in texts and name not in texts
+            i = texts.index(f"{name} - still downloading")
+            assert not combo.model().item(i).isEnabled()
+        assert dlg.image.currentIndex() == 0 and dlg.lst.currentIndex() == 0
+        with pytest.raises(ValueError, match="still downloading"):
+            store.plan(None, "EN_1")
+    finally:
+        gate.set()
+    while store.jobs.busy():
+        process()
+    dlg._downloads_changed()
+    assert dlg.lst.findText("EN_1") > 0 and dlg.image.findText(IMAGE) > 0
+    dlg.close()
+
+
+def test_wifi_detected_by_adapter_type(monkeypatch):
+    from labdoo_rtk.server import estimate
+
+    text = ("Hardware Port: Ethernet\nDevice: en0\nEthernet Address: aa\n\n"
+            "Hardware Port: Wi-Fi\nDevice: en1\nEthernet Address: bb\n")
+    assert estimate.mac_hardware_ports(text) == {"en0": "other", "en1": "wifi"}
+    import psutil
+    from types import SimpleNamespace
+
+    monkeypatch.setattr(psutil, "net_if_addrs", lambda: {"wlan0": [SimpleNamespace(address="127.0.0.1")]})
+    monkeypatch.setattr(psutil, "net_if_stats", lambda: {"wlan0": SimpleNamespace(speed=300)})
+    monkeypatch.setattr(estimate, "is_wifi", lambda iface: True)
+    monkeypatch.setattr(estimate, "wifi_details", lambda iface: {})  # e.g. netsh without location permission
+    link = estimate.server_link("127.0.0.1")
+    assert link["kind"] == "wifi" and link["bitrate_mbit"] == 300.0
+    assert estimate.link_rate(link)[1] == "Wi-Fi (300 Mbit/s)"
+    monkeypatch.setattr(estimate, "is_wifi", lambda iface: None)  # unknown: not called a cable
+    assert estimate.server_link("127.0.0.1")["kind"] is None

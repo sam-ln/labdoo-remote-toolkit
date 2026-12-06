@@ -50,6 +50,8 @@ STATE_TEXT = {
     "update": "update available",
     "complete": "downloaded",
     "manual": "added manually",
+    "downloading": "downloading",
+    "queued": "waiting to download",
 }
 RAM_RESERVE = 256 * 1024 * 1024  # as the client keeps free next to a fragment
 MIN_FRAGMENT_MB = 64
@@ -87,9 +89,9 @@ def job_text(job, pending=0):
 
 
 def default_hostname(labdoo_id):
-    """As Labdoo names its laptops: labdoo- and the last 8 digits of the ID."""
+    """As Labdoo names its laptops: labdoo- and the 9-digit ID (labdoo-000067212)."""
     digits = "".join(c for c in (labdoo_id or "") if c.isdigit())
-    return f"labdoo-{digits[-8:].zfill(8)}" if digits else "labdoo-000xxxxx"
+    return f"labdoo-{digits.zfill(9)}" if digits else "labdoo-000xxxxx"
 
 
 # ---------------------------------------------------------------- content manager
@@ -219,6 +221,8 @@ class ContentManagerDialog(QDialog):
                     it.setForeground(3, Qt.darkYellow)
                 elif r["state"] == "complete":
                     it.setForeground(3, Qt.darkGreen)
+                elif r["state"] in ("downloading", "queued"):
+                    it.setForeground(3, Qt.darkBlue)
                 elif r["state"] == "manual":
                     it.setForeground(3, Qt.darkRed if r.get("problem") else Qt.darkCyan)
                 self.tree.addTopLevelItem(it)
@@ -244,7 +248,7 @@ class ContentManagerDialog(QDialog):
     def _selection(self):
         rows = self.selected()
         self.btn_download.setEnabled(any(r["state"] in ("missing", "partial", "update") and r.get("remote") for r in rows))
-        self.btn_delete.setEnabled(any(r["state"] != "missing" for r in rows))
+        self.btn_delete.setEnabled(any(r["state"] not in ("missing", "downloading", "queued") for r in rows))
         self.btn_write.setEnabled(any(r["state"] in ("complete", "update") or r["state"] == "manual" and not r.get("problem") for r in rows))
         texts = []
         for r in rows[:3]:
@@ -274,6 +278,14 @@ class ContentManagerDialog(QDialog):
             if self._busy is not None:
                 self.refresh()
             self._busy = state
+        if job and job.download and job.key:
+            # percentage of the running download in its row
+            pct = f" {int(job.done * 100 / job.total)} %" if job.total > 1 else ""
+            for i in range(self.tree.topLevelItemCount()):
+                it = self.tree.topLevelItem(i)
+                r = it.data(0, Qt.UserRole)
+                if r and (r["kind"], r["name"]) == job.key and r["state"] == "downloading":
+                    it.setText(3, _(STATE_TEXT["downloading"]) + pct)
 
     # -- actions
 
@@ -284,7 +296,7 @@ class ContentManagerDialog(QDialog):
         self._poll()
 
     def delete(self):
-        rows = [r for r in self.selected() if r["state"] != "missing"]
+        rows = [r for r in self.selected() if r["state"] not in ("missing", "downloading", "queued")]
         if not rows:
             return
         answer = QMessageBox.question(
@@ -368,7 +380,7 @@ class InstallDialog(QDialog):
     probe(serial, media, callback, disk): sends install_probe; callback(result, error)
     """
 
-    def __init__(self, parent, store, cfg, targets, probe, open_manager):
+    def __init__(self, parent, store, cfg, targets, probe, open_manager, queued=False):
         super().__init__(parent)
         self.store = store
         self.cfg = cfg
@@ -479,7 +491,13 @@ class InstallDialog(QDialog):
         )
         self.fragment.valueChanged.connect(self.update_info)
         form.addRow(_("Fragment size:"), self.fragment)
-        self.shutdown = QCheckBox(_("Shut down when finished"))
+        self.verify = QCheckBox(_("Check the written image (read back)"))
+        self.verify.setChecked(True)
+        self.verify.setToolTip(_("After writing, the image data is read back from the disk and compared. "
+                                 "Finds bad disks and write errors; takes a few minutes more."))
+        self.verify.toggled.connect(self.update_info)
+        form.addRow("", self.verify)
+        self.shutdown = QCheckBox(_("Shut down when all tasks are done"))
         form.addRow("", self.shutdown)
         lay.addWidget(box)
 
@@ -501,7 +519,7 @@ class InstallDialog(QDialog):
         lay.addWidget(self.erase)
 
         self.buttons = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel)
-        self.buttons.button(QDialogButtonBox.Ok).setText(_("Install"))
+        self.buttons.button(QDialogButtonBox.Ok).setText(_("Add task") if queued else _("Run"))
         self.buttons.button(QDialogButtonBox.Cancel).setText(_("Cancel"))
         self.buttons.accepted.connect(self.accept)
         self.buttons.rejected.connect(self.reject)
@@ -509,10 +527,19 @@ class InstallDialog(QDialog):
 
         self.async_ = _Async()
         self.async_.done.connect(self._async_done)
+        self._active = {}
         self._source_changed(False)
         for t in targets:
             self._ask(t["serial"], False)
             self._link(t.get("ip"))
+        # a download that finishes makes its image or package selectable
+        self.downloads_timer = QTimer(self)
+        self.downloads_timer.timeout.connect(self._downloads_changed)
+        self.downloads_timer.start(1500)
+
+    def _downloads_changed(self):
+        if not self.src_drive.isChecked() and self.store.jobs.activity() != self._active:
+            self._fill_content()
 
     # -- data from the laptops
 
@@ -626,20 +653,33 @@ class InstallDialog(QDialog):
                 self.lst.addItem(x["list"], {"content": {"list": x["list"], "langs": x["langs"], "missing": x.get("missing") or []},
                                              "description": content.list_description(parsed), "name": x["list"]})
         else:
+            active = self._active = self.store.jobs.activity()
             for img in sorted(self.store.local_images(), key=lambda i: (i["manual"], i["name"])):
+                if ("image", img["name"]) in active:
+                    continue  # listed below as still downloading
                 label = _("{name} (added manually)", name=img["name"]) if img["manual"] else img["name"]
                 self.image.addItem(label, {"name": img["name"], "description": content.image_description(img["name"]),
                                            "boot": img["plan"].get("boot"), "manual": img["manual"]})
             for x in sorted(self.store.local_lists(), key=lambda x: (x["manual"], x["name"])):
+                if ("list", x["name"]) in active:
+                    continue
                 label = _("{name} (added manually)", name=x["name"]) if x["manual"] else x["name"]
                 self.lst.addItem(label, {"name": x["name"], "description": content.list_description(x["parsed"]),
                                              "missing": x["missing"]})
+            # downloads that are running or waiting: shown, but cannot be chosen
+            for (kind, name) in sorted(active):
+                combo = self.image if kind == "image" else self.lst
+                combo.addItem(_("{name} - still downloading", name=name), None)
+                item = combo.model().item(combo.count() - 1)
+                item.setEnabled(False)
+                item.setToolTip(_("Can be chosen once the download is finished."))
         for combo, keep in ((self.image, keep_img), (self.lst, keep_lst)):
             for i in range(combo.count()):
                 if keep and (combo.itemData(i) or {}).get("name") == keep.get("name"):
                     combo.setCurrentIndex(i)
-        if (self.image.currentIndex() <= 0 and self.image.count() > 1 and not any(t.get("installed") for t in self.targets)
-                and not (self.image.itemData(1) or {}).get("manual")):
+        first = self.image.itemData(1) if self.image.count() > 1 else None
+        if (self.image.currentIndex() <= 0 and first and not any(t.get("installed") for t in self.targets)
+                and not first.get("manual")):
             self.image.setCurrentIndex(1)
         self.image.blockSignals(False)
         self.lst.blockSignals(False)
@@ -667,6 +707,7 @@ class InstallDialog(QDialog):
             "hostname": self.host_edits[serial].text().strip(),
             "fragment": self.fragment.value() * 1024 * 1024,
             "shutdown": self.shutdown.isChecked(),
+            "verify": self.verify.isChecked(),
         }
         m = self.drive()
         if m:
@@ -711,6 +752,9 @@ class InstallDialog(QDialog):
                                          client=cv, server=__version__))
             if img and pr.get("uefi") is False and not (boot or {}).get("bios"):
                 warnings.append(name + _("Started in legacy BIOS mode; the image needs UEFI. Switch the BIOS to UEFI and start the stick again."))
+            if img and pr.get("uefi") is False and boot and boot.get("bios") and boot.get("uefi"):
+                warnings.append(name + _("The stick was started in legacy BIOS mode: no UEFI boot entry can be set, so the "
+                                         "laptop will start the system only in legacy mode (CSM). For UEFI, start the stick in UEFI mode."))
             if img and pr.get("uefi") and boot and boot.get("bios") and not boot.get("uefi"):
                 warnings.append(name + _("The image starts only in legacy BIOS mode: switch the BIOS to legacy mode (CSM) after the installation."))
             free = pr.get("ram_free")
@@ -731,7 +775,7 @@ class InstallDialog(QDialog):
                 media = self.drive() or {}
                 est = estimate.estimate(plan, disk, t.get("report"), "drive" if media else "server",
                                         server_link=self.links.get(t.get("ip")), client_link=pr.get("link"),
-                                        media=media, laptops=laptops)
+                                        media=media, laptops=laptops, verify=self.verify.isChecked())
                 total = fmt.fmt_duration(est["seconds"]) or _("a moment")
                 if len(self.targets) == 1:
                     lines.append("<b>" + _("Time needed: {t}", t=total) + "</b>")

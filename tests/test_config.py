@@ -60,3 +60,10 @@ def test_broken_file_does_not_crash(tmp_path):
     p = tmp_path / "c.ini"
     p.write_text("port = 1\n[server\n")
     assert config.load(str(p)).port == int(config.DEFAULTS["server"]["port"])
+
+
+def test_start_tasks_setting(tmp_path):
+    path = str(tmp_path / "server.ini")
+    assert server_config.load(path).start_tasks is True  # on unless switched off
+    server_config.set_value(path, "start_tasks", "no")
+    assert server_config.load(path).start_tasks is False

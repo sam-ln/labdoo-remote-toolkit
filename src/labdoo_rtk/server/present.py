@@ -639,10 +639,13 @@ def test_counts(results):
 
 
 def wipe_text(shred, upper=False):
-    """"wiped", "wipe stopped" or "wipe failed" for a shred record."""
+    """"wiped", "wipe paused", "wipe cancelled" or "wipe failed" for a shred record."""
     if shred.get("ok"):
         return _("wiped")
-    text = _("wipe stopped") if shred.get("stopped") else _("wipe failed")
+    if shred.get("paused"):
+        text = _("wipe paused")
+    else:
+        text = _("wipe cancelled") if shred.get("stopped") else _("wipe failed")
     return text.upper() if upper else text
 
 
@@ -682,7 +685,8 @@ def stage_detail(detail):
         "Wi-Fi and Bluetooth": _("Wi-Fi and Bluetooth"),
         "drive self-test": _("drive self-test"),
         "all checks finished": _("all checks finished"),
-        "information read, tested before": _("information read, tested before"),
+        "information read, no tests": _("information read, no tests"),
+        "tests stopped": _("tests stopped"),
     }
     if detail in known:
         return known[detail]
@@ -692,16 +696,16 @@ def stage_detail(detail):
     return detail
 
 
-def status_text_with_online(dev, online, progress=None):
+def status_text_with_online(dev, online, progress=None, install=None):
     """Status text for the details and copied text, where no dot shows
     whether the laptop is online."""
-    text = status(dev, online, progress)["text"]
+    text = status(dev, online, progress, install=install)["text"]
     if not online and (dev.get("last_seen") or dev.get("report")):
         text = _("offline") + " - " + text
     return text
 
 
-def status(dev, online, progress=None, eta=None, wipe=True):
+def status(dev, online, progress=None, eta=None, wipe=True, install=None, tasks=None):
     """Values for the status column: text, overall state, shred progress.
     wipe=False: leave the wipe out of the text (the list has its own column)."""
     results = tests(dev, online)
@@ -716,7 +720,10 @@ def status(dev, online, progress=None, eta=None, wipe=True):
         text = _("not connected yet")
     elif installing:
         pct = progress if isinstance(progress, (int, float)) else None
-        text = _("Installing {pct} %", pct=f"{pct * 100:.0f}") if pct is not None else _("Installing")
+        text = _("Installing {pct} %", pct=f"{min(pct, 1.0) * 100:.0f}") if pct is not None else _("Installing")
+        step = install_step_text(install or {})
+        if step:
+            text += " - " + step
         left = fmt.fmt_duration(eta)
         if left:
             text += " - " + _("{t} left", t=left)
@@ -747,7 +754,14 @@ def status(dev, online, progress=None, eta=None, wipe=True):
         inst = install_status(dev)
         if inst:
             text += " - " + inst
-    if failed or (shred and not shred.get("ok")) or dev.get("lost_during"):
+    tasks = tasks or {}
+    if tasks.get("review"):
+        text += " - " + _("task failed, check it")
+    if tasks.get("paused"):
+        text += " - " + _("task paused")
+    if tasks.get("queued"):
+        text += " - " + _("{n} task(s) planned", n=tasks["queued"])
+    if failed or (shred and not shred.get("ok")) or dev.get("lost_during") or tasks.get("review"):
         state = FAIL
     elif running or (online and stage in RUNNING_STAGES + ("installing",)):
         state = RUNNING
@@ -799,6 +813,20 @@ def install_status(dev):
     return ""
 
 
+def install_step_line(info):
+    """'Step 3 of 6: Checking partition sda2 - 40 %' for the details."""
+    info = info or {}
+    text = install_step_text(info)
+    if not text:
+        return ""
+    frac = info.get("step_fraction")
+    if isinstance(frac, (int, float)) and info.get("step") != "done":
+        text += f" - {min(frac, 1.0) * 100:.0f} %"
+    if info.get("phase_no") and info.get("phases") and info.get("step") != "done":
+        text = _("Step {n} of {total}: {step}", n=info["phase_no"], total=info["phases"], step=text)
+    return text
+
+
 def install_step_text(info):
     """What the installer does right now, from its progress message."""
     step = (info or {}).get("step") or ""
@@ -810,6 +838,7 @@ def install_step_text(info):
         "partition table": _("Creating the partition table"),
         "resize": _("Resizing the partitions"),
         "boot entry": _("Setting the boot entry"),
+        "boot code": _("Writing the boot code"),
         "system": _("Setting the hostname"),
         "unpacking": _("Unpacking"),
         "copying": _("Copying"),
@@ -854,10 +883,10 @@ def labdoo_values(dev):
         "progress": None,
         "added": dev.get("first_seen") or 0,
     })
-def summary(dev, online, progress=None, eta=None):
-    """Values for the device list."""
+def summary(dev, online, progress=None, eta=None, install=None, tasks=None):
+    """Values for the device list. tasks: {"queued": n, "review": n} of its task list."""
     shred = (dev.get("report") or {}).get("shred")
-    st = status(dev, online, progress, eta, wipe=False)
+    st = status(dev, online, progress, eta, wipe=False, install=install, tasks=tasks)
     return {
         "online": online,
         "serial": dev["serial"],
@@ -1056,10 +1085,10 @@ def info_sections(dev, online, progress=None, labdoo_on=False):
                 [
                     row(
                         _("Result"),
-                        _join("OK" if shred.get("ok") else _("STOPPED") if shred.get("stopped") else _("FAILED"), shred.get("finished_at"), sep=", "),
+                        _join("OK" if shred.get("ok") else (_("PAUSED") if shred.get("paused") else _("CANCELLED")) if shred.get("stopped") else _("FAILED"), shred.get("finished_at"), sep=", "),
                         [(_("Method"), shred.get("method"))]
                         + [
-                            (d.get("disk") or _("disk"), _join("OK" if d.get("ok") else _("stopped") if d.get("stopped") else _("FAILED"), d.get("method"), sep=" - "))
+                            (d.get("disk") or _("disk"), _join("OK" if d.get("ok") else (_("paused") if shred.get("paused") else _("cancelled")) if d.get("stopped") else _("FAILED"), d.get("method"), sep=" - "))
                             for d in shred.get("disks") or []
                         ],
                     )
@@ -1201,7 +1230,7 @@ def csv_row(dev, marker_names=None):
         "bluetooth": t("bluetooth"),
         "stress": t("stress"),
         "speakers": {"ok": "OK", "fail": _("FAILED")}.get(((dev.get("manual") or {}).get("speakers") or {}).get("result"), ""),
-        "wiped": (("OK" if shred.get("ok") else _("STOPPED") if shred.get("stopped") else _("FAILED")) + " " + (shred.get("finished_at") or "")) if shred else None,
+        "wiped": (("OK" if shred.get("ok") else (_("PAUSED") if shred.get("paused") else _("CANCELLED")) if shred.get("stopped") else _("FAILED")) + " " + (shred.get("finished_at") or "")) if shred else None,
         "date_added": fmt_time(dev.get("first_seen")),
         "labdoo_id": dev.get("labdoo_id") or "",
         "labdoo_status": dev.get("labdoo_status") or "",

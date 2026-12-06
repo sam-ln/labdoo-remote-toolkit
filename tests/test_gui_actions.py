@@ -11,15 +11,17 @@ QtWidgets = pytest.importorskip("PySide6.QtWidgets")
 from labdoo_rtk.server import gui, i18n, present  # noqa: E402
 from labdoo_rtk.server.db import Database  # noqa: E402
 
+from fakes import LaptopJobs, connect  # noqa: E402
 from sample_report import SAMPLE  # noqa: E402
 
 
-class Backend:
+class Backend(LaptopJobs):
     """IDLE and WIPING online (WIPING wipes), OFF offline."""
 
     def __init__(self):
         self.progress = {"WIPING": 0.5}
         self.stages = {"WIPING": "shredding", "IDLE": "done"}
+        self.start_job("WIPING", "wipe")
         self.sent = []
 
     def online(self):
@@ -28,9 +30,9 @@ class Backend:
     def is_online(self, s):
         return s in self.online()
 
-    def send_command(self, serial, action, **params):
+    def send_command(self, serial, action, command_id=None, **params):
         self.sent.append((serial, action, params))
-        return "id"
+        return command_id or f"id{len(self.sent)}"
 
 
 class Cfg:
@@ -40,6 +42,7 @@ class Cfg:
     db_path = ""
     token = "t"
     labdoo_online = False
+    content_port = 47812
 
 
 @pytest.fixture(scope="module")
@@ -55,7 +58,10 @@ def win(app, tmp_path, monkeypatch):
         db.touch(s, "h", "10.0.0.5")
         db.update_report(s, copy.deepcopy(SAMPLE))
     db.set_stage("WIPING", "shredding", "sda 50%")
-    w = gui.MainWindow(Cfg(), db, Backend(), gui.Bridge())
+    backend = Backend()
+    backend.cfg = cfg = Cfg()  # the task list reads "Start tasks immediately" from it
+    w = gui.MainWindow(cfg, db, backend, gui.Bridge())
+    connect(w)
     w.show()
     yield w
     w.close()
@@ -76,21 +82,21 @@ def menu_texts(w):
     return [a.text() for a in w.context_menu(w.selected_serials()).actions() if a.text()]
 
 
-def test_mixed_selection_offers_wipe_and_stop(win):
+def test_mixed_selection_offers_wipe(win, monkeypatch):
     w = win
     select(w, "IDLE", "WIPING", "OFF")
-    # wipe only for the one not wiping yet, stop for the wiping one
-    assert w.btn_shred.isVisibleTo(w) and w.btn_shred.text() == "Wipe drives…"
-    assert w.btn_stop.isVisibleTo(w) and w.btn_stop.text() == "Stop wipe"
+    # wipe adds a task on both online laptops
+    assert w.btn_shred.isVisibleTo(w) and w.btn_shred.text() == "Wipe drives… (2)"
     assert w.btn_reboot.text() == "Reboot (2)" and w.btn_delete.text() == "Delete record (3)"
     texts = menu_texts(w)
-    assert "Wipe drives…" in texts and "Stop wipe" in texts
+    assert "Wipe drives… (2)" in texts and "Pause" not in texts
 
     seen = {}
 
     class Dlg:
-        def __init__(self, parent, targets, ssd=False):
+        def __init__(self, parent, targets, ssd=False, queued=False):
             seen["targets"] = [t[0] for t in targets]
+            seen["queued"] = queued
 
         def exec(self):
             return gui.QDialog.Accepted
@@ -100,19 +106,38 @@ def test_mixed_selection_offers_wipe_and_stop(win):
 
     w_dialog = gui.ShredDialog
     gui.ShredDialog = Dlg
+    press(monkeypatch, "Only the others")  # WIPING wipes already: asked
     try:
         w.do_shred()
     finally:
         gui.ShredDialog = w_dialog
-    assert seen["targets"] == ["IDLE"]
-    assert w.backend.sent == [("IDLE", "shred", {"passes": 1})]
+    assert seen["targets"] == ["IDLE"] and seen["queued"] is False
+    assert w.backend.sent == [("IDLE", "shred", {"passes": 1, "shutdown": False})]
+    assert [t["state"] for t in w.tasks.tasks("IDLE")] == ["running"]
+
+
+def press(monkeypatch, label):
+    """The next message boxes: click the button with this text (None: Cancel)."""
+    seen = {}
+
+    def fake_exec(box):
+        names = {b.text(): b for b in box.buttons()}
+        seen["buttons"] = sorted(names)
+        seen["text"] = box.text()
+        box._clicked = names.get(label)
+        return gui.QMessageBox.Yes if label == "Yes" else 0
+
+    monkeypatch.setattr(QtWidgets.QMessageBox, "exec", fake_exec)
+    monkeypatch.setattr(QtWidgets.QMessageBox, "clickedButton", lambda box: box._clicked)
+    return seen
 
 
 def test_only_wiping_selected(win):
     w = win
     select(w, "WIPING")
-    assert not w.btn_shred.isVisibleTo(w) and w.btn_stop.isVisibleTo(w)
-    assert "Wipe drives…" not in menu_texts(w)
+    # a second wipe can be planned after the running one (asked first)
+    assert w.btn_shred.isVisibleTo(w)
+    assert "Wipe drives…" in menu_texts(w)
 
 
 def test_offline_laptops_are_skipped(win, monkeypatch):
@@ -271,3 +296,313 @@ def test_marker_filter_and_about_not_squeezed(win):
     box = gui.about_box(w)
     label = box.findChild(QtWidgets.QLabel, "qt_msgbox_informativelabel")
     assert "MIT" in label.text() and label.minimumWidth() > 400
+
+
+def test_stop_tests(win):
+    w = win
+    w.backend.stages["IDLE"] = "stress_test"
+    w.backend.start_job("IDLE", "tests")
+    try:
+        select(w, "IDLE")
+        w._update_buttons()
+        assert w.btn_stop_tests.isVisible() and not w.btn_recheck.isVisible()
+        assert "Stop tests" in menu_texts(w) and "Re-run checks" not in menu_texts(w)
+        w.btn_stop_tests.click()
+        assert w.backend.sent[-1] == ("IDLE", "stop_tests", {})
+        select(w, "IDLE", "WIPING")  # one testing, one not: both buttons, each for one laptop
+        w._update_buttons()
+        assert w.btn_stop_tests.isVisible() and w.btn_recheck.isVisible()
+        w.btn_recheck.click()
+        # the tests are no task: they start at once, also next to the wipe
+        assert w.backend.sent[-1] == ("WIPING", "recheck", {})
+        assert w.tasks.planned("WIPING") == []
+    finally:
+        w.backend.stages["IDLE"] = "done"
+        w.backend.end_job("IDLE", "tests")
+    w._update_buttons()
+    assert not w.btn_stop_tests.isVisible()
+
+
+def test_auto_test_menu(win, monkeypatch):
+    w = win
+    saved = []
+    monkeypatch.setattr(gui.server_config, "set_value", lambda path, k, v: saved.append((k, v)))
+    w.cfg.auto_test = True
+    w.set_auto_test(False)
+    assert saved == [("auto_test", "no")] and w.cfg.auto_test is False
+    w.set_start_tasks(False)
+    assert saved[-1] == ("start_tasks", "no") and w.cfg.start_tasks is False and not w.tasks.autostart()
+    w.set_start_tasks(True)
+    assert w.act_start_tasks.text() == "Start tasks immediately"
+
+
+def test_wipe_during_installation_asks(win, monkeypatch):
+    w = win
+    w.backend.stages["IDLE"] = "installing"
+    w.backend.start_job("IDLE", "install")
+    try:
+        select(w, "IDLE", "WIPING")  # one installs, one wipes
+        w._update_buttons()
+        # a wipe can be planned on both; a second installation only where none runs
+        assert w.btn_shred.text() == "Wipe drives… (2)" and w.btn_install.text() == "Install content…"
+        seen = press(monkeypatch, None)  # Cancel
+        n = len(w.backend.sent)
+        w.do_shred()
+        assert len(w.backend.sent) == n and w.tasks.tasks("IDLE") == []
+        assert "IDLE: an installation is planned or running" in seen["text"]
+        assert "WIPING: a wipe is already planned or running" in seen["text"]
+    finally:
+        w.backend.stages["IDLE"] = "done"
+        w.backend.end_job("IDLE", "install")
+
+
+def test_tests_seen_next_to_a_wipe(tmp_path):
+    from labdoo_rtk.server.backend import Backend
+
+    db = Database(str(tmp_path / "d.sqlite3"))
+    db.touch("S")
+    be = Backend(type("C", (), {"advertise": False})(), db, lambda *a: None)
+
+    def job(jid, kind, state="running"):
+        be._dispatch("S", {"type": "job", "job": {"id": jid, "kind": kind, "state": state, "origin": "laptop"}})
+
+    job("local:1", "wipe")
+    be._dispatch("S", {"type": "stage", "stage": "shredding", "detail": "sda 1%", "progress": 0.01})
+    job("local:2", "tests")
+    be._dispatch("S", {"type": "stage", "stage": "stress_test", "detail": "0/60s"})
+    # the wipe stays the stage shown; both jobs are known
+    assert be.stages["S"] == "shredding" and be.doing("S", "tests") and be.doing("S", "wipe")
+    job("local:2", "tests", "stopped")
+    be._dispatch("S", {"type": "stage", "stage": "done", "detail": "tests stopped"})
+    assert not be.doing("S", "tests") and be.stages["S"] == "shredding"
+    # the laptop's own jobs are in its task list
+    # the laptop's wipe is in its task list, the tests are no task
+    assert [(t["kind"], t["state"], t["origin"]) for t in db.tasks("S")] == [("wipe", "running", "laptop")]
+
+
+def test_power_asks_during_a_wipe(win, monkeypatch):
+    w = win
+    choice = {}
+
+    def fake_exec(box):
+        names = {b.text(): b for b in box.buttons()}
+        choice["buttons"] = sorted(names)
+        box._clicked = names.get(choice.get("press"))
+        return 0
+
+    monkeypatch.setattr(QtWidgets.QMessageBox, "exec", fake_exec)
+    monkeypatch.setattr(QtWidgets.QMessageBox, "clickedButton", lambda box: box._clicked)
+
+    select(w, "WIPING", "IDLE")
+    choice["press"] = "Only the others"
+    w.btn_shutdown.click()
+    assert "Shut down anyway" in choice["buttons"]
+    assert w.backend.sent == [("IDLE", "shutdown", {})]
+
+    w.backend.sent.clear()
+    choice["press"] = "Reboot anyway"
+    w.btn_reboot.click()
+    assert sorted(s for s, _a, _p in w.backend.sent) == ["IDLE", "WIPING"]
+
+    w.backend.sent.clear()
+    select(w, "WIPING")
+    choice["press"] = None  # Cancel
+    w.btn_shutdown.click()
+    assert w.backend.sent == [] and "Only the others" not in choice["buttons"]
+
+
+def tab_rows(table):
+    return [(table.item(r, 0).text(), table.item(r, 1).text()) for r in range(table.rowCount())]
+
+
+def test_tasks_tab(win, monkeypatch):
+    w = win
+    select(w, "IDLE")
+    w.current = "IDLE"
+    tab = w.detail.tasks_tab
+    tabs = w.detail.tabs
+    w.show_detail("IDLE")
+    assert not tabs.isTabVisible(tabs.indexOf(tab))  # no tasks yet
+    assert not tab.shutdown.isEnabled()
+    w._add_tasks(["IDLE"], "wipe", {"passes": 1, "shutdown": True})
+    tid = w.tasks.tasks("IDLE")[0]["id"]
+    assert tabs.isTabVisible(tabs.indexOf(tab)) and tabs.currentWidget() is tab  # shown when a task is added
+    w.tasks.add("IDLE", "wipe", {"passes": 2})  # a second wipe is fine
+    w.tasks.add("IDLE", "install", {"plan": {}})
+    w.show_detail("IDLE")
+    assert tab_rows(tab.active) == [("Wipe drives - 1x random data", "Running 0 %")] or \
+        tab_rows(tab.active)[0][1].startswith("Running")
+    assert [r[1] for r in tab_rows(tab.scheduled)] == ["Planned", "Planned"]
+    assert tab.previous.isHidden() and tab.shutdown.isChecked() and tab.shutdown.isEnabled()
+    assert tabs.tabText(tabs.indexOf(tab)) == "Tasks (3)"
+    assert tab.selected_id == tid and tab.btn_pause.isVisibleTo(tab) and tab.btn_cancel.isVisibleTo(tab)
+
+    # reorder the scheduled ones
+    second, install = [t["id"] for t in w.tasks.queued("IDLE")]
+    tab.selected_id = install
+    tab._selected()
+    assert tab.btn_up.isEnabled() and not tab.btn_down.isEnabled()
+    tab.btn_up.click()
+    assert [t["kind"] for t in w.tasks.queued("IDLE")] == ["install", "wipe"]
+
+    # pause: sent to the laptop, "Pausing…" until the laptop reports it
+    tab.selected_id = tid
+    tab._selected()
+    tab.btn_pause.click()
+    job = w.db.task(tid)["job"]
+    assert w.backend.sent[-1][:2] == ("IDLE", "pause") and w.backend.sent[-1][2]["job"] == job
+    w.show_detail("IDLE")
+    assert tab_rows(tab.active)[0][1] == "Pausing…" and not tab.btn_pause.isEnabled()
+    w.tasks.event("job", "IDLE", {"job": {"id": job, "kind": "wipe", "state": "paused", "origin": "server",
+                                          "checkpoint": {"disks": {}}}})
+    w.show_detail("IDLE")
+    assert tab_rows(tab.active)[0][1] == "Paused" and tab.btn_resume.isVisibleTo(tab)
+    assert "is paused" in tab.notice.text()
+    w.tasks.event("job", "IDLE", {"job": {"id": job, "kind": "wipe", "state": "paused", "origin": "server"}})
+    tab.btn_resume.click()
+    assert w.backend.sent[-1][1] == "shred" and "resume" in w.backend.sent[-1][2]
+
+    # it fails: the list waits, the tab says so
+    job = w.db.task(tid)["job"]
+    w.tasks.event("output", "IDLE", {"id": job, "text": "sda: write error\n"})
+    w.tasks.event("job", "IDLE", {"job": {"id": job, "kind": "wipe", "state": "failed", "origin": "server",
+                                          "error": "one or more drives failed"}})
+    w.show_detail("IDLE")
+    assert "failed" in tab.notice.text() and "sda: write error" in tab.log.toPlainText()
+    assert tabs.tabText(tabs.indexOf(tab)).endswith("!")
+    assert tab.btn_proceed.isVisibleTo(tab) and tab.btn_retry_active.isVisibleTo(tab)
+    w.model.reload()
+    statuses = {r["serial"]: r for r in w.model.rows}
+    assert "task failed, check it" in statuses["IDLE"]["status"] and "2 task(s) planned" in statuses["IDLE"]["status"]
+    tab.btn_proceed.click()
+    assert w.backend.sent[-1][:2] == ("IDLE", "install")
+    w.show_detail("IDLE")
+    assert [r[1] for r in tab_rows(tab.previous)] == ["Failed"]
+
+    # previous: Retry for the failed one, remove it
+    tab.selected_id = tid
+    tab._selected()
+    assert tab.btn_retry.text() == "Retry" and tab.btn_retry.isEnabled()
+    tab.btn_remove.click()
+    assert w.db.task(tid) is None
+    # clear scheduled
+    assert w.db.get("IDLE")["tasks_shutdown"]
+    press(monkeypatch, "Yes")
+    tab.list_action.emit("clear_scheduled", "IDLE")
+    assert w.tasks.queued("IDLE") == []
+
+    # the last task cancelled: no switch-off, the box is cleared
+    cur = w.tasks.current("IDLE")
+    tab.selected_id = cur["id"]
+    tab.btn_cancel.click()  # an installation: no question
+    w.tasks.event("job", "IDLE", {"job": {"id": cur["job"], "kind": "install", "state": "cancelled", "origin": "server"}})
+    assert not w.db.get("IDLE")["tasks_shutdown"]
+    w.show_detail("IDLE")
+    assert not tab.shutdown.isEnabled() and not tab.shutdown.isChecked()
+    assert [r[1] for r in tab_rows(tab.previous)] == ["Cancelled"]
+    tab.selected_id = cur["id"]
+    tab._selected()
+    assert tab.btn_retry.text() == "Retry"
+
+
+def test_pause_and_cancel_buttons(win, monkeypatch):
+    w = win
+    w.tasks.add("IDLE", "wipe", {"passes": 1})
+    select(w, "IDLE", "WIPING")
+    w._update_buttons()
+    assert w.btn_pause.isVisibleTo(w) and w.btn_pause.text() == "Pause" and not w.btn_resume.isVisibleTo(w)
+    assert "Pause" in menu_texts(w) and "Cancel task" in menu_texts(w)
+    w.btn_pause.click()
+    assert w.backend.sent[-1][:2] == ("IDLE", "pause")
+    w._update_buttons()
+    assert not w.btn_pause.isVisibleTo(w)  # pausing
+    # a running wipe: cancel asks first
+    seen = press(monkeypatch, None)
+    w.btn_cancel_task.click()
+    assert "Cancel the wipe on 1 laptop(s)?" in seen["text"] and w.backend.sent[-1][1] == "pause"
+    press(monkeypatch, "Yes")
+    w.btn_cancel_task.click()
+    assert w.backend.sent[-1][:2] == ("IDLE", "cancel")
+
+
+def test_tasks_wait_for_run_when_the_setting_is_off(win, monkeypatch):
+    w = win
+    monkeypatch.setattr(gui.server_config, "set_value", lambda path, k, v: None)
+    w.set_start_tasks(False)
+    try:
+        select(w, "IDLE")
+        w.current = "IDLE"
+        assert w._would_wait(["IDLE"])
+        w.tasks.add("IDLE", "wipe", {"passes": 1})
+        assert w.backend.sent == []  # waits
+        w.show_detail("IDLE")
+        tab = w.detail.tasks_tab
+        assert tab.btn_run.isVisibleTo(tab) and "Run tasks" in tab.notice.text()
+        tab.btn_run.click()
+        assert w.backend.sent[-1][:2] == ("IDLE", "shred")
+    finally:
+        w.set_start_tasks(True)
+
+
+def test_tasks_monitor(win, monkeypatch):
+    w = win
+    w.tasks.add("IDLE", "wipe", {"passes": 1})
+    w.tasks.add("IDLE", "install", {"plan": {}})
+    w.open_tasks_monitor()
+    mon = w.monitor
+    assert mon.isVisible() and not mon.isModal()
+    assert mon.table.rowCount() == 1
+    assert mon.table.item(0, 1).text().startswith("Wipe drives - 1x random data: Running")
+    assert mon.table.item(0, 2).text() == "+1 more tasks scheduled"
+    assert "(IDLE)" in mon.table.item(0, 0).text()
+    # click opens the laptop's Tasks tab
+    select(w, "OFF")
+    mon.table.itemClicked.emit(mon.table.item(0, 1))
+    assert w.current == "IDLE" and w.detail.tabs.currentWidget() is w.detail.tasks_tab
+    mon.table.selectRow(0)
+    assert mon.btn_pause.isEnabled() and mon.btn_clear.isEnabled() and not mon.btn_resume.isEnabled()
+    mon.btn_pause.click()
+    assert w.backend.sent[-1][:2] == ("IDLE", "pause")
+    assert mon.table.item(0, 1).text().endswith("Pausing…")
+    # cancel all: the scheduled one is removed, the running one cancelled on the laptop
+    press(monkeypatch, "Yes")
+    mon.cancel_all()
+    assert w.backend.sent[-1][:2] == ("IDLE", "cancel") and w.tasks.queued("IDLE") == []
+    job = w.tasks.current("IDLE")["job"]
+    w.tasks.event("job", "IDLE", {"job": {"id": job, "kind": "wipe", "state": "cancelled", "origin": "server"}})
+    mon.refresh()
+    assert mon.table.rowCount() == 1 and mon.table.item(0, 1).text().startswith("All tasks ended")
+    assert not mon.btn_cancel_all.isEnabled()
+    mon.close()
+
+
+def test_run_or_add_task_in_the_dialogs(win):
+    dlg = gui.ShredDialog(None, [("IDLE", "m", ["sda"])], queued=False)
+    ok = dlg.findChild(QtWidgets.QDialogButtonBox).button(QtWidgets.QDialogButtonBox.Ok)
+    assert ok.text() == "Run" and dlg.shutdown.text() == "Shut down when all tasks are done"
+    assert not dlg.shutdown.isChecked()  # off unless asked for
+    dlg = gui.ShredDialog(None, [("IDLE", "m", ["sda"])], queued=True)
+    ok = dlg.findChild(QtWidgets.QDialogButtonBox).button(QtWidgets.QDialogButtonBox.Ok)
+    assert ok.text() == "Add task"
+
+
+def test_only_one_installation_per_laptop(win, monkeypatch):
+    w = win
+    w.tasks.add("IDLE", "install", {"plan": {}})
+    select(w, "IDLE")
+    w._update_buttons()
+    assert not w.btn_install.isEnabled()
+    warned = []
+    monkeypatch.setattr(gui.QMessageBox, "warning", lambda parent, title, text: warned.append(text))
+    w._add_tasks(["IDLE", "OFF"], "install", {"plan": {}})
+    assert "IDLE: an installation is already planned or running" in warned[0] and "OFF: offline" in warned[0]
+    assert len(w.tasks.planned("IDLE", "install")) == 1 and w.tasks.tasks("OFF") == []
+
+
+def test_serial_column_hidden_with_labdoo_data(win):
+    w = win
+    col = [k for k, _l in gui.COLUMNS].index("serial")
+    w._show_labdoo(True)
+    assert w.table.isColumnHidden(col)
+    w._show_labdoo(False)
+    assert not w.table.isColumnHidden(col)

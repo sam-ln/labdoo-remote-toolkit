@@ -218,6 +218,16 @@ install -m 0755 "$REPO/packaging/client/$NAME.init" "$ROOT/etc/init.d/$NAME"
 # Terminal window with the live client log when the desktop starts
 install -m 0755 "$REPO/packaging/client/labdoo-rtk-log" "$ROOT/usr/local/bin/labdoo-rtk-log"
 sh "$REPO/packaging/client/desktop-startup.sh" "$ROOT"
+# antiX's network check opens the connman window (cmst) at start when there is
+# no network yet; the client joins Wi-Fi itself, so leave it out
+for f in "$ROOT"/etc/desktop-session/startup \
+         "$ROOT"/etc/skel/.desktop-session/startup* \
+         "$ROOT"/usr/local/share/live-files/files/etc/desktop-session/startup \
+         "$ROOT"/home/*/.desktop-session/startup \
+         "$ROOT"/root/.desktop-session/startup; do
+    [ -f "$f" ] || continue
+    sed -i -E 's/^([[:space:]]*)(network-check-antix|network-readiness-state|cmst)([[:space:]].*)?$/\1#\2\3  # off: Labdoo RTK/' "$f"
+done
 in_root update-rc.d $NAME defaults
 
 echo "== clean up image"

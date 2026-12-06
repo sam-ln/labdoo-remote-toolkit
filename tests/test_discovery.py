@@ -78,7 +78,7 @@ def test_client_tries_next_address(tmp_path, monkeypatch):
     # first a dead address (nothing listens there), then the server
     monkeypatch.setattr(discovery, "discover_all", lambda t: [("127.0.0.1", 47997), ("127.0.0.1", 47998)])
     monkeypatch.setattr(cmain, "wait_for_network", lambda t: None)
-    monkeypatch.setattr(cmain.Client, "start_checks", lambda self: True)
+    monkeypatch.setattr(cmain.Client, "start_checks", lambda self, *a, **k: None)
     c = cmain.Client(cfg)
     c.serial = "DISCOTEST"
     stop = start_client(c)
@@ -110,7 +110,7 @@ def test_rejected_by_discovered_server_falls_back_to_configured(tmp_path, monkey
     cfg.host, cfg.port, cfg.token, cfg.discovery, cfg.wifi_ssid, cfg.retry_interval = "127.0.0.1", 47995, "tok", True, None, 1
     monkeypatch.setattr(discovery, "discover_all", lambda t: [("127.0.0.1", 47994)])  # only the other one is announced
     monkeypatch.setattr(cmain, "wait_for_network", lambda t: None)
-    monkeypatch.setattr(cmain.Client, "start_checks", lambda self: True)
+    monkeypatch.setattr(cmain.Client, "start_checks", lambda self, *a, **k: None)
     c = cmain.Client(cfg)
     c.serial = "FALLBACK1"
     assert c.resolve_server() == [("127.0.0.1", 47994), ("127.0.0.1", 47995)]

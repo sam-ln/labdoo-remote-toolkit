@@ -360,3 +360,19 @@ def test_damaged_database_is_set_aside(tmp_path, monkeypatch):
     db = main.open_database(str(path))
     assert db is not None and db.all() == []
     assert [p.name for p in tmp_path.glob("labdoo.sqlite3.damaged-*")]
+
+
+def test_auto_test_setting(tmp_path):
+    from labdoo_rtk.server import config
+    from labdoo_rtk.server.backend import Backend
+
+    db = Database(str(tmp_path / "d.sqlite3"))
+    db.touch("NEW")
+    db.touch("OLD")
+    db.update_report("OLD", {"checks_done": "2026-12-04 10:00:00"})
+    cfg = type("C", (), {"advertise": False, "auto_test": True})()
+    be = Backend(cfg, db, lambda *a: None)
+    assert not be.skip_tests("NEW") and be.skip_tests("OLD")
+    cfg.auto_test = False
+    assert be.skip_tests("NEW")
+    assert config.load(str(tmp_path / "s.ini")).auto_test  # on by default

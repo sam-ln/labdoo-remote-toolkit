@@ -34,7 +34,7 @@ export PIP_CACHE_DIR=/root/.cache/pip
 # belongs to the CI runner user); the workflow gives it back afterwards
 mkdir -p "$PIP_CACHE_DIR" && chown -R "$(id -u):$(id -g)" "$PIP_CACHE_DIR"
 python -m pip install -q --upgrade pip
-python -m pip install -q "pyinstaller>=6,<7" psutil .
+python -m pip install -q "pyinstaller>=6,<7" psutil "prompt_toolkit>=3.0.36" .
 echo "pip cache: $(du -sh "$PIP_CACHE_DIR" 2>/dev/null | cut -f1)"
 
 VERSION=$(python -c "import labdoo_rtk; print(labdoo_rtk.__version__)")
@@ -44,6 +44,7 @@ pyinstaller --noconfirm --clean --onefile \
     --name labdoo-rtk-client \
     --collect-submodules zeroconf \
     --collect-submodules websockets \
+    --collect-submodules prompt_toolkit \
     --distpath build/dist-$ARCH --workpath build/work-$ARCH --specpath build \
     packaging/pyinstaller/client_entry.py
 

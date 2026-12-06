@@ -1,5 +1,6 @@
 import hashlib
 import io
+import json
 import os
 import pathlib
 import tarfile
@@ -189,6 +190,24 @@ def test_ventoy_keep_both(tmp_path, monkeypatch):
     assert os.path.basename(dest) == "Labtix_3.01_labdoo-rtk-0.11.0-2.iso"
     assert (root / "Labtix_3.01_labdoo-rtk-0.11.0.iso").read_bytes() == b"old"
     assert len(flash.labtix_isos(str(root))) == 3
+    conf = json.loads((root / "ventoy" / "ventoy.json").read_text())
+    assert conf["control"] == [{"VTOY_DEFAULT_IMAGE": "/Labtix_3.01_labdoo-rtk-0.11.0-2.iso"},
+                               {"VTOY_MENU_TIMEOUT": "5"}, {"VTOY_SECONDARY_TIMEOUT": "5"}]
+
+
+def test_ventoy_autoboot_keeps_other_settings(tmp_path):
+    (tmp_path / "ventoy").mkdir()
+    path = tmp_path / "ventoy" / "ventoy.json"
+    path.write_text(json.dumps({"theme": {"file": "/t.txt"},
+                                "control": [{"VTOY_MENU_TIMEOUT": "30"}, {"VTOY_DEFAULT_SEARCH_ROOT": "/iso"}]}))
+    assert flash.ventoy_autoboot(str(tmp_path), "a.iso")
+    conf = json.loads(path.read_text())
+    assert conf["theme"] == {"file": "/t.txt"}
+    assert conf["control"] == [{"VTOY_DEFAULT_SEARCH_ROOT": "/iso"}, {"VTOY_DEFAULT_IMAGE": "/a.iso"},
+                               {"VTOY_MENU_TIMEOUT": "5"}, {"VTOY_SECONDARY_TIMEOUT": "5"}]
+    path.write_text("{ broken")
+    assert not flash.ventoy_autoboot(str(tmp_path), "a.iso")
+    assert path.read_text() == "{ broken"
 
 
 def test_rate_meter():

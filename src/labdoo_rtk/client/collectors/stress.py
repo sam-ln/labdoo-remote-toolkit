@@ -98,7 +98,7 @@ def _cur_freq_mhz():
         return None
 
 
-def run_stress(seconds=60, critical_temp=STOP_TEMP, progress=None, mem_mb=32):
+def run_stress(seconds=60, critical_temp=STOP_TEMP, progress=None, mem_mb=32, stop=None):
     import psutil
 
     critical_temp = float(critical_temp or STOP_TEMP)
@@ -114,8 +114,8 @@ def run_stress(seconds=60, critical_temp=STOP_TEMP, progress=None, mem_mb=32):
 
     # spawn: the parent has threads (asyncio, websockets), fork would copy them
     ctx = mp.get_context("spawn")
-    stop = ctx.Event()
-    workers = [ctx.Process(target=_burn, args=(stop, mem_mb), daemon=True) for _ in range(n)]
+    halt = ctx.Event()  # ends the workers
+    workers = [ctx.Process(target=_burn, args=(halt, mem_mb), daemon=True) for _ in range(n)]
     for w in workers:
         w.start()
     log.info("stress: %d workers, %d s", n, seconds)
@@ -130,7 +130,11 @@ def run_stress(seconds=60, critical_temp=STOP_TEMP, progress=None, mem_mb=32):
             elapsed = time.monotonic() - start
             if elapsed >= seconds:
                 break
-            time.sleep(2)
+            if stop is not None and stop.wait(2):
+                aborted = "stopped"
+                break
+            if stop is None:
+                time.sleep(2)
             temps = _temps()
             t = _cpu_temp(temps)
             f = _cur_freq_mhz()
@@ -153,7 +157,7 @@ def run_stress(seconds=60, critical_temp=STOP_TEMP, progress=None, mem_mb=32):
                     + (f", {f:.0f} MHz" if f else "")
                 )
     finally:
-        stop.set()
+        halt.set()
         for w in workers:
             w.join(timeout=5)
             if w.is_alive():
