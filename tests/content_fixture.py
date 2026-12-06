@@ -171,3 +171,55 @@ class _Resp(io.BytesIO):
     def __init__(self, data, status):
         super().__init__(data)
         self.status = status
+
+
+MBR_IMAGE = "PAE64_20_04_LTS_CAT_TEST"
+HYBRID_IMAGE = "22_04_LTS_EN_HYBRID"
+LVM_IMAGE = "MY_LVM_IMAGE"
+
+
+def make_manual(root, slice_size=20000):
+    """Images put into the content folder by hand: an old Labdoo image for
+    legacy BIOS (MBR, ext4 and swap) in the folder layout of the FTP
+    archive, an image for UEFI and BIOS with a raw BIOS boot partition, and
+    one with LVM. Returns {"files": {rel: bytes}, "raw": bytes, "parts": {...}}."""
+    files = {}
+    mbr = f"22_04_LTS_archive/CAT_Catalan_images/{MBR_IMAGE}"
+    files[f"{mbr}/clonezilla-img"] = b"saved by Clonezilla\n"
+    files[f"{mbr}/disk"] = b"sda\n"
+    files[f"{mbr}/parts"] = b"sda1\n"
+    files[f"{mbr}/sda-pt.sf"] = (b"label: dos\nlabel-id: 0x4818625f\ndevice: /dev/sda\nunit: sectors\n\n"
+                                 b"/dev/sda1 : start=        2048, size=    81920000, type=83, bootable\n"
+                                 b"/dev/sda2 : start=    81922048, size=     2000000, type=82\n")
+    files[f"{mbr}/sda-mbr"] = b"BOOT" * 110 + b"\x00" * 6 + b"P" * 64 + b"\x55\xaa"
+    files[f"{mbr}/sda-hidden-data-after-mbr"] = bytes(range(256)) * 8  # 4 sectors
+    files[f"{mbr}/swappt-sda2.info"] = b'UUID="11111111-2222-3333-4444-555555555555"\nLABEL="swap"\n'
+    blocks, used = partition(64, seed=5)
+    gz = pigz_like(partclone_image(blocks, used, fs="EXTFS"))
+    for i in range(0, len(gz), slice_size):
+        files[f"{mbr}/sda1.ext4-ptcl-img.gz.a{chr(ord('a') + i // slice_size)}"] = gz[i:i + slice_size]
+
+    hyb = f"GENERIC_images/{HYBRID_IMAGE}"
+    files[f"{hyb}/clonezilla-img"] = b"saved by Clonezilla\n"
+    files[f"{hyb}/disk"] = b"sda\n"
+    files[f"{hyb}/parts"] = b"sda1 sda2\n"
+    files[f"{hyb}/sda-pt.sf"] = (b"label: gpt\nunit: sectors\n\n"
+                                 b"/dev/sda1 : start=        2048, size=        2048, type=21686148-6449-6E6F-744E-656564454649\n"
+                                 b"/dev/sda2 : start=        4096, size=     1050624, type=C12A7328-F81F-11D2-BA4B-00A0C93EC93B\n")
+    raw = random.Random(7).getrandbits(8 * 70000).to_bytes(70000, "little")
+    files[f"{hyb}/sda1.dd-ptcl-img.gz.aa"] = pigz_like(raw)
+    b2, u2 = partition(32, seed=6)
+    files[f"{hyb}/sda2.vfat-ptcl-img.gz.aa"] = pigz_like(partclone_image(b2, u2, fs="FAT32"))
+
+    lvm = f"my_images/{LVM_IMAGE}"
+    files[f"{lvm}/clonezilla-img"] = b"saved by Clonezilla\n"
+    files[f"{lvm}/disk"] = b"sda\n"
+    files[f"{lvm}/parts"] = b"sda1\n"
+    files[f"{lvm}/lvm_vg_dev.list"] = b"vg /dev/sda2\n"
+    files[f"{lvm}/sda1.ext4-ptcl-img.gz.aa"] = gz[:100]
+    for rel, data in files.items():
+        p = os.path.join(root, *rel.split("/"))
+        os.makedirs(os.path.dirname(p), exist_ok=True)
+        with open(p, "wb") as f:
+            f.write(data)
+    return {"files": files, "raw": raw, "parts": {"mbr": (blocks, used), "hybrid": (b2, u2)}}

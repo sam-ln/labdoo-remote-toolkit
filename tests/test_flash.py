@@ -198,3 +198,75 @@ def test_rate_meter():
     now[0] = 2.0
     rate, left = m.update(20_000_000, 100_000_000)
     assert rate == 10_000_000 and left == 8
+
+
+def _range_server(data):
+    """HTTP server for one file that honours Range (as GitHub's CDN does)."""
+    import http.server
+    import threading
+
+    hits = []
+
+    class H(http.server.BaseHTTPRequestHandler):
+        def log_message(self, *a):
+            pass
+
+        def do_GET(self):
+            start = 0
+            rng = self.headers.get("Range")
+            if rng:
+                start = int(rng.split("=")[1].split("-")[0])
+            hits.append(start)
+            body = data[start:]
+            self.send_response(206 if rng else 200)
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+    srv = http.server.ThreadingHTTPServer(("127.0.0.1", 0), H)
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    return srv, f"http://127.0.0.1:{srv.server_address[1]}/x.iso", hits
+
+
+def test_download_goes_on_after_an_interruption(tmp_path):
+    data = os.urandom(2 * 1024 * 1024 + 5)
+    srv, url, hits = _range_server(data)
+    try:
+        dest = str(tmp_path / "a.iso")
+        with open(dest + ".part", "wb") as f:
+            f.write(data[:700000])
+        sha = hashlib.sha256(data).hexdigest()
+        assert flash.download(url, dest, len(data), sha) == dest
+        assert hits == [700000] and open(dest, "rb").read() == data
+        # a cancelled download keeps what it has
+        with pytest.raises(flash.Cancelled):
+            flash.download(url, str(tmp_path / "b.iso"), cancel=lambda: True)
+    finally:
+        srv.shutdown()
+
+
+def test_release_iso_is_downloaded_once(tmp_path, monkeypatch):
+    data = os.urandom(1024 * 1024)
+    srv, url, hits = _range_server(data)
+    monkeypatch.setattr(flash.config, "config_dir", lambda: str(tmp_path / "cfg"))
+    monkeypatch.delenv("SUDO_USER", raising=False)
+    old = tmp_path / "cfg" / "images" / "Labtix_3.01_labdoo-rtk-0.4.0.iso"
+    old.parent.mkdir(parents=True)
+    old.write_bytes(b"old")
+    asset = {"name": "Labtix_3.01_labdoo-rtk-0.5.0.iso", "browser_download_url": url, "size": len(data),
+             "digest": "sha256:" + hashlib.sha256(data).hexdigest()}
+    asked = []
+    monkeypatch.setattr(flash, "find_release_iso", lambda version: asked.append(version) or ("v0.5.0", asset))
+    try:
+        path = flash.download_release_iso(version="0.5.0")
+        assert open(path, "rb").read() == data and not old.exists()
+        # second time: no GitHub lookup, no download (works offline)
+        assert flash.download_release_iso(version="0.5.0") == path
+        assert asked == ["0.5.0"] and hits == [0]
+        assert flash.cached_iso("0.6.0") is None
+        # a changed file is not trusted
+        with open(path, "ab") as f:
+            f.write(b"x")
+        assert flash.cached_iso("0.5.0") is None
+    finally:
+        srv.shutdown()

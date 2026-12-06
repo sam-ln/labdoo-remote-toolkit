@@ -320,6 +320,58 @@ class Partclone:
         return take
 
 
+class _RawHeader:
+    """What the installer reads from a partclone header, for a raw image."""
+
+    fs = "dd"
+    data_start = 0
+
+    def __init__(self, sink):
+        self.sink = sink
+
+    @property
+    def data_bytes(self):
+        return self.sink.u
+
+
+class Raw:
+    """Writes a raw partition image (partclone.dd, saved by Clonezilla as
+    sdaN.dd-ptcl-img.gz.*: the bytes of the partition, without header,
+    e.g. the BIOS boot partition of an image for UEFI and legacy BIOS).
+    Same interface as Partclone."""
+
+    def __init__(self, write, size=None, state=None):
+        self.write = write
+        self.size = size
+        self.u = 0
+        self.data_crc = 0
+        self.written = 0
+        self.header = _RawHeader(self)
+        if state:
+            self.u = int(state["u"])
+            self.data_crc = int(state["data_crc"])
+
+    def state(self):
+        return {"u": self.u, "data_crc": self.data_crc}
+
+    @property
+    def done(self):
+        return True  # the gzip stream says when it ends
+
+    def head_bytes(self):
+        return b""
+
+    def feed(self, data):
+        if not data:
+            return
+        if self.size is not None and self.u + len(data) > self.size:
+            raise ImageError(f"partition too small: the image needs more than {self.size} bytes")
+        self.write(self.u, data)
+        self.data_crc = zlib.crc32(data, self.data_crc)
+        self.u += len(data)
+        self.written += len(data)
+
+
 # ---------------------------------------------------------------- gzip stream
 
 

@@ -122,7 +122,7 @@ en-afristory.tar.gz
 en-books.tar.gz
 
 ####kiwix_1
-wikipedia_en_for_schools_*.zim
+/wikipedia_en_for_schools_*.zim
 
 ####homepages_1
 file:///a|file:///b
@@ -455,3 +455,206 @@ def test_extension_gets_the_installed_system():
     dev = {"serial": "S", "report": copy.deepcopy(SAMPLE),
            "installed": {"os": "Linux Mint 22 MATE", "image": IMAGE, "content": ["EN_DE_250"]}}
     assert firefox.form_values(dev)["os"] == "Linux Mint 22 MATE (EN_DE_250)"
+
+
+def test_empty_none_list_is_not_offered(tmp_path):
+    """Labdoo's FTP server has an empty none.txt: its installer's "no content" choice."""
+    data = make_root(str(tmp_path / "ftp"))
+    data["files"]["wiki-archive/content_list/none.txt"] = b""
+    ftp = FakeFtp(data["files"])
+    s = content.Store(str(tmp_path / "content"), get=ftp.get, opener=ftp.opener)
+    s.check_updates()
+    wait_jobs(s)
+    assert [r["name"] for r in s.overview()[1]] == ["EN_1"]
+    (tmp_path / "ftp" / "wiki-archive" / "content_list" / "none.txt").write_bytes(b"")
+    assert [x["list"] for x in install.scan_root(str(tmp_path / "ftp"))["lists"]] == ["EN_1"]
+
+
+def test_newest_kiwix_file_of_a_pattern():
+    parsed = layout.parse_list("####lang_1\nEN\n\n####kiwix_1\nwiktionary_en_simple_all_maxi_*.zim\n")
+    kiwix = {"EN": {"wiktionary_en_simple_all_maxi_2023-11.zim": 5, "wiktionary_en_simple_all_maxi_2024-06.zim": 6}}
+    langs, missing = layout.resolve_list(parsed, {}, kiwix)
+    assert [i["name"] for i in langs[0]["items"]] == ["wiktionary_en_simple_all_maxi_2024-06.zim"] and not missing
+    assert layout.version_stem("phet_en_all_2026-05.zim") == "phet_en_all_*.zim"
+    assert layout.version_stem("en-afristory.tar.gz") == "en-afristory.tar.gz"
+
+
+def test_newer_kiwix_file_is_an_update_and_replaces_the_old_one(store, ftp):
+    store.check_updates()
+    store.download("list", "EN_1")
+    wait_jobs(store)
+    old = "wiki-archive/kiwix/wikis/EN/wikipedia_en_test_2026-01.zim"
+    new = "wiki-archive/kiwix/wikis/EN/wikipedia_en_test_2026-05.zim"
+    from content_fixture import zim
+
+    ftp.files[new] = zim(b"y" * 6000)
+    store.check_updates()
+    wait_jobs(store)
+    assert store.overview()[1][0]["state"] == "update"
+    store.update_all()
+    wait_jobs(store)
+    assert [e for k, e in store.events if k == "finished"][-1]["error"] is None
+    assert store.overview()[1][0]["state"] == "complete"
+    assert os.path.exists(store.path(new)) and not os.path.exists(store.path(old))
+    items = [i["path"] for i in store.plan(lst="EN_1")["content"]["langs"][0]["items"]]
+    assert new in items and old not in items
+
+
+# ---------------------------------------------------------------- images added by hand (legacy BIOS, own images)
+
+
+def test_boot_mode_of_an_image():
+    assert layout.image_boot("label: dos\n\n/dev/sda1 : start=2048, size=10, type=83, bootable\n") == \
+        {"table": "dos", "bios": True, "uefi": False}
+    assert layout.image_boot("label: gpt\n\n/dev/sda1 : start=2048, size=10, type=C12A7328-F81F-11D2-BA4B-00A0C93EC93B\n") == \
+        {"table": "gpt", "bios": False, "uefi": True}
+    # old sfdisk dump without a label line
+    assert layout.image_boot("# partition table of /dev/sda\nunit: sectors\n\n/dev/sda1 : start=     2048, size=  10, Id=83, bootable\n")["table"] == "dos"
+    assert layout.image_boot("") is None
+    assert layout.image_problem(["parts", "sda1.ext4-ptcl-img.gz.aa"]) is None
+    assert layout.image_problem(["lvm_vg_dev.list", "sda1.ext4-ptcl-img.gz.aa"]) == "lvm"
+    assert layout.image_problem(["sda1.ext4-ptcl-img.zst.aa"]) == "compression"
+    assert layout.image_problem(["sda1.ntfs-img.aa"]) == "old"
+
+
+def test_manual_images_are_listed_and_installable(store, tmp_path):
+    from content_fixture import HYBRID_IMAGE, LVM_IMAGE, MBR_IMAGE, make_manual
+
+    data = make_manual(store.root)
+    rows = {r["name"]: r for r in store.overview()[0]}
+    assert {n: r["state"] for n, r in rows.items()} == {MBR_IMAGE: "manual", HYBRID_IMAGE: "manual", LVM_IMAGE: "manual"}
+    assert "legacy BIOS mode only" in rows[MBR_IMAGE]["description"]
+    assert "22_04_LTS_archive/CAT_Catalan_images/" + MBR_IMAGE in rows[MBR_IMAGE]["description"]
+    assert "UEFI and in legacy BIOS" in rows[HYBRID_IMAGE]["description"]
+    assert rows[LVM_IMAGE]["problem"] == "lvm" and "LVM" in rows[LVM_IMAGE]["description"]
+    assert {i["name"] for i in store.local_images()} == {MBR_IMAGE, HYBRID_IMAGE}
+
+    plan = store.plan(MBR_IMAGE)["image"]
+    assert plan["path"] == f"22_04_LTS_archive/CAT_Catalan_images/{MBR_IMAGE}"
+    assert plan["boot"]["table"] == "dos" and "sda-hidden-data-after-mbr" in plan["meta"] and "swappt-sda2.info" in plan["meta"]
+    _blocks, used = data["parts"]["mbr"]
+    assert plan["data_bytes"] == 4096 * len(used)
+    hyb = store.plan(HYBRID_IMAGE)["image"]
+    assert [p["fs"] for p in hyb["parts"]] == ["dd", "vfat"]
+    assert hyb["data_bytes"] == len(data["raw"]) + 4096 * len(data["parts"]["hybrid"][1])
+    with pytest.raises(ValueError):
+        store.plan(LVM_IMAGE)
+
+    # written to a drive into GENERIC_images, where the installers look
+    drive = tmp_path / "drive"
+    drive.mkdir()
+    store.write_to_drive(str(drive), [MBR_IMAGE], [])
+    wait_jobs(store)
+    assert (drive / "GENERIC_images" / MBR_IMAGE / "sda-mbr").exists()
+    found = install.scan_root(str(drive))
+    assert [i["name"] for i in found["images"]] == [MBR_IMAGE]
+
+    store.delete("image", MBR_IMAGE)
+    wait_jobs(store)
+    assert not os.path.exists(store.path(f"22_04_LTS_archive/CAT_Catalan_images/{MBR_IMAGE}"))
+    assert MBR_IMAGE not in {r["name"] for r in store.overview()[0]}
+
+
+def test_scan_finds_images_outside_generic_images(tmp_path):
+    from content_fixture import HYBRID_IMAGE, MBR_IMAGE, make_manual
+
+    make_root(str(tmp_path / "drive" / "labdoo"))
+    make_manual(str(tmp_path / "drive" / "labdoo"))
+    roots = install.find_roots(str(tmp_path / "drive"))
+    assert str(tmp_path / "drive" / "labdoo") in roots
+    names = []
+    seen = set()
+    for root in roots:
+        for i in install.scan_root(root)["images"]:
+            full = os.path.join(root, i["path"])
+            if full not in seen:
+                seen.add(full)
+                names.append(i["name"])
+    assert sorted(names) == sorted([IMAGE, MBR_IMAGE, HYBRID_IMAGE])
+
+
+def test_raw_partition_restore_and_resume():
+    from content_fixture import pigz_like as gz
+
+    raw = os.urandom(300000)
+    stream = gz(raw, every=16384)
+    disk = Disk(len(raw))
+    sink = clonezilla.Raw(disk.write, size=len(raw))
+    st = clonezilla.Stream(sink)
+    half = len(stream) // 2
+    st.feed(stream[:half])
+    cp = st.checkpoint()
+    assert cp and cp["sink"]["u"] > 0
+    # go on from the checkpoint with a fresh writer
+    disk2 = Disk(len(raw))
+    disk2.data[:cp["sink"]["u"]] = disk.data[:cp["sink"]["u"]]
+    sink2 = clonezilla.Raw(disk2.write, size=len(raw), state=cp["sink"])
+    st2 = clonezilla.Stream(sink2, resume=cp)
+    st2.feed(stream[cp["c"]:])
+    assert st2.finished and bytes(disk2.data) == raw
+    import zlib
+
+    assert sink2.data_crc == zlib.crc32(raw) and sink2.header.data_bytes == len(raw)
+    with pytest.raises(clonezilla.ImageError, match="too small"):
+        clonezilla.Stream(clonezilla.Raw(Disk(10).write, size=10)).feed(stream)
+
+
+def test_boot_code_and_hidden_data(tmp_path, monkeypatch):
+    from content_fixture import make_manual
+
+    data = make_manual(str(tmp_path / "c"))
+    disk = tmp_path / "disk.img"
+    disk.write_bytes(b"\x00" * 446 + b"T" * 64 + b"\x55\xaa" + b"\xee" * (4096 * 4))
+    inst = install.Installer.__new__(install.Installer)
+    inst.meta_dir = str(tmp_path / "meta")
+    os.makedirs(inst.meta_dir)
+    for rel, v in data["files"].items():
+        if "/PAE64" in rel and not rel.endswith(tuple("abcdefgh")):
+            (tmp_path / "meta" / rel.rsplit("/", 1)[1]).write_bytes(v)
+    inst.meta = {"disk": "sda"}
+    inst.out = lambda t: None
+    inst.boot = {"table": "dos", "bios": True, "uefi": False}
+    monkeypatch.setattr(install, "partition_starts", lambda d: [8])  # 7 sectors free after the MBR
+    inst._boot_code(str(disk))
+    out = disk.read_bytes()
+    mbr = data["files"]["22_04_LTS_archive/CAT_Catalan_images/PAE64_20_04_LTS_CAT_TEST/sda-mbr"]
+    hidden = data["files"]["22_04_LTS_archive/CAT_Catalan_images/PAE64_20_04_LTS_CAT_TEST/sda-hidden-data-after-mbr"]
+    assert out[:446] == mbr[:446] and out[446:512] == b"T" * 64 + b"\x55\xaa"  # the new partition table stays
+    assert out[512:512 + len(hidden)] == hidden
+    # does not fit: left out
+    disk.write_bytes(b"\x00" * 512 + b"\xee" * 4096)
+    monkeypatch.setattr(install, "partition_starts", lambda d: [3])
+    inst._boot_code(str(disk))
+    assert disk.read_bytes()[512:1024] == b"\xee" * 512
+
+
+def test_manual_language_package(store, tmp_path):
+    import gzip as gz
+
+    root = store.root
+    files = {
+        "wiki-archive/content_list/TEST_EN_1.txt": b"####lang_1\nEN\n\n####wikis_1\nmy-wiki.tar.gz\n\n####kiwix_1\nmy_kiwix_*.zim\n\n"
+                                                   b"####homepages_1\nfile:///home/labdoo/Public/wikis/EN/my-wiki/index.html\n\n",
+        "wiki-archive/wikis/EN/my-wiki.tar.gz": gz.compress(b"x"),
+    }
+    for rel, data in files.items():
+        p = os.path.join(root, *rel.split("/"))
+        os.makedirs(os.path.dirname(p), exist_ok=True)
+        open(p, "wb").write(data)
+    row = next(r for r in store.overview()[1] if r["name"] == "TEST_EN_1")
+    assert row["state"] == "manual" and "Added by hand" in row["description"]
+    assert row["missing"] == ["EN/my_kiwix_*.zim"]
+    from content_fixture import zim
+
+    open(os.path.join(root, "wiki-archive", "kiwix", "wikis", "EN", "my_kiwix_2026-12.zim") if os.path.isdir(
+        os.path.join(root, "wiki-archive", "kiwix", "wikis", "EN")) else _mk(root), "wb").write(zim(b"y" * 100))
+    entry = next(x for x in store.local_lists() if x["name"] == "TEST_EN_1")
+    assert entry["manual"] and entry["complete"] and not entry["missing"]
+    plan = store.plan(None, "TEST_EN_1")
+    assert [i["name"] for i in plan["content"]["langs"][0]["items"]] == ["my-wiki.tar.gz", "my_kiwix_2026-12.zim"]
+
+
+def _mk(root):
+    d = os.path.join(root, "wiki-archive", "kiwix", "wikis", "EN")
+    os.makedirs(d, exist_ok=True)
+    return os.path.join(d, "my_kiwix_2026-12.zim")
