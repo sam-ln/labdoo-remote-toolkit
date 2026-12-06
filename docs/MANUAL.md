@@ -89,8 +89,12 @@ The window has a status line at the top (server connection, and what runs: "test
 | `test` | runs all hardware checks and tests |
 | `shred` | wipes drives: `shred [all\|<drive>...] [random\|zeros] [<passes>] [shutdown\|stay-on] [ssd-erase]` |
 | `install` | installs a Labdoo image and language package from a drive plugged into the laptop |
-| `stop` | stops the tests, a wipe or an installation: `stop tests`, `stop shred`, `stop install` |
+| `pause` | pauses the wipe or installation; `resume` goes on from there |
+| `resume` | goes on with the paused wipe or installation |
+| `cancel` | cancels the running or paused wipe or installation (asks first for a wipe) |
+| `stop` | stops the running tests |
 | `connect` | uses the server at this address: `connect 192.168.1.10` or `connect 192.168.1.10:47810`; `connect auto` finds it on the network again |
+| `disconnect`, `reconnect` | leave the server (the laptop works on its own), connect to it again |
 | `shutdown`, `restart` | switch the laptop off or restart it (asks first while a wipe or installation runs) |
 | `exit` | closes the window; the client keeps running (reopen it with `labdoo-rtk-log` in a terminal) |
 
@@ -163,7 +167,7 @@ Each test has a check mark, a red X, or a dash when it does not apply. Click a t
 
 The tests run once when a laptop connects for the first time. When a laptop the list has tested before starts again (for example after the wipe), it only reads its information; **Re-run checks** runs the tests again.
 
-With **Settings → Automatically test untested laptops** off (it is on by default), new laptops only send their information too; **Re-run checks** tests them. **Stop tests** (instead of "Re-run checks" while a selected laptop is testing) ends the running tests, including a drive self-test; the laptop stays untested.
+With **Settings → Automatically test untested laptops** off (it is on by default), new laptops only send their information too; **Re-run checks** tests them. **Stop tests** (instead of "Re-run checks" while a selected laptop is testing) ends the running tests, including a drive self-test; the laptop stays untested. The tests are no task: they can run while the laptop wipes or installs, and tasks do not wait for them.
 
 - **Drives:** every internal drive runs its short SMART self-test (1-2 minutes, while the other checks go on), and its SMART values are read. The boot stick is left out. The test fails when SMART or the self-test fails, the drive reports a critical condition or an SSD has used up its rated life. It warns at reallocated, unreadable or uncorrectable sectors, media errors, trouble spinning up, 90 % of an SSD's rated life used, 10 or more errors in the drive's error log, or 50 or more transfer errors (connector or cable). After a wipe the drive is judged again: SMART is read once more, I/O errors during the wipe and unreadable sectors left after it fail the drive, new reallocated sectors and an average speed under 20 MB/s (5 MB/s on eMMC) give a warning.
 - **Battery:** passes only once its charge is seen rising on AC or falling on battery. Until then it shows a yellow **?**; a full battery needs the charger unplugged for a few minutes. It fails when the laptop reports it as defect, below 20 % of its original capacity (Labdoo's limit for replacing it), below 10 Wh capacity, under 30 minutes estimated runtime, or with no charge increase after 5 minutes on AC. Unplugging also gives a measured runtime instead of an estimate.
@@ -189,7 +193,7 @@ While a laptop wipes, its progress and the estimated time left are shown in the 
 
 ![A laptop being wiped](manual/wiping.png)
 
-**Stop wipe** (instead of "Wipe drives…" while a selected laptop wipes) stops overwriting at once. An SSD's built-in erase that has already started runs to its end, because interrupting it can lock the drive. The laptop then shows `WIPE STOPPED` and stays on; the drives are only partly wiped.
+**Pause** halts the wipe; **Resume** goes on where it stopped (each pass is its own run, and a paused pass goes on from the last position the laptop reported). **Cancel task** ends it; the drives are only partly wiped and the laptop shows `WIPE CANCELLED`. An SSD's built-in erase that has already started runs to its end, because interrupting it can lock the drive. If the laptop is restarted or switched off during a wipe, the task shows as paused and resumes from the last position, as long as the same drives are in the laptop.
 
 After the wipe, the result per drive is under **Wipe** in the Information tab, and the Labdoo form gets "Data has been securely wiped." (see below).
 
@@ -242,23 +246,32 @@ What happens on the laptop, in order:
 6. The language package: the learning collections are unpacked to `/home/labdoo/Public/wikis/`, the Kiwix files copied to `/home/labdoo/Public/kiwix/wikis/` and checked, and the Firefox start pages set.
 7. Owners and permissions of the Public folder are set as the Labtix installer does.
 
-**Stop installation** stops it. When the connection drops or the laptop restarts, the server keeps how far it got: right-click the laptop and choose **Resume installation** (or click **Install content…** again). It goes on from the last saved fragment on the same disk. A collection archive that was half unpacked is unpacked again from its start.
+**Pause** halts the installation and **Resume** goes on from the last saved fragment on the same disk; **Cancel task** ends it. When the laptop restarts or is switched off during the installation, the task shows as paused and resumes the same way. A collection archive that was half unpacked is unpacked again from its start.
 
 Afterwards, the Information tab shows the installed system and language packages under **Installation**, and the Firefox extension fills "Current operating system" with it, for example `Linux Mint 22.3 MATE (EN_250)`.
 
 ## Tasks
 
-Tests, wipe and installation are tasks. If a laptop is busy (for example with its tests) when you click **Wipe drives…** or **Install…**, the dialog's button reads **Add task** instead of **Run**, and the task starts when the running one ends. With several laptops selected, every connected laptop gets the task.
+Wipes and installations are tasks. A laptop runs one task at a time; the others wait in its list. If a task would wait when you click **Wipe drives…** or **Install content…**, the dialog's button reads **Add task** instead of **Run**. With several laptops selected, every connected laptop gets the task. Wipes and installations started in the laptop's own window are listed too.
 
-The **Tasks** tab in the details lists the laptop's tasks: planned, running, done, failed and stopped. Tasks started in the laptop's own window are listed too. Click a task to see its messages.
+The **Tasks** tab in the details appears once a laptop has tasks. It has three parts:
 
-- **Remove** removes a task that is not running; **Clear list** removes all but the running one.
-- **Add again** plans a task once more with the same settings; an interrupted installation resumes.
-- **Shut down when all tasks are done** switches the laptop off after its last task ended well.
-- When a task fails, the laptop waits: check the messages, then click **Continue with the next tasks**, add it again or remove it. The list shows "task failed, check it" in the status. A task you stopped does not hold the others.
-- An untested laptop gets its tests as the first task when it starts (setting **Automatically test untested laptops**).
+- **Active:** the running task with its progress. **Pause** asks the laptop to pause it ("Pausing…" until the laptop has done so); **Resume** goes on from where it stopped; **Cancel task** ends it and the next task starts.
+- **Scheduled:** the tasks waiting. **Up** and **Down** change the order, **Cancel task** removes one, **Clear scheduled** removes them all.
+- **Previous:** ended tasks with their messages. **Retry** plans a failed or cancelled task again with the same settings (a failed installation goes on from its last state), **Run again** plans a done one again, **Remove** and **Clear** delete them.
 
-Rules: tasks only for connected laptops; one installation and one test run at a time; the server warns before a wipe on a laptop that has an installation planned or running, or a system installed. If the connection drops during a task, it shows **Connection lost**; when the laptop connects again, it tells how the task went. If the laptop was restarted meanwhile, the task failed.
+Click a task to see its messages.
+
+- A paused task holds the list until you resume or cancel it.
+- When a task fails, the laptop waits: check the messages, then click **Continue with the next tasks** or **Retry**. The list shows "task failed, check it" in the status.
+- Cancelling a task that has not started removes it. A task that ran stays in the list with its messages.
+- **Shut down when all tasks are done** (off by default, only when the laptop has tasks) switches the laptop off after its last task ended well. When the last task fails or is cancelled, the box is cleared and the laptop stays on.
+- With **Settings → Start tasks immediately** off, planned tasks wait until you click **Run tasks**.
+- When the connection drops during a task, it shows **Connection lost**; when the laptop connects again, it tells how the task went. If the laptop was restarted or switched off meanwhile, the task is paused and can be resumed.
+
+**File → Tasks Monitor…** lists the laptops with open tasks (and those whose tasks ended while the server runs): the active task and how many more are scheduled. Click a row to open the laptop's Tasks tab. Its buttons pause, resume or cancel the active task, clear the scheduled ones or run them; **Cancel all tasks** cancels every task of every laptop.
+
+Rules: tasks only for connected laptops; one installation at a time; a second wipe is possible after a warning; the server warns before a wipe on a laptop that has an installation planned or running, or a system installed.
 
 ## Other commands
 

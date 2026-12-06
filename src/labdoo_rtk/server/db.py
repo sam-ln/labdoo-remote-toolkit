@@ -52,6 +52,8 @@ CREATE TABLE IF NOT EXISTS tasks (
     error    TEXT,
     reviewed INTEGER NOT NULL DEFAULT 0,
     tries    INTEGER NOT NULL DEFAULT 0,
+    checkpoint TEXT,
+    request  TEXT,
     log      TEXT NOT NULL DEFAULT ''
 );
 CREATE INDEX IF NOT EXISTS tasks_serial ON tasks(serial, seq);
@@ -69,15 +71,18 @@ CREATE TABLE IF NOT EXISTS meta (
 # installed: what the installer put on the laptop, JSON ({"os", "image", "content": [...], "finished_at"})
 # install_state: checkpoint of the running or interrupted installation, JSON (kept here to resume)
 # tasks_shutdown: 1 = shut the laptop down when all its tasks are done
-# auto_run: the client run (one start of the client) the automatic tests were planned for
+# tasks_go: 1 = "Run tasks" was clicked (setting "Start tasks immediately" off)
 # jobs_seen: JSON {"run", "n"}: the laptop's own jobs up to number n of that run are listed already
 EXTRA_COLUMNS = (
     "labdoo_id TEXT", "labdoo_status TEXT", "labdoo_model TEXT", "notes TEXT", "manual TEXT", "markers TEXT",
-    "installed TEXT", "install_state TEXT", "tasks_shutdown INTEGER", "auto_run TEXT", "jobs_seen TEXT",
+    "installed TEXT", "install_state TEXT", "tasks_shutdown INTEGER", "tasks_go INTEGER", "jobs_seen TEXT",
 )
 # tasks (server/tasks.py): seq = order in the list, job = id of the laptop's
-# job (the command id, or "local:N" from the console), run = the client run
-TASK_FIELDS = ("state", "started", "finished", "job", "run", "error", "reviewed", "tries", "params", "seq")
+# job (the command id, or "local:N" from the console), run = the client run,
+# checkpoint = the job's last state to resume from (JSON), request = "pause"
+# or "cancel" sent and not done yet
+TASK_FIELDS = ("state", "started", "finished", "job", "run", "error", "reviewed", "tries", "params", "seq",
+               "checkpoint", "request")
 
 
 def merge(dst, src):
@@ -103,7 +108,7 @@ class Database:
             except sqlite3.DatabaseError:
                 pass
             task_cols = {r["name"] for r in self.conn.execute("PRAGMA table_info(tasks)")}
-            if task_cols and "job" not in task_cols:
+            if task_cols and "checkpoint" not in task_cols:
                 self.conn.execute("DROP TABLE tasks")  # a test build's list, before the task list was released
             self.conn.executescript(SCHEMA)
             have = {r["name"] for r in self.conn.execute("PRAGMA table_info(devices)")}
@@ -419,10 +424,15 @@ class Database:
         except ValueError:
             d["params"] = {}
         d["reviewed"] = bool(d.get("reviewed"))
+        try:
+            c = json.loads(d.get("checkpoint") or "null")
+            d["checkpoint"] = c if isinstance(c, dict) else None
+        except ValueError:
+            d["checkpoint"] = None
         return d
 
     def add_task(self, serial, kind, params, state="queued", origin="server", log="", job=None, run=None,
-                 first=False):
+                 first=False, checkpoint=None):
         """A new task at the end of the list, or before the planned ones (first)."""
         now = time.time()
         with self.lock:
@@ -435,10 +445,10 @@ class Database:
                     high = self.conn.execute("SELECT MAX(seq) FROM tasks WHERE serial=? AND seq<?", (serial, low)).fetchone()[0]
                     seq = (high + low) / 2 if high is not None else low - 1
             cur = self.conn.execute(
-                "INSERT INTO tasks(serial, seq, kind, params, state, origin, created, started, job, run, log)"
-                " VALUES(?,?,?,?,?,?,?,?,?,?,?)",
+                "INSERT INTO tasks(serial, seq, kind, params, state, origin, created, started, job, run, log, checkpoint)"
+                " VALUES(?,?,?,?,?,?,?,?,?,?,?,?)",
                 (serial, seq, kind, json.dumps(params or {}), state, origin, now, now if state == "running" else None,
-                 job, run, log),
+                 job, run, log, json.dumps(checkpoint) if checkpoint else None),
             )
             self.conn.commit()
             return cur.lastrowid
@@ -451,6 +461,8 @@ class Database:
             fields["params"] = json.dumps(fields["params"] or {})
         if "reviewed" in fields:
             fields["reviewed"] = 1 if fields["reviewed"] else 0
+        if "checkpoint" in fields:
+            fields["checkpoint"] = json.dumps(fields["checkpoint"]) if fields["checkpoint"] else None
         cols = ", ".join(f"{k}=?" for k in fields)
         with self.lock:
             self.conn.execute(f"UPDATE tasks SET {cols} WHERE id=?", (*fields.values(), task_id))
@@ -488,14 +500,17 @@ class Database:
             self.conn.commit()
 
     def task_overview(self):
-        """serial -> {"running": [kinds], "queued": n, "review": n} for the list."""
+        """serial -> {"running": [kinds], "paused": [kinds], "queued": n, "review": n, "total": n}."""
         out = {}
         with self.lock:
             rows = self.conn.execute("SELECT serial, kind, state, reviewed FROM tasks").fetchall()
         for r in rows:
-            o = out.setdefault(r["serial"], {"running": [], "queued": 0, "review": 0})
+            o = out.setdefault(r["serial"], {"running": [], "paused": [], "queued": 0, "review": 0, "total": 0})
+            o["total"] += 1
             if r["state"] in ("running", "lost"):
                 o["running"].append(r["kind"])
+            elif r["state"] == "paused":
+                o["paused"].append(r["kind"])
             elif r["state"] == "queued":
                 o["queued"] += 1
             elif r["state"] == "failed" and not r["reviewed"]:
@@ -507,9 +522,9 @@ class Database:
             self.conn.execute("UPDATE devices SET tasks_shutdown=? WHERE serial=?", (1 if on else 0, serial))
             self.conn.commit()
 
-    def set_auto_run(self, serial, run):
+    def set_tasks_go(self, serial, on):
         with self.lock:
-            self.conn.execute("UPDATE devices SET auto_run=? WHERE serial=?", (run, serial))
+            self.conn.execute("UPDATE devices SET tasks_go=? WHERE serial=?", (1 if on else 0, serial))
             self.conn.commit()
 
     def jobs_seen(self, serial):

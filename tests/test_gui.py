@@ -107,13 +107,11 @@ def test_main_window(app, tmp_path, monkeypatch):
         app.processEvents()
 
     select("WIPING")
-    # Wipe stays: it adds a task that runs after the current wipe
-    assert w.btn_stop.isVisibleTo(w) and w.btn_shred.isVisibleTo(w)
-    monkeypatch.setattr(gui.QMessageBox, "exec", lambda self: gui.QMessageBox.Yes)
-    w.do_stop_shred()
-    assert backend.sent[-1][:2] == ("WIPING", "stop_shred")
+    # Wipe stays: it adds a task that runs after the current wipe; the wipe
+    # is no task of the list here, so there is nothing to pause
+    assert w.btn_shred.isVisibleTo(w) and not w.btn_pause.isVisibleTo(w)
     select("PF0ABCDE")
-    assert w.btn_shred.isVisibleTo(w) and not w.btn_stop.isVisibleTo(w)
+    assert w.btn_shred.isVisibleTo(w) and not w.btn_cancel_task.isVisibleTo(w)
 
     # the Wiped column: spinner and percentage while wiping, no wipe in the status
     statuses = {r["serial"]: r for r in w.model.rows}
@@ -146,7 +144,7 @@ def test_main_window(app, tmp_path, monkeypatch):
 def test_shred_dialog(app):
     # hard disks only: 3 random passes, no SSD option
     dlg = gui.ShredDialog(None, [("S", "Model", ["sda: 500 GB HDD"])])
-    assert dlg.params() == {"passes": 3, "pattern": "random", "zero_pass": False, "secure_erase": False, "shutdown": True}
+    assert dlg.params() == {"passes": 3, "pattern": "random", "zero_pass": False, "secure_erase": False, "shutdown": False}
     assert not dlg.secure.isVisibleTo(dlg)
     dlg.secure.setChecked(True)
     assert dlg.params()["secure_erase"] is False

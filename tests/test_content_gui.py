@@ -203,12 +203,12 @@ def select(w, *serials):
 def test_install_buttons_and_progress(win):
     w = win
     select(w, "BUSY")
-    assert w.btn_stop_install.isVisible() and not w.btn_install.isVisible()
+    assert not w.btn_install.isVisible()  # installs (no task of the list here: nothing to pause)
     assert w.detail.install_box.isVisible()
     text = w.detail.install_label.text()
     assert "Writing partition sda2" in text and "Fragment 3 of 9 - 7 to go" in text and "11.5 MB/s" in text
     select(w, "IDLE")
-    assert w.btn_install.isVisible() and w.btn_install.isEnabled() and not w.btn_stop_install.isVisible()
+    assert w.btn_install.isVisible() and w.btn_install.isEnabled() and not w.btn_pause.isVisible()
     assert not w.detail.install_box.isVisible()
 
 
@@ -230,18 +230,22 @@ def test_install_sends_the_plan(win, monkeypatch):
     assert sent[1] == "install" and sent[2]["disk"] == "sda" and sent[2]["plan"]["content"]["list"] == "EN_1"
 
 
-def test_resume_from_the_context_menu(win):
+def test_paused_installation_resumes_from_its_checkpoint(win):
+    """Resuming is done through the paused task, not from the context menu."""
     w = win
-    state = {"id": "x", "finished": False, "error": "stopped", "plan": {"image": {"name": IMAGE}}, "done": ["partition"],
-             "options": {"fragment": 128 * 1024 * 1024}}
-    w.db.set_install_state("IDLE", state)
+    tid = w.tasks.add("IDLE", "install", {"plan": {"image": {"name": IMAGE}}, "port": 47812})
+    job = w.db.task(tid)["job"]
+    state = {"id": "x", "finished": False, "plan": {"image": {"name": IMAGE}}, "done": ["partition"]}
+    w.tasks.event("checkpoint", "IDLE", {"id": job, "state": state})
+    w.tasks.event("job", "IDLE", {"job": {"id": job, "kind": "install", "state": "paused", "origin": "server"}})
     select(w, "IDLE")
-    menu = w.context_menu(["IDLE"])
-    action = next(a for a in menu.actions() if a.text() == "Resume installation")
-    action.trigger()
+    assert "Resume installation" not in [a.text() for a in w.context_menu(["IDLE"]).actions()]
+    w._update_buttons()
+    assert w.btn_resume.isVisible()
+    w.btn_resume.click()
     serial, action_name, params = w.backend.sent[-1]
     assert (serial, action_name) == ("IDLE", "install")
-    assert params["resume"]["id"] == "x" and params["fragment"] == 128 * 1024 * 1024 and params["port"] == 47812
+    assert params["resume"]["id"] == "x" and params["resume_of"] == job and params["port"] == 47812
 
 
 def test_content_events_show_progress_and_notify(win, monkeypatch):

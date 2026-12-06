@@ -228,7 +228,7 @@ def test_wipe_speed_errors_and_smart_after(monkeypatch):
     monkeypatch.setattr(shred, "kernel_io_errors", lambda name, since: [])
     monkeypatch.setattr(shred.storage, "smart", lambda path, nvme: {"available": True, "passed": True, "verdict": "OK"})
 
-    def overwrite(disk, o, say, progress, stop=None):
+    def overwrite(disk, o, say, progress, stop=None, **kw):
         say("shred: /dev/sda: error writing at offset 4096: Input/output error")
         return 0, "overwrite 3x random"
 

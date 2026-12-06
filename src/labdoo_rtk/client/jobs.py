@@ -36,8 +36,11 @@ class Jobs:
             self._n += 1
             return f"{prefix}:{self._n}"
 
-    def start(self, job_id, kind, origin="server", detail=None):
-        """Reserve the slot; raises Busy when another job holds it."""
+    def start(self, job_id, kind, origin="server", detail=None, params=None, resume_of=None):
+        """Reserve the slot; raises Busy when another job holds it.
+        params: the command's settings (a job started on the laptop
+        becomes a task with them); resume_of: the paused job it goes on
+        from."""
         if kind not in J.ALL_KINDS:
             raise ValueError(f"unknown job {kind}")
         with self.lock:
@@ -45,7 +48,8 @@ class Jobs:
             if blocking is not None:
                 raise Busy(_busy_text(blocking), dict(blocking))
             job = {"id": str(job_id), "kind": kind, "origin": origin, "state": J.RUNNING, "error": None,
-                   "detail": detail, "started": time.time(), "finished": None}
+                   "detail": detail, "started": time.time(), "finished": None, "params": params,
+                   "checkpoint": None, "resume_of": resume_of}
             self.running[job["id"]] = job
             copy = dict(job)
         self.report(copy)
@@ -58,6 +62,33 @@ class Jobs:
             if kind in (J.TESTS, J.INFO) and job["kind"] in (J.TESTS, J.INFO):
                 return job
         return None
+
+    def checkpoint(self, job_id, state):
+        """The job's last state to go on from (wipe, installation)."""
+        with self.lock:
+            job = self.running.get(str(job_id))
+            if job is not None:
+                job["checkpoint"] = state
+
+    def paused(self):
+        """The last paused job that has not been resumed or cancelled, or None."""
+        with self.lock:
+            gone = {j.get("resume_of") for j in list(self.running.values()) + self.finished}
+            for job in reversed(self.finished):
+                if job["state"] == J.PAUSED and job["id"] not in gone:
+                    return dict(job)
+        return None
+
+    def cancel_paused(self, job_id):
+        """A paused job will not go on: it becomes cancelled (reported)."""
+        with self.lock:
+            job = next((j for j in self.finished if j["id"] == str(job_id) and j["state"] == J.PAUSED), None)
+            if job is None:
+                return None
+            job["state"] = J.CANCELLED
+            copy = dict(job)
+        self.report(copy)
+        return copy
 
     def end(self, job_id, state, error=None, detail=None):
         """Free the slot, then report how the job ended."""

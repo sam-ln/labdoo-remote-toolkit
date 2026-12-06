@@ -37,6 +37,7 @@ def test_completions_and_hints():
     c.drive_names = {"sda"}
     c.programs = {"connman": ("network", ["cmst"]), "zzzfm": ("file manager", ["zzzfm"])}
     assert [w for w, _t in c.completions("s")] == ["status", "shred", "stop", "shutdown"]
+    assert [w for w, _t in c.completions("re")] == ["resume", "reconnect", "restart"]
     assert ("zzzfm", "file manager") in c.completions("z") and ("zzfm", "file manager") in c.completions("zz")
     assert ("cmst", "network and Wi-Fi settings") in c.completions("cm")
     assert ("sda", "drive") in c.completions("shred ")
@@ -45,7 +46,6 @@ def test_completions_and_hints():
     assert c.hint("zzzfm") == "zzzfm  - opens: file manager"
     assert c.hint("ls -l").startswith("runs ")
     assert [w for w, _t in c.completions("install no-")] == ["no-image", "no-package", "no-check"]
-    assert c.completions("stop t") == [("tests", "the hardware tests")]
     assert c.hint("shred").startswith("shred [all|<drive>...]")
     assert "unknown command" in c.hint("xyz")
     assert "help" in c.hint("")
@@ -132,15 +132,32 @@ def test_stop_power_connect_open(monkeypatch):
     f = Fake(monkeypatch, status={"jobs": ["tests"]})
     f.run("stop")  # one job running: no question
     assert f.asked == [] and f.runs()[-1]["action"] == "stop_tests"
-    f.status = {"jobs": ["tests", "wipe"]}
-    f.answers = ["shred"]
+    f.status = {"jobs": ["wipe"]}
     f.run("stop")
-    assert f.asked == ["Stop what? "] and f.runs()[-1]["action"] == "stop_shred"
-    f.run("stop install")
-    assert "no installation running" in f.said
+    assert "no tests running; pause or cancel halts a wipe or installation" in f.said
+    f.run("pause")
+    assert f.runs()[-1]["action"] == "pause"
+    f.answers = ["no"]
+    f.run("cancel")  # a wipe: asked first
+    assert f.runs()[-1]["action"] == "pause" and "not cancelled" in f.said
+    f.answers = ["yes"]
+    f.run("cancel")
+    assert f.runs()[-1]["action"] == "cancel"
     f.answers = ["no"]
     f.run("shutdown")  # a wipe runs: asked, declined
-    assert f.runs()[-1]["action"] == "stop_shred"
+    assert f.runs()[-1]["action"] == "cancel"
+    f.status = {"jobs": [], "paused": "install"}
+    f.run("pause")
+    assert any("the paused one goes on with resume" in x for x in f.said)
+    f.run("resume")
+    assert f.runs()[-1]["action"] == "resume"
+    f.run("cancel")  # an installation: no question
+    assert f.runs()[-1]["action"] == "cancel"
+    f.status = {"jobs": []}
+    f.run("resume")
+    assert "nothing paused on this laptop" in f.said
+    f.run("disconnect")
+    assert {"op": "disconnect"} in f.sent
     f.status = {"jobs": []}
     f.run("restart")
     assert f.runs()[-1]["action"] == "reboot"

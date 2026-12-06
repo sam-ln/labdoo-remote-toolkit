@@ -639,10 +639,13 @@ def test_counts(results):
 
 
 def wipe_text(shred, upper=False):
-    """"wiped", "wipe stopped" or "wipe failed" for a shred record."""
+    """"wiped", "wipe paused", "wipe cancelled" or "wipe failed" for a shred record."""
     if shred.get("ok"):
         return _("wiped")
-    text = _("wipe stopped") if shred.get("stopped") else _("wipe failed")
+    if shred.get("paused"):
+        text = _("wipe paused")
+    else:
+        text = _("wipe cancelled") if shred.get("stopped") else _("wipe failed")
     return text.upper() if upper else text
 
 
@@ -754,6 +757,8 @@ def status(dev, online, progress=None, eta=None, wipe=True, install=None, tasks=
     tasks = tasks or {}
     if tasks.get("review"):
         text += " - " + _("task failed, check it")
+    if tasks.get("paused"):
+        text += " - " + _("task paused")
     if tasks.get("queued"):
         text += " - " + _("{n} task(s) planned", n=tasks["queued"])
     if failed or (shred and not shred.get("ok")) or dev.get("lost_during") or tasks.get("review"):
@@ -1080,10 +1085,10 @@ def info_sections(dev, online, progress=None, labdoo_on=False):
                 [
                     row(
                         _("Result"),
-                        _join("OK" if shred.get("ok") else _("STOPPED") if shred.get("stopped") else _("FAILED"), shred.get("finished_at"), sep=", "),
+                        _join("OK" if shred.get("ok") else (_("PAUSED") if shred.get("paused") else _("CANCELLED")) if shred.get("stopped") else _("FAILED"), shred.get("finished_at"), sep=", "),
                         [(_("Method"), shred.get("method"))]
                         + [
-                            (d.get("disk") or _("disk"), _join("OK" if d.get("ok") else _("stopped") if d.get("stopped") else _("FAILED"), d.get("method"), sep=" - "))
+                            (d.get("disk") or _("disk"), _join("OK" if d.get("ok") else (_("paused") if shred.get("paused") else _("cancelled")) if d.get("stopped") else _("FAILED"), d.get("method"), sep=" - "))
                             for d in shred.get("disks") or []
                         ],
                     )
@@ -1225,7 +1230,7 @@ def csv_row(dev, marker_names=None):
         "bluetooth": t("bluetooth"),
         "stress": t("stress"),
         "speakers": {"ok": "OK", "fail": _("FAILED")}.get(((dev.get("manual") or {}).get("speakers") or {}).get("result"), ""),
-        "wiped": (("OK" if shred.get("ok") else _("STOPPED") if shred.get("stopped") else _("FAILED")) + " " + (shred.get("finished_at") or "")) if shred else None,
+        "wiped": (("OK" if shred.get("ok") else (_("PAUSED") if shred.get("paused") else _("CANCELLED")) if shred.get("stopped") else _("FAILED")) + " " + (shred.get("finished_at") or "")) if shred else None,
         "date_added": fmt_time(dev.get("first_seen")),
         "labdoo_id": dev.get("labdoo_id") or "",
         "labdoo_status": dev.get("labdoo_status") or "",

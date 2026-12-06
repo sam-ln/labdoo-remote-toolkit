@@ -7,6 +7,7 @@ per connection, answered with JSON lines:
     {"op": "status"}                          -> {"type": "result", ...}
     {"op": "drives"}                          -> {"type": "result", "disks": [...], "refused": ...}
     {"op": "connect", "host": h, "port": p}   -> {"type": "result", ...}
+    {"op": "disconnect"} / {"op": "reconnect"} -> {"type": "result", "text": ...}
     {"op": "media"}                           -> {"type": "result", "media": [...]} (install.scan_media)
     {"op": "scan_paths", "image": p, "package": p} -> {"type": "result", "media": root, "plan": {...}}
     {"op": "run", "action": a, "params": {}}  -> {"type": "cmd_output", ...}* {"type": "cmd_done", ...}
@@ -24,7 +25,7 @@ log = logging.getLogger(__name__)
 
 SOCKETS = ("/run/labdoo-rtk-client.sock", "/tmp/labdoo-rtk-client.sock")
 # what the console may run (the server can do more, e.g. exec and install)
-LOCAL_ACTIONS = {"recheck", "stop_tests", "shred", "stop_shred", "install", "stop_install", "shutdown", "reboot"}
+LOCAL_ACTIONS = {"recheck", "stop_tests", "shred", "install", "pause", "cancel", "resume", "shutdown", "reboot"}
 
 
 async def serve(client, paths=None):
@@ -75,6 +76,11 @@ async def _connection(client, reader, writer):
             try:
                 text = client.connect_to(req.get("host"), req.get("port"))
                 await _write(writer, {"type": "result", "text": text})
+            except ValueError as exc:
+                await _write(writer, {"type": "result", "error": str(exc)})
+        elif op in ("disconnect", "reconnect"):
+            try:
+                await _write(writer, {"type": "result", "text": getattr(client, op)()})
             except ValueError as exc:
                 await _write(writer, {"type": "result", "error": str(exc)})
         elif op == "run":

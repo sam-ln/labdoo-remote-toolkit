@@ -45,6 +45,7 @@ class Client:
         self.jobs = Jobs(self._report_job)  # tests, wipe, installation (one wipe or installation at a time)
         self.shred_stop = threading.Event()
         self.install_stop = threading.Event()
+        self.halt = {}  # job kind -> "pause" or "cancel" while it is being halted
         self.checks_stop = threading.Event()  # "Stop tests" on the server
         self.server = None
         self.server_host = None  # address of the server we are connected to
@@ -57,7 +58,7 @@ class Client:
         self._reported = set()
         self.started = False
         self.registered = False
-        self.install_state = None  # last state of an installation, sent again after a reconnect
+        self.offline = False  # console "disconnect": no connection to the server until "reconnect"
 
     # ------------------------------------------------------------ outgoing
 
@@ -201,11 +202,12 @@ class Client:
             "reboot": lambda m: self._cmd_power(m, reboot=True),
             "recheck": self._cmd_recheck,
             "stop_tests": self._cmd_stop_tests,
-            "stop_shred": self._cmd_stop_shred,
+            "pause": lambda m: self._cmd_halt(m, "pause"),
+            "cancel": lambda m: self._cmd_halt(m, "cancel"),
+            "resume": self._cmd_resume,
             "play_sound": self._cmd_play_sound,
             "install_probe": self._cmd_install_probe,
             "install": self._cmd_install,
-            "stop_install": self._cmd_stop_install,
         }.get(action)
         if target is None:
             self.send("cmd_done", id=cid, rc=None, error=f"unknown action {action}")
@@ -273,24 +275,33 @@ class Client:
                 if line.strip() and not shred.PASS_RE.search(line):
                     log.info("wipe: %s", line)
 
+        resume = msg.get("resume") if isinstance(msg.get("resume"), dict) else None
+        params = {k: msg[k] for k in ("passes", "pattern", "zero_pass", "secure_erase", "disks") if k in msg}
         try:
-            self.jobs.start(cid, J.WIPE, _origin(cid))
+            self.jobs.start(cid, J.WIPE, _origin(cid), params=params, resume_of=_text(msg.get("resume_of")))
         except Busy as exc:
             self.send("cmd_done", id=cid, rc=None, error=str(exc), busy=True)
             return
         state, error = J.FAILED, "the wipe ended unexpectedly"
+        self.halt.pop(J.WIPE, None)
+        self.shred_stop.clear()
         try:
             only = msg.get("disks")
             only = [str(d) for d in only] if isinstance(only, list) and only else None
             try:
-                targets = shred.select(shred.plan(self.cfg.shred_exclude_usb), only)
+                if resume:
+                    targets = shred.resume_targets(resume, self.cfg.shred_exclude_usb)
+                    opts = shred.options(resume.get("options") or {})
+                else:
+                    targets = shred.select(shred.plan(self.cfg.shred_exclude_usb), only)
+                    opts = shred.options(msg)
             except shred.ShredRefused as exc:
                 log.warning("wipe refused: %s", exc)
                 error = f"refused: {exc}"
                 out(error)
                 return
-            opts = shred.options(msg)
-            self.shred_stop.clear()
+            if not resume:
+                self._checkpoint(cid, J.WIPE, shred.new_state(opts, targets), force=True)
             step("Wipe")
             self.set_stage("shredding", ", ".join(t["name"] for t in targets), 0.0)
             last = [0.0, None]
@@ -312,15 +323,19 @@ class Client:
                     "shredding", detail, None if fraction is None else round(fraction, 4), quiet=True, eta=eta
                 )
 
-            results = shred.shred_all(self.cfg.shred_exclude_usb, out, opts, on_progress, self.shred_stop, only)
+            results = shred.shred_all(self.cfg.shred_exclude_usb, out, opts, on_progress, self.shred_stop, only,
+                                      resume=resume, on_checkpoint=lambda st: self._checkpoint(cid, J.WIPE, st))
             ok = all(r["ok"] for r in results)
             stopped = self.shred_stop.is_set() and not ok
+            halt = self.halt.get(J.WIPE) or "cancel"
+            self._checkpoint(cid, J.WIPE, None, force=True)  # the last one goes out now
             self.send_report(
                 {
                     "shred": {
                         "finished_at": time.strftime("%Y-%m-%d %H:%M:%S"),
                         "ok": ok,
                         "stopped": stopped,
+                        "paused": stopped and halt == "pause",
                         "options": opts,
                         "method": shred.describe(opts),
                         "disks": results,
@@ -330,9 +345,12 @@ class Client:
             if ok:
                 self.set_stage("shred_done", "all drives wiped")
                 state, error = J.DONE, None
+            elif stopped and halt == "pause":
+                self.set_stage("shred_done", "paused, drives only partly wiped")
+                state, error = J.PAUSED, None
             elif stopped:
-                self.set_stage("shred_done", "stopped, drives only partly wiped")
-                state, error = J.STOPPED, "stopped"
+                self.set_stage("shred_done", "cancelled, drives only partly wiped")
+                state, error = J.CANCELLED, None
             else:
                 self.set_stage("shred_done", "errors, see log")
                 state, error = J.FAILED, "one or more drives failed"
@@ -349,20 +367,64 @@ class Client:
     def _end(self, cid, state, error):
         """End a job started by a command: free it, report it, answer the command."""
         self.jobs.end(cid, state, error)
-        self.send("cmd_done", id=cid, rc=0 if state == J.DONE else 1, error=error)
+        self.send("cmd_done", id=cid, rc=0 if state == J.DONE else 1, error=error or (state if state != J.DONE else None))
 
-    def _cmd_stop_shred(self, msg):
-        if not self.jobs.of_kind(J.WIPE):
-            self.send("cmd_done", id=msg["id"], rc=None, error="no wipe running")
+    def _checkpoint(self, cid, kind, state, force=False):
+        """A job's last state to go on from: kept with the job and sent to
+        the server (wipe states at most every 10 s). state None sends the
+        last one held back."""
+        with _HELD_LOCK:
+            all_held = self.__dict__.setdefault("_held", {})
+            held = all_held.setdefault(cid, {"t": 0.0, "state": None})
+            if state is not None:
+                self.jobs.checkpoint(cid, state)
+                held["state"] = state
+            now = time.monotonic()
+            send = held["state"]
+            if send is None or not (force or kind == J.INSTALL or now - held["t"] >= 10):
+                return
+            held["t"], held["state"] = now, None
+            if force and state is None:
+                all_held.pop(cid, None)
+        self.send("checkpoint", job=cid, kind=kind, state=send)
+
+    def _cmd_halt(self, msg, how):
+        """pause / cancel a wipe or installation (job id in "job", or the
+        running one). The answer comes when the job has ended."""
+        cid, want = msg["id"], _text(msg.get("job"))
+        running = [j for j in (self.jobs.of_kind(J.WIPE), self.jobs.of_kind(J.INSTALL)) if j]
+        job = next((j for j in running if want in (None, j["id"])), None)
+        if job is None:
+            if how == "cancel":
+                paused = self.jobs.paused()
+                if paused and want in (None, paused["id"]):
+                    self.jobs.cancel_paused(paused["id"])
+                    self.send("cmd_done", id=cid, rc=0, error=None, job=paused["id"], state=J.CANCELLED)
+                    return
+            self.send("cmd_done", id=cid, rc=None, error="no wipe or installation running", job=want)
             return
-        self.shred_stop.set()
-        log.info("stopping the wipe; a running built-in SSD erase finishes first")
-        self.send(
-            "cmd_output",
-            id=msg["id"],
-            text="stopping the wipe; a running built-in SSD erase finishes first\n",
-        )
-        self.send("cmd_done", id=msg["id"], rc=0, error=None)
+        self.halt[job["kind"]] = how
+        text = ("pausing" if how == "pause" else "cancelling") + (" the wipe" if job["kind"] == J.WIPE else " the installation")
+        if job["kind"] == J.WIPE:
+            text += "; a running built-in SSD erase finishes first"
+        log.info("%s", text)
+        self.send("cmd_output", id=cid, text=text + "\n")
+        (self.shred_stop if job["kind"] == J.WIPE else self.install_stop).set()
+        while self.jobs.get(job["id"]):
+            time.sleep(0.1)
+        ended = next((j for j in self.jobs.snapshot() if j["id"] == job["id"]), {})
+        self.send("cmd_done", id=cid, rc=0, error=None, job=job["id"], state=ended.get("state"))
+
+    def _cmd_resume(self, msg):
+        """Console "resume": go on with the last paused wipe or installation."""
+        job = self.jobs.paused()
+        if job is None:
+            self.send("cmd_done", id=msg["id"], rc=None, error="nothing paused on this laptop")
+            return
+        params = dict(job.get("params") or {}, id=msg["id"], resume_of=job["id"])
+        if job.get("checkpoint"):
+            params["resume"] = job["checkpoint"]
+        (self._cmd_shred if job["kind"] == J.WIPE else self._cmd_install)(params)
 
     def _cmd_install_probe(self, msg):
         result = install.probe(self.server_host, media=bool(msg.get("media")), exclude_disk=msg.get("disk"))
@@ -377,16 +439,18 @@ class Client:
             if not text.startswith(("$ ", "  ")):
                 log.debug("install: %s", text)
 
+        if str(cid).startswith("local:") and not msg.get("fragment"):
+            msg = dict(msg, fragment=install.auto_fragment())
+        params = {k: v for k, v in msg.items() if k not in ("id", "action", "resume", "resume_of", "type")}
         try:
-            self.jobs.start(cid, J.INSTALL, _origin(cid))
+            self.jobs.start(cid, J.INSTALL, _origin(cid), params=params, resume_of=_text(msg.get("resume_of")))
         except Busy as exc:
             self.send("cmd_done", id=cid, rc=None, error=str(exc), busy=True)
             return
         state, error = J.FAILED, "the installation ended unexpectedly"
+        self.halt.pop(J.INSTALL, None)
+        self.install_stop.clear()
         try:
-            if str(cid).startswith("local:") and not msg.get("fragment"):
-                msg = dict(msg, fragment=install.auto_fragment())
-            self.install_stop.clear()
             resume = msg.get("resume") if isinstance(msg.get("resume"), dict) else None
             opts = (resume or {}).get("options") or msg
             kind = (opts.get("source") or "server") if isinstance(opts.get("source"), str) else "server"
@@ -425,14 +489,18 @@ class Client:
                 self.set_stage("installing", detail, None if fraction is None else round(fraction, 4), quiet=True,
                                eta=eta, install=info)
 
-            inst = install.Installer(msg, source, self._send_install_state, progress, out,
+            inst = install.Installer(msg, source, lambda st: self._checkpoint(cid, J.INSTALL, st), progress, out,
                                      self.install_stop)
             self.set_stage("installing", "starting", 0.0)
             try:
                 inst.run()
             except install.Stopped:
-                self.set_stage("install_done", "stopped, can be resumed")
-                state, error = J.STOPPED, "stopped"
+                if (self.halt.get(J.INSTALL) or "cancel") == "pause":
+                    self.set_stage("install_done", "paused, can be resumed")
+                    state, error = J.PAUSED, None
+                else:
+                    self.set_stage("install_done", "cancelled")
+                    state, error = J.CANCELLED, None
                 return
             except Exception as exc:
                 log.error("installation failed: %s", exc)
@@ -454,17 +522,6 @@ class Client:
             self.set_stage("shutting_down", "after installation")
             time.sleep(3)
             shred.power_off()
-
-    def _send_install_state(self, state):
-        self.install_state = state
-        self.send("install_state", state=state)
-
-    def _cmd_stop_install(self, msg):
-        if not self.jobs.of_kind(J.INSTALL):
-            self.send("cmd_done", id=msg["id"], rc=None, error="no installation running")
-            return
-        self.install_stop.set()
-        self.send("cmd_done", id=msg["id"], rc=0, error=None)
 
     def _cmd_power(self, msg, reboot):
         self.set_stage("shutting_down", "reboot" if reboot else "power off")
@@ -531,6 +588,8 @@ class Client:
             "eta": self.stage_eta,
             "jobs": jobs,
             "activity": {j: self.activity.get(j) for j in jobs},
+            "paused": (self.jobs.paused() or {}).get("kind"),
+            "offline": self.offline,
             "tested": bool(self.report.get("checks_done")),
             "wiped": (self.report.get("shred") or {}).get("ok"),
             "wifi": self.wifi_iface,
@@ -630,11 +689,34 @@ class Client:
             self.override = (host, port)
             text = f"connecting to {host}:{port}"
         log.info("console: %s", text)
+        self.offline = False
+        self._drop_connection()
+        return text
+
+    def disconnect(self):
+        """Console "disconnect": leave the server until "reconnect"
+        (called in the event loop)."""
+        if self.offline:
+            return "not connected to the server already (reconnect connects again)"
+        self.offline = True
+        log.info("console: disconnected from the server; reconnect connects again")
+        self._drop_connection()
+        return "disconnected from the server"
+
+    def reconnect(self):
+        """Console "reconnect": connect to the server again."""
+        if not self.cfg.token:
+            raise ValueError(NOT_CONFIGURED_SHORT)
+        self.offline = False
+        log.info("console: connecting to the server again")
+        self._drop_connection()
+        return "connecting to the server again"
+
+    def _drop_connection(self):
         if self.ws is not None:
             asyncio.ensure_future(self.ws.close())
         if self.wake is not None:
             self.wake.set()
-        return text
 
     async def _pause(self, seconds):
         """Wait, or less when the console asks for another server."""
@@ -673,6 +755,11 @@ class Client:
         attempt = 0
         while True:
             attempt += 1
+            if self.offline:
+                while self.offline:
+                    self.wake.clear()
+                    await self.wake.wait()
+                attempt = 1
             self.wake.clear()
             # section headers only once; a retry is a single line
             first = not self.started and attempt == 1
@@ -725,6 +812,8 @@ class Client:
             if rejected and rejected == len(candidates):
                 # every server rejected the token: no point in hammering them
                 await self._pause(max(30, self.cfg.retry_interval))
+            if self.offline:
+                continue
             log.debug("retrying in %g s", self.cfg.retry_interval)
             await self._pause(self.cfg.retry_interval)
 
@@ -768,22 +857,16 @@ class Client:
             await ws.send(protocol.encode("report", data=snapshot, full=True))
         await ws.send(protocol.encode("stage", stage=self.stage[0], detail=self.stage[1], progress=self.stage[2]))
         # what ran and runs: the server's task list follows it
+        # (with each job's last checkpoint)
         await ws.send(protocol.encode("jobs", run=self.run_id, jobs=self.jobs.snapshot()))
-        if self.install_state:
-            # the last state may have been lost with the old connection
-            await ws.send(protocol.encode("install_state", state=self.install_state))
         if not self.started:
             self.started = True
             step("Hardware checks")
-            # a laptop the server has tested before only reads its information;
-            # with a task list ("tasks" in the welcome) the server sends the
-            # tests itself, otherwise they start here
-            tests = not reply.get("tested")
-            if not (tests and reply.get("tasks")):
-                try:
-                    self.start_checks(tests=tests)
-                except Busy as exc:
-                    log.info("checks not started: %s", exc)
+            # a laptop the server has tested before only reads its information
+            try:
+                self.start_checks(tests=not reply.get("tested"))
+            except Busy as exc:
+                log.info("checks not started: %s", exc)
         await self._pump(ws)
         return "closed"
 
@@ -828,6 +911,13 @@ def _stage_line(stage, detail):
 
 
 JOB_OF_STAGE = {"collecting": J.TESTS, "stress_test": J.TESTS, "shredding": J.WIPE, "installing": J.INSTALL}
+
+
+_HELD_LOCK = threading.Lock()
+
+
+def _text(v):
+    return v if isinstance(v, str) and v else None
 
 
 def _origin(job_id):

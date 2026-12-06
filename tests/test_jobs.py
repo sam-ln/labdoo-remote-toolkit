@@ -66,7 +66,8 @@ def test_new_ids_count_up():
 
 def test_valid_cleans_foreign_jobs():
     assert J.valid({"id": "a", "kind": "wipe", "state": "done", "origin": "x", "error": 3}) == {
-        "id": "a", "kind": "wipe", "state": "done", "origin": "laptop", "error": None, "detail": None}
+        "id": "a", "kind": "wipe", "state": "done", "origin": "laptop", "error": None, "detail": None,
+        "params": None, "checkpoint": None, "resume_of": None}
     for bad in (None, [], {"id": "", "kind": "wipe", "state": "done"}, {"id": "a", "kind": "x", "state": "done"},
                 {"id": "a", "kind": "wipe", "state": "lost"}):
         assert J.valid(bad) is None
@@ -83,6 +84,7 @@ def client(monkeypatch):
     c.cfg = type("Cfg", (), {"shred_exclude_usb": True, "token": "t"})()
     c.shred_stop = threading.Event()
     c.install_stop = threading.Event()
+    c.halt = {}
     c.checks_stop = threading.Event()
     c.stage = ("connected", "", None)
     c.stage_eta = None
@@ -188,3 +190,50 @@ def test_console_job_output_goes_to_the_server_too(monkeypatch):
     c.send = spy
     c.send("cmd_output", id="local:1", text="pass 1/3\n")
     assert got[0]["text"] == "pass 1/3\n" and sent == ["cmd_output", "job_output"]
+
+
+def test_wipe_paused_and_resumed_with_its_checkpoint(monkeypatch):
+    c = client(monkeypatch)
+    disks = [{"name": "sda", "serial": "A", "size_bytes": 100}]
+    monkeypatch.setattr(cmain.shred, "plan", lambda exclude: disks)
+    got = {}
+
+    def shred_all(exclude, emit, o, on_progress, stop, only, resume=None, on_checkpoint=None):
+        got["resume"] = resume
+        on_checkpoint({"options": o, "disks": {"sda": {"serial": "A", "size_bytes": 100, "pass": 1, "offset": 50}}})
+        if resume is None:
+            c.halt["wipe"] = "pause"  # what "pause" does
+            stop.set()
+            return [{"ok": False, "stopped": True, "disk": "sda"}]
+        return [{"ok": True, "disk": "sda"}]
+
+    monkeypatch.setattr(cmain.shred, "shred_all", shred_all)
+    c._cmd_shred({"id": "c1", "passes": 2})
+    job = c.jobs.paused()
+    assert job["id"] == "c1" and job["params"] == {"passes": 2}
+    assert job["checkpoint"]["disks"]["sda"]["offset"] == 50
+    assert [f["state"]["disks"] for t, f in c.sent if t == "checkpoint"][-1]["sda"]["pass"] == 1
+    assert c.report["shred"]["paused"] is True
+    assert kinds_sent(c)[-2:] == [("job", "paused"), ("cmd_done", "paused")]
+    # "resume" in the console: a new job going on from the checkpoint
+    monkeypatch.setattr(cmain.shred, "resume_targets", lambda state, exclude: disks)
+    c._cmd_resume({"id": "local:2"})
+    assert got["resume"]["disks"]["sda"]["offset"] == 50
+    done = [f["job"] for t, f in c.sent if t == "job"][-1]
+    assert done["id"] == "local:2" and done["state"] == "done" and done["resume_of"] == "c1"
+    assert c.jobs.paused() is None
+    c.sent.clear()
+    c._cmd_resume({"id": "local:3"})
+    assert c.sent[-1][1]["error"] == "nothing paused on this laptop"
+
+
+def test_disconnect_and_reconnect(monkeypatch):
+    c = client(monkeypatch)
+    c.offline, c.ws, c.wake = False, None, None
+    c.cfg.token = "t"
+    assert c.disconnect() == "disconnected from the server" and c.offline
+    assert "already" in c.disconnect()
+    assert c.reconnect() == "connecting to the server again" and not c.offline
+    c.cfg.token = ""
+    with pytest.raises(ValueError):
+        c.reconnect()

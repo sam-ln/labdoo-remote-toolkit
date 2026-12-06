@@ -8,21 +8,26 @@ by the server has the id of the command that started the job, a job started
 on the laptop (console) becomes a task when the server hears of it.
 
 Job ids: the id of the server's command, "local:N" from the console,
-"auto:N" for the information read after start. "info" jobs (reading the
-hardware information without tests) are no tasks.
+"auto:N" for the checks after start. Only wipes and installations are
+tasks; the tests and the information read are jobs that run next to them.
+
+A wipe or installation can be paused or cancelled (`pause` / `cancel` with
+the job id). A paused job has ended on the laptop; its last checkpoint (the
+wipe's or the installation's state) goes along, and a new job with
+`resume` (that state) and `resume_of` (the paused job's id) goes on from
+there.
 """
 
 TESTS = "tests"
 WIPE = "wipe"
 INSTALL = "install"
 INFO = "info"
-KINDS = (TESTS, WIPE, INSTALL)  # kinds that are tasks
-ALL_KINDS = KINDS + (INFO,)
+KINDS = (WIPE, INSTALL)  # kinds that are tasks
+ALL_KINDS = (TESTS, WIPE, INSTALL, INFO)
 
 # the command that starts a job of this kind, and back
 ACTION = {TESTS: "recheck", WIPE: "shred", INSTALL: "install"}
 KIND_OF_ACTION = {v: k for k, v in ACTION.items()}
-STOP_ACTION = {TESTS: "stop_tests", WIPE: "stop_shred", INSTALL: "stop_install"}
 
 # wipe and installation write to the drives: never two of them at once.
 # Tests (and the information read) may run next to them.
@@ -31,8 +36,10 @@ EXCLUSIVE = (WIPE, INSTALL)
 RUNNING = "running"
 DONE = "done"
 FAILED = "failed"
-STOPPED = "stopped"
-ENDED = (DONE, FAILED, STOPPED)
+STOPPED = "stopped"  # tests stopped
+PAUSED = "paused"  # wipe or installation, can go on from its checkpoint
+CANCELLED = "cancelled"
+ENDED = (DONE, FAILED, STOPPED, PAUSED, CANCELLED)
 
 ORIGINS = ("server", "laptop", "auto")
 
@@ -45,6 +52,12 @@ def valid(job):
     if not isinstance(jid, str) or not jid or kind not in ALL_KINDS or state not in (RUNNING,) + ENDED:
         return None
     origin = job.get("origin") if job.get("origin") in ORIGINS else "laptop"
-    error = job.get("error") if isinstance(job.get("error"), str) else None
-    detail = job.get("detail") if isinstance(job.get("detail"), str) else None
-    return {"id": jid, "kind": kind, "state": state, "origin": origin, "error": error, "detail": detail}
+
+    def text(key):
+        return job.get(key) if isinstance(job.get(key), str) else None
+
+    def obj(key):
+        return job.get(key) if isinstance(job.get(key), dict) else None
+
+    return {"id": jid, "kind": kind, "state": state, "origin": origin, "error": text("error"), "detail": text("detail"),
+            "params": obj("params"), "checkpoint": obj("checkpoint"), "resume_of": text("resume_of")}

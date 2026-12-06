@@ -195,8 +195,7 @@ class Backend:
                 self.db.update_report(serial, {"client_version": str(client_version)})
             skip = self.skip_tests(serial)
             self.jobs[serial] = {}
-            # an untested laptop gets a tests task (once per start of the client)
-            self.tasks.event("online", serial, {"run": hello.get("run"), "auto_tests": not skip})
+            self.tasks.event("online", serial, {"run": hello.get("run")})
             await ws.send(
                 protocol.encode(
                     "welcome",
@@ -204,7 +203,6 @@ class Backend:
                     version=__version__,
                     protocol=protocol.PROTOCOL_VERSION,
                     tested=skip,
-                    tasks=True,  # the tests come as a task from the server
                 )
             )
             log.info("%s connected from %s (client %s)", serial, peer, client_version or "unknown")
@@ -297,15 +295,21 @@ class Backend:
                                                   "busy": bool(msg.get("busy"))})
             self.notify("command_done", serial, {"id": msg.get("id"), "rc": msg.get("rc"), "error": msg.get("error"),
                                                  "result": msg.get("result"), "busy": bool(msg.get("busy"))})
-        elif t == "install_state":
+        elif t == "checkpoint":
+            # a wipe's or installation's last state: the task resumes from it
             state = msg.get("state")
             if not isinstance(state, dict):
                 return
-            self.db.set_install_state(serial, state)
-            if state.get("finished") and not state.get("error"):
-                dev = self.db.get(serial) or {}
-                self.db.set_installed(serial, installed_after(dev.get("installed"), state))
-            self.notify("install_state", serial, {"finished": bool(state.get("finished")), "error": state.get("error")})
+            self.tasks.event("checkpoint", serial, {"id": msg.get("job"), "state": state})
+            if msg.get("kind") == J.INSTALL:
+                self._install_state(serial, state)
+
+    def _install_state(self, serial, state):
+        self.db.set_install_state(serial, state)
+        if state.get("finished") and not state.get("error"):
+            dev = self.db.get(serial) or {}
+            self.db.set_installed(serial, installed_after(dev.get("installed"), state))
+        self.notify("install_state", serial, {"finished": bool(state.get("finished")), "error": state.get("error")})
 
 
 def installed_after(before, state):

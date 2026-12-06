@@ -42,8 +42,13 @@ COMMANDS = [
             "wipe drives", ("wipe",)),
     Command("install", "[<image folder>|no-image] [<package .txt>|no-package] [to <disk>] [hostname <name>] "
             "[no-check] [shutdown|stay-on]", "install a Labdoo image and language package from a drive on this laptop"),
-    Command("stop", "[tests|shred|install]", "stop running tests, a wipe or an installation"),
+    Command("pause", "", "pause the wipe or installation; resume goes on from there"),
+    Command("resume", "", "go on with the paused wipe or installation"),
+    Command("cancel", "", "cancel the running or paused wipe or installation"),
+    Command("stop", "", "stop the running tests"),
     Command("connect", "[<IP>[:<port>]|auto]", "use this server, or find it on the network again (auto)"),
+    Command("disconnect", "", "leave the server; this laptop works on its own"),
+    Command("reconnect", "", "connect to the server again"),
     Command("shutdown", "", "switch the laptop off", ("poweroff",)),
     Command("restart", "", "restart the laptop", ("reboot",)),
     Command("exit", "", "close this window (the client keeps running; reopen with labdoo-rtk-log)", ("quit",)),
@@ -57,9 +62,7 @@ INSTALL_WORDS = {"no-image": "only the language package", "no-package": "only th
                  "to": "the disk to install on", "hostname": "name of the laptop",
                  "no-check": "do not read the written image back", "check": "read the written image back (default)",
                  "shutdown": "switch off when done", "stay-on": "stay on when done"}
-STOP_WORDS = {"tests": "the hardware tests", "shred": "the wipe", "install": "the installation"}
-JOB_OF = {"tests": J.TESTS, "shred": J.WIPE, "wipe": J.WIPE, "install": J.INSTALL}
-STOP_ACTION = J.STOP_ACTION
+JOB_NAME = {J.WIPE: "wipe", J.INSTALL: "installation", J.TESTS: "tests"}
 KEEP_NAME = "labdoo-000xxxxx"  # as on the server: leave the image's hostname
 
 
@@ -288,6 +291,8 @@ def install_step(info):
 def server_text(st):
     if st.get("configured") is False:
         return "Local only - not set up for a server"
+    if st.get("offline"):
+        return "Server - disconnected (reconnect connects again)"
     if st.get("connected"):
         return f"Server {st.get('server')} - connected"
     if st.get("override"):
@@ -311,6 +316,8 @@ def status_lines(st):
     lines.append("network    " + (", ".join(f"{k} {' '.join(v)}" for k, v in sorted(addrs.items())) or "no address"))
     running = [_job_text(j, (st.get("activity") or {}).get(j)) for j in st.get("jobs") or []]
     lines.append("running    " + (", ".join(running) or "nothing"))
+    if st.get("paused"):
+        lines.append(f"paused     {JOB_NAME.get(st['paused'], st['paused'])} (resume goes on, cancel drops it)")
     done = ["tested" if st.get("tested") else "not tested"]
     if st.get("wiped") is not None:
         done.append("wiped" if st["wiped"] else "wipe failed")
@@ -417,8 +424,6 @@ class Console:
             if current.startswith(("/", "~", ".")):
                 return _path_completions(words[-1])
             options = list(INSTALL_WORDS.items())
-        elif cmd.name == "stop":
-            options = list(STOP_WORDS.items())
         elif cmd.name == "connect":
             options = [("auto", "find the server on the network")]
         elif cmd.name == "help":
@@ -559,8 +564,8 @@ class Console:
         st = await request({"op": "status"}, timeout=10)
         busy = [j for j in st.get("jobs") or [] if j in ("wipe", "install")]
         if busy:
-            what = ("A wipe is running; it stops and has to be started again." if busy[0] == "wipe"
-                    else "An installation is running; it stops and can be resumed later.")
+            what = ("A wipe is running; it stops (the server can resume it later)." if busy[0] == "wipe"
+                    else "An installation is running; it stops (the server can resume it later).")
             if not _yes(await self.ask(f"{what} {verb} anyway? ", ["yes", "no"], "no", "yes or no")):
                 self.info("cancelled")
                 return
@@ -568,28 +573,61 @@ class Console:
 
     async def cmd_stop(self, args):
         st = await request({"op": "status"}, timeout=10)
-        jobs = [j for j in st.get("jobs") or [] if j in STOP_ACTION]
-        if args:
-            job = JOB_OF.get(args[0].lower())
-            if job is None:
-                self.error(f"stop what? {args[0]} - tests, shred or install")
-                return
-        elif not jobs:
-            self.info("nothing is running")
+        if J.TESTS not in (st.get("jobs") or []) and J.INFO not in (st.get("jobs") or []):
+            if any(j in J.EXCLUSIVE for j in st.get("jobs") or []):
+                self.info("no tests running; pause or cancel halts a wipe or installation")
+            else:
+                self.info("no tests running")
             return
-        elif len(jobs) == 1:
-            job = jobs[0]
+        self.background("stop tests", {"op": "run", "action": "stop_tests"})
+
+    async def _halt(self, how):
+        st = await request({"op": "status"}, timeout=10)
+        job = next((j for j in st.get("jobs") or [] if j in J.EXCLUSIVE), None)
+        if job is None and how == "cancel" and st.get("paused"):
+            job = st["paused"]
+        if job is None:
+            self.info("no wipe or installation running" + (" (the paused one goes on with resume)" if st.get("paused") else ""))
+            return
+        name = JOB_NAME[job]
+        if how == "cancel" and job == J.WIPE and not _yes(await self.ask(
+                "Cancel the wipe? The drives stay only partly wiped. ", ["yes", "no"], "no", "yes or no")):
+            self.info("not cancelled")
+            return
+        done = "paused - resume goes on from here" if how == "pause" else "cancelled"
+        self.background(f"{how} {name}", {"op": "run", "action": how}, done_text=done)
+
+    async def cmd_pause(self, args):
+        await self._halt("pause")
+
+    async def cmd_cancel(self, args):
+        await self._halt("cancel")
+
+    async def cmd_resume(self, args):
+        st = await request({"op": "status"}, timeout=10)
+        if not st.get("paused"):
+            self.info("nothing paused on this laptop")
+            return
+        busy = await self._busy("resume")
+        if busy:
+            self.error(busy)
+            return
+        name = JOB_NAME[st["paused"]]
+        self.background(name, {"op": "run", "action": "resume"},
+                        done_text="all drives wiped" if st["paused"] == J.WIPE else "installed")
+
+    async def cmd_disconnect(self, args):
+        await self._connection("disconnect")
+
+    async def cmd_reconnect(self, args):
+        await self._connection("reconnect")
+
+    async def _connection(self, op):
+        res = await request({"op": op}, timeout=10)
+        if res.get("error"):
+            self.error(res["error"])
         else:
-            names = ["shred" if j == "wipe" else j for j in jobs]
-            answer = await self.ask("Stop what? ", names, names[0], " or ".join(names))
-            job = JOB_OF.get(answer.lower())
-            if job is None:
-                self.error(f"not running: {answer}")
-                return
-        if job not in jobs:
-            self.info({"tests": "no tests running", "wipe": "no wipe running", "install": "no installation running"}[job])
-            return
-        self.background(f"stop {'shred' if job == 'wipe' else job}", {"op": "run", "action": STOP_ACTION[job]})
+            self.info(res.get("text") or "ok")
 
     async def cmd_connect(self, args):
         text = " ".join(args)

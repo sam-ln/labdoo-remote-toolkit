@@ -11,9 +11,16 @@ SSDs:
   eMMC      blkdiscard --secure
 
 If the built-in erase is not available or fails, the drive is overwritten.
+
+A wipe can be paused and resumed: every pass is its own `shred` run, the
+progress lines give the bytes written, and a resumed pass starts at the
+last position through a loop device that begins there (`losetup -o`).
+The state ({"options", "disks": {name: {"serial", "size_bytes", "pass",
+"offset", "done", "method"}}}) goes to the server as checkpoints.
 """
 
 import concurrent.futures
+import copy
 import json
 import logging
 import os
@@ -193,27 +200,95 @@ def shred_progress(line):
     return min(1.0, (done + frac) / total) if total else None
 
 
-def overwrite(disk, o, say, progress, stop=None):
-    """Overwrite the whole disk as configured. Returns (rc, method)."""
-    path = disk["path"]
+SIZE_RE = re.compile(r"\.\.\.\s*(\d+(?:\.\d+)?)\s*([KMGTPE]i?B|B)/")
+UNITS = {"B": 1}
+for _i, _p in enumerate("KMGTPE", 1):
+    UNITS[f"{_p}iB"] = 1024 ** _i
+    UNITS[f"{_p}B"] = 1000 ** _i
+MIB = 1024 * 1024
+
+
+def written_bytes(line):
+    """Bytes surely written, from a `shred -v` line ('...4.0GiB/10GiB 40%'),
+    or None. The shown value is rounded: one step of its last digit is
+    taken off, then it is rounded down to whole MiB."""
+    m = SIZE_RE.search(line)
+    if not m:
+        return None
+    value, unit = m.group(1), UNITS.get(m.group(2), 1)
+    step = 0.1 if "." in value else 1.0
+    safe = max(0.0, float(value) - step) * unit
+    return int(safe) // MIB * MIB
+
+
+def pass_list(o):
+    """The passes as written: "random" or "zeros" each."""
     if o["pattern"] == "zeros":
-        for i in range(o["passes"]):
-            n = o["passes"]
-            if stop is not None and stop.is_set():
-                return 1, None
-            rc = _stream(
-                ["shred", "-v", "-n", "0", "-z", path],
-                say,
-                on_line=lambda ln, i=i: _set(progress, shred_progress(ln), lambda f: (i + f) / n),
-                stop=stop,
-            )
-            if rc != 0:
-                return rc, None
-        return 0, f"overwrite {o['passes']}x zeros"
-    cmd = ["shred", "-v", "-n", str(o["passes"])] + (["-z"] if o["zero_pass"] else []) + [path]
-    rc = _stream(cmd, say, on_line=lambda ln: _set(progress, shred_progress(ln)), stop=stop)
-    method = f"overwrite {o['passes']}x random" + (" + zeros" if o["zero_pass"] else "")
-    return rc, (method if rc == 0 else None)
+        return ["zeros"] * o["passes"]
+    return ["random"] * o["passes"] + (["zeros"] if o["zero_pass"] else [])
+
+
+def method_text(o):
+    if o["pattern"] == "zeros":
+        return f"overwrite {o['passes']}x zeros"
+    return f"overwrite {o['passes']}x random" + (" + zeros" if o["zero_pass"] else "")
+
+
+def _loop_from(path, offset, say):
+    """A loop device over the drive from offset on, or None."""
+    rc, out, err = run(["losetup", "-f", "--show", "-o", str(offset), path], timeout=60)
+    dev = out.strip() if rc == 0 else ""
+    if not dev.startswith("/dev/loop"):
+        say(f"cannot start at {offset // MIB} MiB ({(err or out).strip()}): this pass starts again from the beginning")
+        return None
+    return dev
+
+
+def overwrite(disk, o, say, progress, stop=None, start=None, checkpoint=None):
+    """Overwrite the whole disk as configured, one `shred` run per pass.
+    start: {"pass", "offset"} to go on from; checkpoint({"pass", "offset"})
+    is called as the passes go on. Returns (rc, method)."""
+    path = disk["path"]
+    size = disk.get("size_bytes") or 0
+    passes = pass_list(o)
+    n = len(passes)
+    first = int((start or {}).get("pass") or 0)
+    first_offset = int((start or {}).get("offset") or 0)
+    checkpoint = checkpoint or (lambda pos: None)
+    for i in range(first, n):
+        if stop is not None and stop.is_set():
+            return 1, None
+        offset = first_offset if i == first else 0
+        if offset and (not size or offset >= size):
+            offset = 0
+        target, loop = path, None
+        if offset:
+            loop = _loop_from(path, offset, say)
+            if loop is None:
+                offset = 0
+            else:
+                target = loop
+                say(f"pass {i + 1}/{n} goes on at {offset // MIB} MiB")
+        cmd = ["shred", "-v", "-n", "1", target] if passes[i] == "random" else ["shred", "-v", "-n", "0", "-z", target]
+
+        def on_line(ln, i=i, offset=offset):
+            w = written_bytes(ln)
+            if w is not None:
+                checkpoint({"pass": i, "offset": offset + w})
+            f = shred_progress(ln)
+            if f is not None:
+                part = (offset + f * (size - offset)) / size if size else f
+                progress((i + part) / n)
+
+        try:
+            rc = _stream(cmd, say, on_line=on_line, stop=stop)
+        finally:
+            if loop:
+                run(["losetup", "-d", loop], timeout=60)
+        if rc != 0:
+            return rc, None
+        checkpoint({"pass": i + 1, "offset": 0})
+    return 0, method_text(o)
 
 
 def _set(progress, frac, scale=None):
@@ -374,8 +449,12 @@ def kernel_io_errors(name, since):
 SHRED_ERROR = re.compile(r"error writing at offset|Input/output error")
 
 
-def wipe_disk(disk, o, emit, progress=lambda f: None, stop=None):
+def wipe_disk(disk, o, emit, progress=lambda f: None, stop=None, resume=None, checkpoint=None):
+    """Wipe one disk. resume: its state from a paused wipe ({"pass",
+    "offset", "done", "method"}); checkpoint(state) gets the new state."""
     name = disk["name"]
+    resume = resume or {}
+    checkpoint = checkpoint or (lambda st: None)
     write_errors = [0]
 
     def say(text):
@@ -388,25 +467,43 @@ def wipe_disk(disk, o, emit, progress=lambda f: None, stop=None):
     speed = None
     started_up = uptime()
     began = not stopped()
-    if not began:
+    resumed = bool(resume.get("pass") or resume.get("offset"))
+    if resume.get("done"):
+        rc, method = 0, resume.get("method") or method_text(o)
+        say("wiped already before the pause")
+        began = False
+    elif not began:
         say("not started, the wipe was stopped")
     else:
         say(f"start: {disk['type']} {disk.get('model') or ''} {disk['size']}")
         _release(disk, say)
-        if o["secure_erase"] and disk["type"] != "HDD":
+        if o["secure_erase"] and disk["type"] != "HDD" and not resumed:
             # the built-in erase is not interrupted: a killed ATA erase can
             # leave the drive locked
             rc, method = secure_erase(disk, say, progress)
-            if rc != 0 and not stopped():
+            if rc == 0:
+                checkpoint({"done": True, "method": method})
+            elif not stopped():
                 say("built-in erase not possible, overwriting instead")
         if rc != 0 and not stopped():
-            progress(0.0)
+            n = len(pass_list(o))
+            progress(min(1.0, (int(resume.get("pass") or 0) + (resume.get("offset") or 0) / (disk.get("size_bytes") or 1)) / n))
             t0 = time.monotonic()
-            rc, method = overwrite(disk, o, say, progress, stop)
+            done = {"pass": int(resume.get("pass") or 0), "offset": int(resume.get("offset") or 0)}
+            before = dict(done)
+
+            def at(pos):
+                done.update(pos)
+                checkpoint(dict(pos))
+
+            rc, method = overwrite(disk, o, say, progress, stop, start=resume if resumed else None, checkpoint=at)
+            if rc == 0:
+                checkpoint({"done": True, "method": method})
             seconds = time.monotonic() - t0
-            if rc == 0 and seconds > 0 and disk.get("size_bytes"):
-                passes = o["passes"] + (1 if o["zero_pass"] else 0)
-                speed = round(disk["size_bytes"] * passes / seconds / 1e6, 1)
+            size = disk.get("size_bytes") or 0
+            written = (n - before["pass"]) * size - before["offset"] if rc == 0 else 0
+            if rc == 0 and seconds > 0 and written > 0:
+                speed = round(written / seconds / 1e6, 1)
     run(["sync"])
     zero_last = o["pattern"] == "zeros" or o["zero_pass"]
     result = {
@@ -422,7 +519,7 @@ def wipe_disk(disk, o, emit, progress=lambda f: None, stop=None):
     }
     if speed:
         result["mb_per_s"] = speed
-    if began:
+    if began and not result["stopped"]:
         kernel = kernel_io_errors(name, started_up)
         result["io_errors"] = max(len(kernel), write_errors[0])
         if kernel:
@@ -438,47 +535,102 @@ def wipe_disk(disk, o, emit, progress=lambda f: None, stop=None):
     return result
 
 
-def shred_all(exclude_usb, emit, o=None, on_progress=None, stop=None, only=None):
+def new_state(o, targets):
+    """The state of a wipe that has not started yet."""
+    return {"options": dict(o), "disks": {d["name"]: {"serial": d.get("serial"), "size_bytes": d.get("size_bytes"),
+                                                      "pass": 0, "offset": 0, "done": False, "method": None}
+                                          for d in targets}}
+
+
+def resume_targets(state, exclude_usb=True):
+    """The drives of a paused wipe, checked against what is there now."""
+    disks = (state or {}).get("disks") or {}
+    if not disks:
+        raise ShredRefused("the paused wipe has no drives")
+    targets = select(plan(exclude_usb), list(disks))
+    for d in targets:
+        was = disks[d["name"]]
+        if (was.get("serial") or None) != (d.get("serial") or None) or (was.get("size_bytes") or 0) != (d.get("size_bytes") or 0):
+            raise ShredRefused(f"{d['name']} is not the drive of the paused wipe")
+    return targets
+
+
+def fraction(state, name, n):
+    """How much of a drive's wipe is done (0..1) by its state."""
+    d = state["disks"][name]
+    if d.get("done"):
+        return 1.0
+    size = d.get("size_bytes") or 0
+    return min(1.0, (d.get("pass", 0) + (d.get("offset", 0) / size if size else 0)) / n) if n else 0.0
+
+
+def shred_all(exclude_usb, emit, o=None, on_progress=None, stop=None, only=None, resume=None, on_checkpoint=None):
     """Wipe all target disks (or only the named ones) in parallel.
     on_progress(fraction, detail, eta) is called on every change (fraction
-    None while unknown, eta = estimated seconds left or None). Returns the
+    None while unknown, eta = estimated seconds left or None).
+    resume: the state of a paused wipe (its options and drives are used);
+    on_checkpoint(state) gets the state as the wipe goes on. Returns the
     list of results."""
-    o = o or options()
-    targets = select(plan(exclude_usb), only)
+    if resume:
+        o = options(resume.get("options") or {})
+        targets = resume_targets(resume, exclude_usb)
+        state = copy.deepcopy(resume)
+        emit("resuming the paused wipe")
+    else:
+        o = o or options()
+        targets = select(plan(exclude_usb), only)
+        state = new_state(o, targets)
     emit("targets: " + ", ".join(f"{d['name']} ({d['type']}, {d['size']})" for d in targets))
     emit("method: " + describe(o))
-    if o["secure_erase"]:
+    if o["secure_erase"] and not resume:
         unfreeze(targets, emit)
-    state = {d["name"]: 0.0 for d in targets}
+    n = len(pass_list(o))
+    lock = threading.Lock()
+    frac = {d["name"]: fraction(state, d["name"], n) for d in targets}
+    base = dict(frac)  # where each drive started in this run, for the time left
     started = {}
     sizes = {d["name"]: d["size_bytes"] or 1 for d in targets}
-    lock = threading.Lock()
 
     def progress_for(name):
-        def set_(frac):
+        def set_(f):
             with lock:
                 now = time.monotonic()
-                if frac is not None and frac > 0 and name not in started:
+                if f is not None and f > base[name] and name not in started:
                     started[name] = now
-                state[name] = frac
-                known = [n for n, f in state.items() if f is not None]
-                total = sum(sizes[n] for n in known)
-                overall = sum(sizes[n] * state[n] for n in known) / total if known else None
-                detail = ", ".join(f"{n} {'…' if f is None else f'{f * 100:.0f}%'}" for n, f in state.items())
-                eta = estimate_left(state, started, now)
+                frac[name] = f
+                known = [x for x, v in frac.items() if v is not None]
+                total = sum(sizes[x] for x in known)
+                overall = sum(sizes[x] * frac[x] for x in known) / total if known else None
+                detail = ", ".join(f"{x} {'…' if v is None else f'{v * 100:.0f}%'}" for x, v in frac.items())
+                eta = estimate_left(frac, started, now, base=base)
             if on_progress:
                 on_progress(overall, detail, eta)
 
         return set_
 
+    def checkpoint_for(name):
+        def set_(st):
+            with lock:
+                state["disks"][name].update(st)
+                snap = copy.deepcopy(state)
+            if on_checkpoint:
+                on_checkpoint(snap)
+
+        return set_
+
+    def one(d):
+        return wipe_disk(d, o, emit, progress_for(d["name"]), stop, resume=state["disks"][d["name"]] if resume else None,
+                         checkpoint=checkpoint_for(d["name"]))
+
     with concurrent.futures.ThreadPoolExecutor(max_workers=len(targets)) as ex:
-        results = list(ex.map(lambda d: wipe_disk(d, o, emit, progress_for(d["name"]), stop), targets))
+        results = list(ex.map(one, targets))
     return results
 
 
-def estimate_left(state, started, now, min_elapsed=20):
+def estimate_left(state, started, now, min_elapsed=20, base=None):
     """Seconds until the last drive is done, from each drive's speed so far.
-    None while a drive's progress is unknown or too little is done yet."""
+    base: where each drive started in this run (a resumed wipe). None while
+    a drive's progress is unknown or too little is done yet."""
     left = 0.0
     for name, f in state.items():
         if f is None:
@@ -486,9 +638,11 @@ def estimate_left(state, started, now, min_elapsed=20):
         if f >= 1:
             continue
         t0 = started.get(name)
-        if t0 is None or f < 0.002 or now - t0 < min_elapsed:
+        f0 = (base or {}).get(name) or 0.0
+        done = f - f0
+        if t0 is None or done < 0.002 or now - t0 < min_elapsed:
             return None
-        left = max(left, (now - t0) * (1 - f) / f)
+        left = max(left, (now - t0) * (1 - f) / done)
     return round(left)
 
 

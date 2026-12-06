@@ -15,11 +15,13 @@ client -> server
     cmd_output      {id, text}                      streamed command output
     cmd_done        {id, rc, error, result}         command finished (result: data
                                                     of install_probe)
-    install_state   {state}                         checkpoint of the installation;
-                                                    the server keeps it for "Resume"
+    checkpoint      {job, kind, state}              last state of a wipe or
+                                                    installation; the task resumes
+                                                    from it
     job             {job}                           a job (tests, wipe, install,
                                                     info) started or ended: {id, kind,
-                                                    origin, state, error}, see
+                                                    origin, state, error, params,
+                                                    checkpoint, resume_of}, see
                                                     common/jobs.py; id = the command's
     jobs            {run, jobs}                     all jobs (running and recently
                                                     ended), right after the welcome
@@ -28,9 +30,8 @@ client -> server
                                                     cmd_output)
 
 server -> client
-    welcome         {version, protocol, tested, tasks}  tested: only read the
-                                                    information; tasks: the server
-                                                    sends the tests as a task
+    welcome         {version, protocol, tested}     tested: only read the
+                                                    information
 
 Both sides ignore message types and fields they do not know and use
 defaults for missing ones, so different versions keep working together.
@@ -39,22 +40,26 @@ defaults for missing ones, so different versions keep working together.
         action = "exec"      cmd, timeout
         action = "shred"     shutdown (bool), passes (int), pattern
                              ("random" | "zeros"), zero_pass (bool),
-                             secure_erase (bool, SSDs only)
+                             secure_erase (bool, SSDs only), disks; or
+                             resume (the checkpoint) and resume_of
         action = "shutdown"
         action = "reboot"
         action = "recheck"   run the hardware checks and tests (cmd_done
                              when they end)
         (recheck, shred and install start a job with the command's id; a
         laptop that runs another one answers cmd_done with busy=true)
-        action = "stop_shred" stop a running shred
+        action = "pause"     job: pause the wipe or installation (cmd_done
+                             when it has ended as "paused")
+        action = "cancel"    job: cancel the running or paused wipe or
+                             installation
+        action = "stop_tests" stop the running tests
         action = "play_sound" chime left, then right (speaker test)
         action = "install_probe" link to the server, free RAM, disks; with
                              media=true also the drives with Labdoo content
         action = "install"   plan (image and/or language package), disk,
                              hostname, fragment (bytes), source ("server":
                              port; "drive": root), shutdown; or resume (the
-                             stored state) instead of plan
-        action = "stop_install" stop the installation (it can be resumed)
+                             checkpoint) instead of plan, and resume_of
         (a client answers an action it does not know with "unknown action")
 """
 

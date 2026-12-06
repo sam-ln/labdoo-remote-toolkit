@@ -1,3 +1,5 @@
+import pytest
+
 from labdoo_rtk.client import shred
 
 
@@ -59,8 +61,92 @@ def test_overwrite_progress(monkeypatch):
     assert prog == [0.0, 0.25, 0.5, 0.75]
     seen.clear()
     rc, method = shred.overwrite({"path": "/dev/x"}, shred.options({"zero_pass": True}), print, prog.append)
-    assert seen == [["shred", "-v", "-n", "3", "-z", "/dev/x"]]
+    assert seen == [["shred", "-v", "-n", "1", "/dev/x"]] * 3 + [["shred", "-v", "-n", "0", "-z", "/dev/x"]]
     assert method == "overwrite 3x random + zeros"
+
+
+def test_written_bytes_is_a_safe_lower_bound():
+    mib = 1024 * 1024
+    assert shred.written_bytes("shred: /dev/sda: pass 1/1 (random)...4.0GiB/10GiB 40%") == int(3.9 * 1024) * mib
+    assert shred.written_bytes("shred: /dev/sda: pass 1/1 (random)...512MiB/10GiB 5%") == 511 * mib
+    assert shred.written_bytes("shred: /dev/sda: pass 1/1 (random)...") is None
+    assert shred.written_bytes("shred: /dev/sda: pass 1/1 (000000)...0B/1.0GiB 0%") == 0
+
+
+def test_overwrite_resumes_through_a_loop_device(monkeypatch):
+    mib = 1024 * 1024
+    seen, ran, points = [], [], []
+
+    def fake_stream(cmd, say, on_line=None, **kw):
+        seen.append(cmd)
+        on_line("shred: x: pass 1/1 (random)...100MiB/1.0GiB 10%")
+        return 0
+
+    def fake_run(cmd, **kw):
+        ran.append(cmd)
+        return (0, "/dev/loop3\n", "") if cmd[:2] == ["losetup", "-f"] else (0, "", "")
+
+    monkeypatch.setattr(shred, "_stream", fake_stream)
+    monkeypatch.setattr(shred, "run", fake_run)
+    o = shred.options({"passes": 2, "zero_pass": True})
+    disk = {"path": "/dev/sda", "size_bytes": 1024 * mib}
+    rc, method = shred.overwrite(disk, o, print, lambda f: None, start={"pass": 1, "offset": 300 * mib},
+                                 checkpoint=points.append)
+    assert rc == 0 and method == "overwrite 2x random + zeros"
+    assert seen == [["shred", "-v", "-n", "1", "/dev/loop3"], ["shred", "-v", "-n", "0", "-z", "/dev/sda"]]
+    assert ran[0] == ["losetup", "-f", "--show", "-o", str(300 * mib), "/dev/sda"] and ["losetup", "-d", "/dev/loop3"] in ran
+    # the loop device starts at 300 MiB: its 99 MiB are 399 MiB on the drive
+    assert points[0] == {"pass": 1, "offset": 399 * mib} and points[1] == {"pass": 2, "offset": 0}
+    assert points[-1] == {"pass": 3, "offset": 0}
+
+
+def test_overwrite_starts_the_pass_again_without_a_loop_device(monkeypatch):
+    seen = []
+    monkeypatch.setattr(shred, "_stream", lambda cmd, say, **kw: seen.append(cmd) or 0)
+    monkeypatch.setattr(shred, "run", lambda cmd, **kw: (1, "", "no loop"))
+    rc, _ = shred.overwrite({"path": "/dev/sda", "size_bytes": 10 ** 9}, shred.options({"passes": 1}), print,
+                            lambda f: None, start={"pass": 0, "offset": 5000})
+    assert rc == 0 and seen == [["shred", "-v", "-n", "1", "/dev/sda"]]
+
+
+def test_resume_checks_the_drives(monkeypatch):
+    disks = [{"name": "sda", "serial": "A", "size_bytes": 100, "type": "SSD", "size": "100 B", "path": "/dev/sda"}]
+    monkeypatch.setattr(shred, "plan", lambda exclude: disks)
+    state = shred.new_state(shred.options(), disks)
+    assert shred.resume_targets(state) == disks
+    state["disks"]["sda"]["serial"] = "B"
+    with pytest.raises(shred.ShredRefused, match="not the drive"):
+        shred.resume_targets(state)
+    with pytest.raises(shred.ShredRefused):
+        shred.resume_targets({"disks": {}})
+
+
+def test_shred_all_resumes_and_reports_checkpoints(monkeypatch):
+    disks = [{"name": "sda", "serial": "A", "size_bytes": 100, "type": "HDD", "size": "100 B", "path": "/dev/sda"},
+             {"name": "sdb", "serial": "B", "size_bytes": 100, "type": "HDD", "size": "100 B", "path": "/dev/sdb"}]
+    monkeypatch.setattr(shred, "plan", lambda exclude: disks)
+    got = {}
+
+    def fake_wipe(disk, o, emit, progress, stop, resume=None, checkpoint=None):
+        got[disk["name"]] = resume
+        checkpoint({"done": True, "method": "m"})
+        return {"ok": True, "disk": disk["name"]}
+
+    monkeypatch.setattr(shred, "wipe_disk", fake_wipe)
+    state = shred.new_state(shred.options({"passes": 1}), disks)
+    state["disks"]["sda"].update(done=True, method="m")
+    state["disks"]["sdb"].update({"pass": 0, "offset": 40})
+    states = []
+    shred.shred_all(True, print, resume=state, on_checkpoint=states.append)
+    assert got["sda"]["done"] and got["sdb"]["offset"] == 40
+    assert all(d["done"] for d in states[-1]["disks"].values())
+    assert state["disks"]["sdb"]["done"] is False  # the given state is not changed
+    assert shred.fraction(state, "sdb", 1) == 0.4
+
+
+def test_estimate_left_counts_from_where_it_resumed():
+    # resumed at 50 %, 10 % more in 100 s: 40 % left are 400 s
+    assert shred.estimate_left({"a": 0.6}, {"a": 0.0}, 100.0, base={"a": 0.5}) == 400
 
 
 def test_partition_matching():
@@ -111,7 +197,7 @@ def test_wipe_disk_stopped(tmp_path):
     assert r["stopped"] and "not started" in lines[-2]
 
 
-def test_stop_without_wipe_is_refused():
+def test_pause_and_cancel_need_a_wipe_or_installation():
     import threading
 
     from labdoo_rtk.client.jobs import Jobs
@@ -119,24 +205,32 @@ def test_stop_without_wipe_is_refused():
 
     c = Client.__new__(Client)
     c.jobs = Jobs()
-    c.shred_stop = threading.Event()
+    c.shred_stop, c.install_stop, c.halt = threading.Event(), threading.Event(), {}
     sent = []
     c.send = lambda t, **f: sent.append((t, f))
-    c._cmd_stop_shred({"id": "1"})
-    assert sent[-1][1]["error"] == "no wipe running" and not c.shred_stop.is_set()
-    c.jobs.start("i", "install")  # an installation is not a wipe
-    c._cmd_stop_shred({"id": "2"})
-    assert sent[-1][1]["error"] == "no wipe running" and not c.shred_stop.is_set()
-    c.jobs.end("i", "stopped")
+    c._cmd_halt({"id": "1"}, "pause")
+    assert sent[-1][1]["error"] == "no wipe or installation running" and not c.shred_stop.is_set()
+    c.jobs.start("t", "tests")  # tests are no wipe
+    c._cmd_halt({"id": "2"}, "cancel")
+    assert sent[-1][1]["error"] == "no wipe or installation running"
     c.jobs.start("w", "wipe")
-    c._cmd_stop_shred({"id": "2"})
-    assert c.shred_stop.is_set() and sent[-1][1]["error"] is None
+    c._cmd_halt({"id": "3", "job": "other"}, "pause")  # another job id
+    assert sent[-1][1]["error"] and not c.shred_stop.is_set()
+    threading.Timer(0.2, lambda: c.jobs.end("w", "paused")).start()
+    c._cmd_halt({"id": "4", "job": "w"}, "pause")  # answers when the job has ended
+    assert c.shred_stop.is_set() and c.halt == {"wipe": "pause"}
+    assert sent[-1] == ("cmd_done", {"id": "4", "rc": 0, "error": None, "job": "w", "state": "paused"})
+    c._cmd_halt({"id": "5"}, "cancel")  # the paused job is dropped
+    assert sent[-1][1]["state"] == "cancelled" and c.jobs.paused() is None
 
 
 def test_stopped_wipe_shown():
     from labdoo_rtk.server import present
 
     dev = {"serial": "S", "report": {"shred": {"ok": False, "stopped": True, "disks": []}}}
-    assert "WIPE STOPPED" in present.status(dev, False)["text"]
-    assert "wipe stopped" in present.problems(dev)
-    assert present.csv_row(dev)["wiped"].startswith("STOPPED")
+    assert "WIPE CANCELLED" in present.status(dev, False)["text"]
+    assert "wipe cancelled" in present.problems(dev)
+    assert present.csv_row(dev)["wiped"].startswith("CANCELLED")
+    dev["report"]["shred"]["paused"] = True
+    assert "WIPE PAUSED" in present.status(dev, False)["text"]
+    assert present.csv_row(dev)["wiped"].startswith("PAUSED")
