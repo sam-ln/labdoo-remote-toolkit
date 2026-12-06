@@ -2070,25 +2070,47 @@ class PrintLabelsDialog(QDialog):
             self.accept()
 
 
-def label_document(labels, logo, page_size=None):
-    """QTextDocument with the label sheet (labels.sheet_html). With a page
-    size (points) Qt prints no page numbers."""
+def label_document(labels, logo):
+    """QTextDocument with the label sheet (labels.sheet_html), laid out at
+    the width of the tables on labdoo.org."""
     from PySide6.QtGui import QImage, QTextDocument
 
     doc = QTextDocument()
-    if page_size is not None:
-        doc.setPageSize(page_size)
+    doc.setDocumentMargin(0)
     for name, data in label_resources(labels, logo).items():
         doc.addResource(QTextDocument.ImageResource, QUrl(name), QImage.fromData(data))
     doc.setHtml(labelsheet.sheet_html(labels, logo=bool(logo)))
+    doc.setTextWidth(labelsheet.PAGE_WIDTH)
     return doc
 
 
+def print_label_document(doc, printer):
+    """Print as a browser does: the page's 780 px at 96 dpi, made smaller
+    to fit the paper (never larger), pages without headers or numbers."""
+    from PySide6.QtCore import QRectF, QSizeF
+    from PySide6.QtGui import QPainter
+    from PySide6.QtPrintSupport import QPrinter
+
+    rect = printer.pageRect(QPrinter.DevicePixel)
+    scale = min(rect.width() / labelsheet.PAGE_WIDTH, printer.resolution() / 96.0)
+    page_h = rect.height() / scale
+    doc.setPageSize(QSizeF(labelsheet.PAGE_WIDTH, page_h))
+    painter = QPainter(printer)
+    try:
+        painter.scale(scale, scale)
+        for i in range(doc.pageCount()):
+            if i:
+                printer.newPage()
+            painter.save()
+            painter.translate(0, -i * page_h)
+            doc.drawContents(painter, QRectF(0, i * page_h, labelsheet.PAGE_WIDTH, page_h))
+            painter.restore()
+    finally:
+        painter.end()
+
+
 def label_resources(labels, logo):
-    res = labelsheet.resources(labels)
-    if logo:
-        res["logo.png"] = logo
-    return res
+    return labelsheet.resources(labels, logo)
 
 
 def load_usb_state(path):
@@ -3310,7 +3332,7 @@ class MainWindow(QMainWindow):
             printer.setOutputFileName(path)
         elif QPrintDialog(printer, self).exec() != QDialog.Accepted:
             return
-        label_document(labels, logo, printer.pageRect(QPrinter.Point).size()).print_(printer)
+        print_label_document(label_document(labels, logo), printer)
         msg = _("Saved the labels of {n} laptop(s) to {path}", n=len(labels), path=path) if choice == "pdf" else _(
             "Sent the labels of {n} laptop(s) to the printer", n=len(labels))
         if len(labels) < wanted:

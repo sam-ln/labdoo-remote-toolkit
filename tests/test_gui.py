@@ -526,12 +526,18 @@ def test_print_labels(app, tmp_path, monkeypatch):
     dlg.pick.select_from(newer=False)
     assert dlg.btn_print.isEnabled()
 
-    # the sheet: no website around it, a QR code per laptop
+    # the sheet: the page's own tables (the note wraps in its two cells as
+    # there), no website around them, local pictures
     labels = gui.labdoo.parse_labels(page)
     html = gui.labelsheet.sheet_html(labels)
-    assert "Device&nbsp;tag" in html and "qr-000067220.png" in html and "Not available" in html and "<header" not in html
-    assert set(gui.label_resources(labels, b"x")) == {"qr-000067212.png", "qr-000067220.png", "logo.png"}
+    assert html.count("<table") == 2 and 'colspan="2"' in html and "Not available" in html and "<header" not in html
+    assert "api.qrserver.com" not in html and "/profiles/" not in html and 'width="780"' in html
+    link = "qr:http://platform.labdoo.org/laptop/000067220"
+    assert set(gui.label_resources(labels, b"x")) == {link.replace("220", "212"), link, "logo.png"}
     assert gui.label_document(labels, None).pageCount() >= 1
+    # without the page's HTML: drawn like it
+    drawn = gui.labelsheet.sheet_html([dict(e, html=None) for e in labels])
+    assert "colspan='2'" in drawn and "qr-000067212.png" in drawn
 
 
 def test_delete_key_and_dont_ask(app, tmp_path, monkeypatch):

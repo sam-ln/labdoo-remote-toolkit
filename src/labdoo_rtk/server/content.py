@@ -202,7 +202,7 @@ def image_description(name):
     if m:
         parts.append(_("Labdoo base system {version} LTS", version=f"{m.group(1)}.{m.group(2)}"))
     else:
-        parts.append(_("Labdoo base system"))
+        parts.append(_("Clonezilla image"))
     if desktop:
         parts.append(_("{desktop} desktop", desktop=desktop))
     text = ", ".join(parts)
@@ -305,8 +305,10 @@ class Store:
 
     # -- what is here
 
-    def local_files(self, rel_dir, verified=True):
-        """{name: size} of the finished (and checked) files in a folder."""
+    def local_files(self, rel_dir, verified=True, manual=False):
+        """{name: size} of the finished (and checked) files in a folder.
+        manual: also files the server did not download (put there by hand);
+        files of an unfinished download are left out anyway."""
         d = self.path(rel_dir)
         out = {}
         try:
@@ -320,7 +322,8 @@ class Store:
             if not os.path.isfile(p):
                 continue
             rel = f"{rel_dir}/{name}"
-            if verified and not self.manifest["files"].get(rel, {}).get("verified"):
+            rec = self.manifest["files"].get(rel)
+            if verified and not (rec or {}).get("verified") and not (manual and rec is None):
                 continue
             out[name] = os.path.getsize(p)
         return out
@@ -376,15 +379,16 @@ class Store:
         return parts
 
     def _wiki_kiwix(self):
-        wikis = {lang: self.local_files(f"{layout.WIKIS_DIR}/{lang}") for lang in self._subdirs(layout.WIKIS_DIR)}
-        kiwix = {lang: self.local_files(f"{layout.KIWIX_DIR}/{lang}") for lang in self._subdirs(layout.KIWIX_DIR)}
+        wikis = {lang: self.local_files(f"{layout.WIKIS_DIR}/{lang}", manual=True) for lang in self._subdirs(layout.WIKIS_DIR)}
+        kiwix = {lang: self.local_files(f"{layout.KIWIX_DIR}/{lang}", manual=True) for lang in self._subdirs(layout.KIWIX_DIR)}
         return wikis, kiwix
 
     def local_lists(self):
-        """Language packages with every file here: [{"name", "parsed", "langs", "missing", "size"}]."""
+        """Language packages here: [{"name", "parsed", "langs", "missing", "size",
+        "complete", "manual"}]; manual: the list was put here by hand."""
         wikis, kiwix = self._wiki_kiwix()
         out = []
-        for fname in sorted(self.local_files(layout.LISTS_DIR)):
+        for fname in sorted(self.local_files(layout.LISTS_DIR, manual=True)):
             if not fname.endswith(".txt"):
                 continue
             try:
@@ -396,10 +400,12 @@ class Store:
                 continue  # none.txt: Labdoo's installer offers it as "no content"
             langs, missing = layout.resolve_list(parsed, wikis, kiwix)
             name = layout.list_name(fname)
+            manual = f"{layout.LISTS_DIR}/{fname}" not in self.manifest["files"]
             out.append({
                 "name": name, "parsed": parsed, "langs": langs, "missing": missing,
                 "size": sum(i["size"] for lang in langs for i in lang["items"]),
-                "complete": not missing and self.manifest.get("lists", {}).get(name, {}).get("complete", False),
+                "complete": not missing and (manual or self.manifest.get("lists", {}).get(name, {}).get("complete", False)),
+                "manual": manual,
             })
         return out
 
@@ -540,7 +546,15 @@ class Store:
         remote_l = {n for n, e in cat.get("lists", {}).items() if layout.parse_list(e.get("text") or "")["langs"]}
         for name in sorted(remote_l | set(local_l)):
             files, missing = self.remote_list_files(name)
-            if files:
+            loc = local_l.get(name) or {}
+            description = None
+            if loc.get("manual"):
+                state = "manual"
+                parsed = loc["parsed"]
+                size = loc["size"]
+                missing = loc["missing"]
+                description = list_description(parsed) + "\n" + _("Added by hand: {path}", path=f"{layout.LISTS_DIR}/{name}.txt")
+            elif files:
                 state = self._state(files)
                 parsed = layout.parse_list(cat["lists"][name]["text"])
                 size = sum(s for _r, s, _m in files)
@@ -550,8 +564,8 @@ class Store:
                 size = local_l[name]["size"]
                 missing = local_l[name]["missing"]
             lists.append({"kind": "list", "name": name, "state": state, "size": size, "languages": list_languages(parsed),
-                          "description": list_description(parsed), "missing": missing, "min_gb": layout.min_disk_gb(name),
-                          "remote": bool(files)})
+                          "description": description or list_description(parsed), "missing": missing,
+                          "min_gb": layout.min_disk_gb(name), "remote": bool(files)})
         return images, lists
 
     # -- jobs

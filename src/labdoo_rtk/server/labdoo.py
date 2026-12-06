@@ -111,7 +111,7 @@ def _text(fragment):
 def parse_labels(page):
     """The label tables of the tag-one-dooject page, without the site
     around them: [{"id", "tags": [caption, ...], "battery": [lines],
-    "note"}] in page order."""
+    "note", "html": the table as on the page}] in page order."""
     out = []
     for table in re.findall(r"<table\b.*?</table>", page or "", flags=re.S | re.I):
         ids = re.findall(r"ID:\s*(\d{%d})" % ID_DIGITS, table)
@@ -131,7 +131,7 @@ def parse_labels(page):
         m = re.search(r"color:\s*red[^>]*>(.*?)</strong>", table, flags=re.S | re.I)
         if m:
             note = " ".join(_text(m.group(1)).split())
-        out.append({"id": ids[0], "tags": tags, "battery": battery, "note": note})
+        out.append({"id": ids[0], "tags": tags, "battery": battery, "note": note, "html": table})
     return out
 
 

@@ -734,6 +734,7 @@ DE = {
     "added manually": "manuell hinzugefügt",
     "{name} (added manually)": "{name} (manuell hinzugefügt)",
     "Added by hand: {path}": "Manuell hinzugefügt: {path}",
+    "Clonezilla image": "Clonezilla-Image",
     "Cannot be installed: {reason}": "Kann nicht installiert werden: {reason}",
     "it uses LVM": "es verwendet LVM",
     "it is compressed with another method than gzip": "es ist nicht mit gzip komprimiert",

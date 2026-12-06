@@ -602,8 +602,9 @@ class InstallDialog(QDialog):
                 label = _("{name} (added manually)", name=img["name"]) if img["manual"] else img["name"]
                 self.image.addItem(label, {"name": img["name"], "description": content.image_description(img["name"]),
                                            "boot": img["plan"].get("boot"), "manual": img["manual"]})
-            for x in self.store.local_lists():
-                self.lst.addItem(x["name"], {"name": x["name"], "description": content.list_description(x["parsed"]),
+            for x in sorted(self.store.local_lists(), key=lambda x: (x["manual"], x["name"])):
+                label = _("{name} (added manually)", name=x["name"]) if x["manual"] else x["name"]
+                self.lst.addItem(label, {"name": x["name"], "description": content.list_description(x["parsed"]),
                                              "missing": x["missing"]})
         for combo, keep in ((self.image, keep_img), (self.lst, keep_lst)):
             for i in range(combo.count()):

@@ -626,3 +626,35 @@ def test_boot_code_and_hidden_data(tmp_path, monkeypatch):
     monkeypatch.setattr(install, "partition_starts", lambda d: [3])
     inst._boot_code(str(disk))
     assert disk.read_bytes()[512:1024] == b"\xee" * 512
+
+
+def test_manual_language_package(store, tmp_path):
+    import gzip as gz
+
+    root = store.root
+    files = {
+        "wiki-archive/content_list/TEST_EN_1.txt": b"####lang_1\nEN\n\n####wikis_1\nmy-wiki.tar.gz\n\n####kiwix_1\nmy_kiwix_*.zim\n\n"
+                                                   b"####homepages_1\nfile:///home/labdoo/Public/wikis/EN/my-wiki/index.html\n\n",
+        "wiki-archive/wikis/EN/my-wiki.tar.gz": gz.compress(b"x"),
+    }
+    for rel, data in files.items():
+        p = os.path.join(root, *rel.split("/"))
+        os.makedirs(os.path.dirname(p), exist_ok=True)
+        open(p, "wb").write(data)
+    row = next(r for r in store.overview()[1] if r["name"] == "TEST_EN_1")
+    assert row["state"] == "manual" and "Added by hand" in row["description"]
+    assert row["missing"] == ["EN/my_kiwix_*.zim"]
+    from content_fixture import zim
+
+    open(os.path.join(root, "wiki-archive", "kiwix", "wikis", "EN", "my_kiwix_2026-12.zim") if os.path.isdir(
+        os.path.join(root, "wiki-archive", "kiwix", "wikis", "EN")) else _mk(root), "wb").write(zim(b"y" * 100))
+    entry = next(x for x in store.local_lists() if x["name"] == "TEST_EN_1")
+    assert entry["manual"] and entry["complete"] and not entry["missing"]
+    plan = store.plan(None, "TEST_EN_1")
+    assert [i["name"] for i in plan["content"]["langs"][0]["items"]] == ["my-wiki.tar.gz", "my_kiwix_2026-12.zim"]
+
+
+def _mk(root):
+    d = os.path.join(root, "wiki-archive", "kiwix", "wikis", "EN")
+    os.makedirs(d, exist_ok=True)
+    return os.path.join(d, "my_kiwix_2026-12.zim")
