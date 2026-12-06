@@ -326,3 +326,34 @@ def test_estimate_unknown_link_speed():
     assert rate > 0 and "Mbit" not in text
     rate, _text = estimate.link_rate({"kind": "wifi", "band": "5", "bitrate_mbit": 0})
     assert rate > 0
+
+
+def test_content_manager_shows_downloads(app, store):
+    import threading
+
+    dlg = contentgui.ContentManagerDialog(None, store, Cfg())
+
+    def row(name):
+        for i in range(dlg.tree.topLevelItemCount()):
+            it = dlg.tree.topLevelItem(i)
+            if (it.data(0, gui.Qt.UserRole) or {}).get("name") == name:
+                return it
+
+    gate = threading.Event()
+    store.jobs.add("blocker", lambda job: gate.wait(10))
+    store.download("list", "EN_1")
+    dlg._poll()
+    assert row("EN_1").text(3) == "waiting to download"
+    gate.set()
+    while store.jobs.busy():
+        process()
+    # a running download shows its share in its row
+    job = content.Job("Download EN_1", None, download=True, key=("list", "EN_1"))
+    job.total, job.done = 200, 90
+    store.jobs.current = job
+    dlg.refresh()
+    dlg._poll()
+    assert row("EN_1").text(3) == "downloading 45 %"
+    assert not dlg.btn_download.isEnabled()
+    store.jobs.current = None
+    dlg.close()

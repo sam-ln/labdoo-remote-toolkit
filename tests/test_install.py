@@ -742,3 +742,21 @@ def test_source_on_target_disk(monkeypatch):
     assert not install.source_on_disk("/media/usb2/content", "/dev/sdb")
     assert not install.source_on_disk("/media/other", "/dev/sdb")
     assert not install.source_on_disk(None, "/dev/sdb")
+
+
+def test_overview_shows_running_and_waiting_downloads(store):
+    store.check_updates()
+    wait_jobs(store)
+    gate = threading.Event()
+    store.jobs.add("blocker", lambda job: gate.wait(10))
+    store.download("list", "EN_1")
+    state = {r["name"]: r["state"] for r in store.overview()[1]}
+    assert state["EN_1"] == "queued"
+    gate.set()
+    t0 = time.time()
+    while store.jobs.busy() and time.time() - t0 < 20:
+        states = {r["state"] for r in store.overview()[1] if r["name"] == "EN_1"}
+        assert states <= {"queued", "downloading", "complete"}
+        time.sleep(0.01)
+    wait_jobs(store)
+    assert {r["name"]: r["state"] for r in store.overview()[1]}["EN_1"] == "complete"

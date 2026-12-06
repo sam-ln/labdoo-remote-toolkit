@@ -580,6 +580,10 @@ class Store:
             lists.append({"kind": "list", "name": name, "state": state, "size": size, "languages": list_languages(parsed),
                           "description": description or list_description(parsed), "missing": missing,
                           "min_gb": layout.min_disk_gb(name), "remote": bool(files)})
+        # downloads that are running or waiting show as such
+        active = self.jobs.activity()
+        for r in images + lists:
+            r["state"] = active.get((r["kind"], r["name"]), r["state"])
         return images, lists
 
     # -- jobs
@@ -589,7 +593,7 @@ class Store:
 
     def download(self, kind, name):
         title = _("Download {name}", name=name)
-        self.jobs.add(title, lambda job: self._download(job, kind, name), download=True)
+        self.jobs.add(title, lambda job: self._download(job, kind, name), download=True, key=(kind, name))
 
     def _download(self, job, kind, name):
         if self.catalog is None:
@@ -912,10 +916,11 @@ def human(n):
 
 
 class Job:
-    def __init__(self, title, fn, download=False):
+    def __init__(self, title, fn, download=False, key=None):
         self.title = title
         self.fn = fn
         self.download = download
+        self.key = key  # (kind, name) of the image or language package
         self.stop = threading.Event()
         self.done = 0
         self.total = 0
@@ -956,8 +961,8 @@ class Jobs:
         self.thread = None
         self.downloads = []  # finished downloads since the jobs were last idle
 
-    def add(self, title, fn, download=False):
-        job = Job(title, fn, download)
+    def add(self, title, fn, download=False, key=None):
+        job = Job(title, fn, download, key)
         with self.lock:
             self.queue.append(job)
             if self.thread is None or not self.thread.is_alive():
@@ -969,6 +974,14 @@ class Jobs:
     def busy(self):
         with self.lock:
             return self.current is not None or bool(self.queue)
+
+    def activity(self):
+        """{(kind, name): "downloading" or "queued"} of the download jobs."""
+        with self.lock:
+            out = {j.key: "queued" for j in self.queue if j.download and j.key}
+            if self.current is not None and self.current.download and self.current.key:
+                out[self.current.key] = "downloading"
+        return out
 
     def pending(self):
         with self.lock:

@@ -865,6 +865,8 @@ DE = {
     "internal hard disk": "interne Festplatte",
     "no answer": "keine Antwort",
     "not downloaded": "nicht heruntergeladen",
+    "downloading": "wird heruntergeladen",
+    "waiting to download": "wartet auf Download",
     "start pages only": "nur Startseiten",
     "the drive": "das Laufwerk",
     "the laptop's disk": "das Laufwerk des Laptops",

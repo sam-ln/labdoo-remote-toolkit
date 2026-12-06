@@ -50,6 +50,8 @@ STATE_TEXT = {
     "update": "update available",
     "complete": "downloaded",
     "manual": "added manually",
+    "downloading": "downloading",
+    "queued": "waiting to download",
 }
 RAM_RESERVE = 256 * 1024 * 1024  # as the client keeps free next to a fragment
 MIN_FRAGMENT_MB = 64
@@ -219,6 +221,8 @@ class ContentManagerDialog(QDialog):
                     it.setForeground(3, Qt.darkYellow)
                 elif r["state"] == "complete":
                     it.setForeground(3, Qt.darkGreen)
+                elif r["state"] in ("downloading", "queued"):
+                    it.setForeground(3, Qt.darkBlue)
                 elif r["state"] == "manual":
                     it.setForeground(3, Qt.darkRed if r.get("problem") else Qt.darkCyan)
                 self.tree.addTopLevelItem(it)
@@ -244,7 +248,7 @@ class ContentManagerDialog(QDialog):
     def _selection(self):
         rows = self.selected()
         self.btn_download.setEnabled(any(r["state"] in ("missing", "partial", "update") and r.get("remote") for r in rows))
-        self.btn_delete.setEnabled(any(r["state"] != "missing" for r in rows))
+        self.btn_delete.setEnabled(any(r["state"] not in ("missing", "downloading", "queued") for r in rows))
         self.btn_write.setEnabled(any(r["state"] in ("complete", "update") or r["state"] == "manual" and not r.get("problem") for r in rows))
         texts = []
         for r in rows[:3]:
@@ -274,6 +278,14 @@ class ContentManagerDialog(QDialog):
             if self._busy is not None:
                 self.refresh()
             self._busy = state
+        if job and job.download and job.key:
+            # percentage of the running download in its row
+            pct = f" {int(job.done * 100 / job.total)} %" if job.total > 1 else ""
+            for i in range(self.tree.topLevelItemCount()):
+                it = self.tree.topLevelItem(i)
+                r = it.data(0, Qt.UserRole)
+                if r and (r["kind"], r["name"]) == job.key and r["state"] == "downloading":
+                    it.setText(3, _(STATE_TEXT["downloading"]) + pct)
 
     # -- actions
 
@@ -284,7 +296,7 @@ class ContentManagerDialog(QDialog):
         self._poll()
 
     def delete(self):
-        rows = [r for r in self.selected() if r["state"] != "missing"]
+        rows = [r for r in self.selected() if r["state"] not in ("missing", "downloading", "queued")]
         if not rows:
             return
         answer = QMessageBox.question(
