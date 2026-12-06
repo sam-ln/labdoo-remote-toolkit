@@ -356,7 +356,8 @@ def _sha256(path, progress=None, cancel=None):
 
 def download(url, dest, size=None, sha256=None, progress=None, cancel=None, on_bytes=None):
     """Download url to dest (via dest.part). Skips the download if dest
-    already exists with the right size/checksum. Returns dest.
+    already exists with the right size/checksum. An interrupted download
+    (dest.part) goes on where it stopped. Returns dest.
     on_bytes(done, total) is called per chunk (for rate and time left)."""
     if os.path.isfile(dest) and (size is None or os.path.getsize(dest) == size):
         if not sha256 or _sha256(dest, cancel=cancel) == sha256:
@@ -366,30 +367,49 @@ def download(url, dest, size=None, sha256=None, progress=None, cancel=None, on_b
             return dest
     part = dest + ".part"
     h = hashlib.sha256()
-    try:
-        with urllib.request.urlopen(_request(url, "application/octet-stream"), timeout=60) as r, open(part, "wb") as f:
-            total = size or int(r.headers.get("Content-Length") or 0)
-            done = 0
+    have = os.path.getsize(part) if os.path.isfile(part) else 0
+    if have and size and have >= size:
+        have = 0  # cannot be the start of this file
+    if have:
+        with open(part, "rb") as f:  # the checksum covers the whole file
             while True:
                 _check(cancel)
-                buf = r.read(1024 * 1024)
+                buf = f.read(CHUNK)
                 if not buf:
                     break
-                f.write(buf)
                 h.update(buf)
-                done += len(buf)
-                if on_bytes:
-                    on_bytes(done, total)
-                elif progress and total:
-                    progress(min(1.0, done / total))
+    try:
+        req = _request(url, "application/octet-stream")
+        if have:
+            req.add_header("Range", f"bytes={have}-")
+        with urllib.request.urlopen(req, timeout=60) as r:
+            if have and getattr(r, "status", None) != 206:
+                have = 0  # the server sends the whole file
+                h = hashlib.sha256()
+            if have:
+                log.info("going on with %s at %d bytes", part, have)
+            with open(part, "ab" if have else "wb") as f:
+                total = size or (have + int(r.headers.get("Content-Length") or 0))
+                done = have
+                while True:
+                    _check(cancel)
+                    buf = r.read(1024 * 1024)
+                    if not buf:
+                        break
+                    f.write(buf)
+                    h.update(buf)
+                    done += len(buf)
+                    if on_bytes:
+                        on_bytes(done, total)
+                    elif progress and total:
+                        progress(min(1.0, done / total))
     except Cancelled:
-        _remove(part)
-        raise
+        raise  # dest.part stays for the next try
     except (urllib.error.URLError, OSError) as exc:
-        _remove(part)
         raise FlashError(f"download failed: {exc}") from exc
     if size and os.path.getsize(part) != size:
-        _remove(part)
+        if os.path.getsize(part) > size:
+            _remove(part)
         raise FlashError("download incomplete")
     if sha256 and h.hexdigest() != sha256:
         _remove(part)
@@ -410,10 +430,116 @@ def _digest(asset):
     return d[7:] if d.startswith("sha256:") else None
 
 
+def _sudo_user():
+    """(home, uid, gid) of the user who started the server with sudo, or None."""
+    if IS_WINDOWS or IS_MAC or os.geteuid() != 0 or not os.environ.get("SUDO_USER"):
+        return None
+    try:
+        import pwd
+
+        pw = pwd.getpwnam(os.environ["SUDO_USER"])
+    except (ImportError, KeyError):
+        return None
+    return pw.pw_dir, pw.pw_uid, pw.pw_gid
+
+
+def iso_cache_dir():
+    """Where downloaded ISOs are kept: the app data folder; under sudo the
+    one of the user, so the ISO is not downloaded again for root."""
+    sudo = _sudo_user()
+    portable = getattr(sys, "frozen", False) and os.path.isfile(os.path.join(os.path.dirname(sys.executable), config.CONFIG_NAME))
+    if sudo and not portable:
+        home, uid, gid = sudo
+        d = os.path.join(home, ".config", "labdoo-rtk", "images")
+        made = []
+        p = d
+        while not os.path.isdir(p):
+            made.append(p)
+            p = os.path.dirname(p)
+        os.makedirs(d, exist_ok=True)
+        for m in made:
+            _chown(m, uid, gid)
+        return d
+    return data_dir("images")
+
+
+def _chown(path, uid, gid):
+    try:
+        os.chown(path, uid, gid)
+    except (OSError, AttributeError):
+        pass
+
+
+def _iso_pattern(version):
+    return re.compile(r"^Labtix_.+_labdoo-rtk-" + re.escape(version) + r"\.iso$", re.I)
+
+
+def _cache_dirs():
+    dirs = [iso_cache_dir(), data_dir("images")]
+    return list(dict.fromkeys(dirs))
+
+
+def cached_iso(version=__version__):
+    """A downloaded and checked ISO for this version, without asking GitHub."""
+    pat = _iso_pattern(version)
+    for d in _cache_dirs():
+        try:
+            names = sorted(os.listdir(d), reverse=True)
+        except OSError:
+            continue
+        for name in names:
+            path = os.path.join(d, name)
+            if not pat.match(name) or not os.path.isfile(path):
+                continue
+            try:
+                with open(path + ".sha256", encoding="utf-8") as f:
+                    info = json.load(f)
+                st = os.stat(path)
+                if info.get("size") == st.st_size and info.get("mtime") == int(st.st_mtime):
+                    return path
+            except (OSError, ValueError, AttributeError):
+                continue
+    return None
+
+
+def _remember(path, sha256):
+    """Note that path was checked, so the next flash uses it without
+    downloading or hashing it again."""
+    st = os.stat(path)
+    with open(path + ".sha256", "w", encoding="utf-8") as f:
+        json.dump({"sha256": sha256, "size": st.st_size, "mtime": int(st.st_mtime)}, f)
+
+
+def _prune(keep):
+    """Remove the ISOs of other versions (about 1.5 GB each)."""
+    d = os.path.dirname(keep)
+    for name in os.listdir(d):
+        path = os.path.join(d, name)
+        base = name[:-len(".sha256")] if name.endswith(".sha256") else name[:-len(".part")] if name.endswith(".part") else name
+        if re.match(r"^Labtix_.+_labdoo-rtk-.+\.iso$", base, re.I) and base != os.path.basename(keep):
+            _remove(path)
+
+
 def download_release_iso(progress=None, cancel=None, version=__version__, on_bytes=None):
+    """The Labtix ISO of this version: the one downloaded before, or from
+    the GitHub release (going on with an interrupted download)."""
+    cached = cached_iso(version)
+    if cached:
+        log.info("using cached %s", cached)
+        if progress:
+            progress(1.0)
+        return cached
     tag, asset = find_release_iso(version)
-    dest = os.path.join(data_dir("images"), asset["name"])
-    return download(asset["browser_download_url"], dest, asset.get("size"), _digest(asset), progress, cancel, on_bytes)
+    d = iso_cache_dir()
+    dest = os.path.join(d, asset["name"])
+    path = download(asset["browser_download_url"], dest, asset.get("size"), _digest(asset), progress, cancel, on_bytes)
+    _remember(path, _digest(asset) or _sha256(path, cancel=cancel))
+    _prune(path)
+    sudo = _sudo_user()
+    if sudo:
+        for p in (path, path + ".sha256"):
+            _chown(p, sudo[1], sudo[2])
+    return path
 
 
 class RateMeter:

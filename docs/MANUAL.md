@@ -32,7 +32,7 @@ Click **Prepare USB Boot Device…** (top right of the main window, or File menu
 
 ### 1. Flash image
 
-1. **Image:** "Download from GitHub" takes the Labtix image that belongs to this server version (about 1.3 GB, downloaded once and kept). "ISO file" uses an image you already have.
+1. **Image:** "Download from GitHub" takes the Labtix image that belongs to this server version (about 1.3 GB, downloaded once and kept for the next sticks, also without internet; an interrupted download goes on where it stopped; an older version is removed). "ISO file" uses an image you already have.
 2. **Method:**
    - *Write directly to the stick* — the usual choice. The stick then only holds Labtix.
    - *Ventoy* — installs [Ventoy](https://www.ventoy.net), a boot menu that can hold several ISO files, and copies Labtix onto it. Ventoy is downloaded once after asking. If the stick already has Ventoy, the image is only added and your other ISOs stay. If it already holds a Labtix RTK image, you choose whether to replace it or keep both.
