@@ -989,6 +989,38 @@ def copy_file(src, dest_dir, progress=None, cancel=None, name=None):
     return dest
 
 
+VENTOY_TIMEOUT = 5  # seconds until Ventoy starts the Labtix ISO by itself
+
+
+def ventoy_autoboot(root, name, timeout=VENTOY_TIMEOUT):
+    """Let Ventoy start the ISO root/name after timeout seconds: the control
+    plugin in /ventoy/ventoy.json (VTOY_DEFAULT_IMAGE, VTOY_MENU_TIMEOUT,
+    VTOY_SECONDARY_TIMEOUT for the "normal mode / grub2 mode" menu). Other
+    settings in the file stay; an unreadable file is left alone."""
+    path = os.path.join(root, "ventoy", "ventoy.json")
+    data = {}
+    if os.path.exists(path):
+        try:
+            with open(path, encoding="utf-8-sig") as f:
+                data = json.load(f)
+        except (OSError, ValueError) as exc:
+            log.warning("ventoy.json not changed (%s): %s", path, exc)
+            return False
+        if not isinstance(data, dict):
+            log.warning("ventoy.json not changed: not a JSON object")
+            return False
+    want = {"VTOY_DEFAULT_IMAGE": "/" + name.replace(os.sep, "/").lstrip("/"),
+            "VTOY_MENU_TIMEOUT": str(timeout), "VTOY_SECONDARY_TIMEOUT": str(timeout)}
+    old = data.get("control") if isinstance(data.get("control"), list) else []
+    control = [c for c in old if not (isinstance(c, dict) and set(c) & set(want))]
+    data["control"] = control + [{k: v} for k, v in want.items()]
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    with open(path + ".tmp", "w", encoding="utf-8") as f:
+        json.dump(data, f, indent=4)
+    os.replace(path + ".tmp", path)
+    return True
+
+
 def ventoy_flash(tool, iso, disk, progress=None, cancel=None, usb_check=True, keep_mounted=not IS_WINDOWS, install=True,
                  replace=None):
     """Install Ventoy (unless install is False: it is there already and
@@ -1012,6 +1044,10 @@ def ventoy_flash(tool, iso, disk, progress=None, cancel=None, usb_check=True, ke
         if free < os.path.getsize(iso):
             raise FlashError("not enough space on the Ventoy partition")
         dest = copy_file(iso, root, (lambda f: progress("copying ISO", f)) if progress else None, cancel, name)
+        try:
+            ventoy_autoboot(root, os.path.basename(dest))
+        except OSError as exc:  # the stick works without it
+            log.warning("could not write ventoy.json: %s", exc)
     except BaseException:
         cleanup()
         raise
