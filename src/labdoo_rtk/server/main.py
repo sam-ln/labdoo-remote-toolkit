@@ -151,6 +151,8 @@ def main(argv=None):
     from .content import ContentServer, Store
 
     store = Store(cfg.content_dir, notify=lambda kind, info: bridge.notify("content_" + kind, "", info))
+    store.must_exist = os.path.normcase(os.path.abspath(cfg.content_dir)) != os.path.normcase(
+        os.path.abspath(config.default_content_dir(cfg.path)))
     content_server = ContentServer(lambda: store.root, cfg.token, cfg.bind, cfg.content_port)
     content_server.start()
 

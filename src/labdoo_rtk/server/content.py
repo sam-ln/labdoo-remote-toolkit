@@ -268,6 +268,9 @@ class Store:
         self.catalog = None
         self._parts_cache = {}
         self.jobs = Jobs(self._job_event)
+        # a folder the user chose: never created again when it is gone
+        # (a drive that is not connected), else files land on another drive
+        self.must_exist = False
         self.load()
 
     # -- persistence
@@ -290,7 +293,17 @@ class Store:
         except (OSError, ValueError):
             return None
 
+    def missing(self):
+        """True when the chosen content folder is not there (drive not connected)."""
+        return self.must_exist and not os.path.isdir(self.root)
+
+    def _check_root(self):
+        if self.missing():
+            raise RuntimeError(_("The content folder {path} was not found. Connect its drive or choose another folder.",
+                                 path=self.root))
+
     def _write_json(self, name, data):
+        self._check_root()
         path = self.meta_path(name)
         os.makedirs(os.path.dirname(path), exist_ok=True)
         with open(path + ".tmp", "w", encoding="utf-8") as f:
@@ -637,6 +650,7 @@ class Store:
     def _fetch(self, job, rel, approx):
         """Download one file, going on from a .part file if there is one."""
         dest = self.path(rel)
+        self._check_root()
         os.makedirs(os.path.dirname(dest), exist_ok=True)
         part = dest + ".part"
         failures = 0

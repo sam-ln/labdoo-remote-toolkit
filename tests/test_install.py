@@ -716,3 +716,17 @@ def test_resume_finds_renamed_disk(monkeypatch):
     disk["serial"] = "OTHER"
     with pytest.raises(install.InstallError, match="not the one"):
         inst._target_disk()
+
+
+def test_missing_chosen_folder_is_not_created(store):
+    store.must_exist = True  # a folder the user chose, its drive not connected
+    assert store.missing()
+    store.check_updates()
+    wait_jobs(store)
+    errors = [i["error"] for k, i in store.events if k == "finished" and i["error"]]
+    assert errors and "not found" in errors[0]
+    assert not os.path.exists(store.root)
+    store.must_exist = False
+    store.check_updates()
+    wait_jobs(store)
+    assert os.path.isdir(store.root)

@@ -197,7 +197,10 @@ class ContentManagerDialog(QDialog):
 
     def refresh(self):
         selected = {(r["kind"], r["name"]) for r in self.selected()}
-        self.location.setText(self.store.root + self._free_text())
+        if self.store.missing():
+            self.location.setText(self.store.root + "  " + _("(not found - is the drive connected?)"))
+        else:
+            self.location.setText(self.store.root + self._free_text())
         self.tree.clear()
         images, lists = self.rows()
         for title, rows in ((_("Operating system images"), images), (_("Language packages"), lists)):
@@ -332,6 +335,7 @@ class ContentManagerDialog(QDialog):
                 log.warning("could not store content_dir: %s", exc)
             cfg.content_dir = folder
 
+        self.store.must_exist = True
         self.store.relocate(new, mode, use)
         self.location.setText(new)
 
