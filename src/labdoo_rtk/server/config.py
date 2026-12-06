@@ -41,6 +41,7 @@ class ServerConfig:
     labdoo_user: str = ""  # last user ID in "Import from Labdoo"
     labdoo_asked: bool = False  # asked once whether to load from labdoo.org
     confirm_delete: bool = True  # ask before deleting records
+    auto_test: bool = True  # untested laptops run the tests when they connect
     content_dir: str = ""  # educational content; "" = default_content_dir()
     content_port: int = 0  # web server for the installation; 0 = port + 2
     fragment_mb: int = 1024  # fragment size when installing over the network
@@ -127,6 +128,7 @@ def load(path=None):
                 "labdoo_user": "",
                 "labdoo_asked": "no",
                 "confirm_delete": "yes",
+                "auto_test": "yes",
                 "content_dir": "",
                 "content_port": "0",
                 "fragment_mb": "1024",
@@ -154,6 +156,7 @@ def load(path=None):
         labdoo_user=(s.get("labdoo_user") or "").strip(),
         labdoo_asked=_bool(s.get("labdoo_asked"), False),
         confirm_delete=_bool(s.get("confirm_delete"), True),
+        auto_test=_bool(s.get("auto_test"), True),
         content_dir=os.path.expanduser((s.get("content_dir") or "").strip()) or default_content_dir(path),
         content_port=_int(s.get("content_port"), 0) or s.getint("port") + 2,
         fragment_mb=max(64, _int(s.get("fragment_mb"), 1024)),

@@ -682,7 +682,8 @@ def stage_detail(detail):
         "Wi-Fi and Bluetooth": _("Wi-Fi and Bluetooth"),
         "drive self-test": _("drive self-test"),
         "all checks finished": _("all checks finished"),
-        "information read, tested before": _("information read, tested before"),
+        "information read, no tests": _("information read, no tests"),
+        "tests stopped": _("tests stopped"),
     }
     if detail in known:
         return known[detail]

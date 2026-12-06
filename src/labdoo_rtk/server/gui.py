@@ -2084,6 +2084,39 @@ def label_document(labels, logo):
     return doc
 
 
+def bring_to_front(win):
+    """Show the window in front of the others. On Windows a window of a
+    process the user did not click directly (the one-file exe starts the
+    program as a second process) opens behind the window in front, e.g.
+    Explorer; attaching to that window's input thread lets us take over."""
+    if win.isMinimized():
+        win.showNormal()
+    win.raise_()
+    win.activateWindow()
+    if sys.platform != "win32":
+        return
+    try:
+        import ctypes
+
+        user32 = ctypes.windll.user32
+        kernel32 = ctypes.windll.kernel32
+        hwnd = int(win.winId())
+        front = user32.GetForegroundWindow()
+        if not front or front == hwnd:
+            return
+        front_thread = user32.GetWindowThreadProcessId(front, None)
+        me = kernel32.GetCurrentThreadId()
+        attached = front_thread != me and user32.AttachThreadInput(front_thread, me, True)
+        try:
+            user32.BringWindowToTop(hwnd)
+            user32.SetForegroundWindow(hwnd)
+        finally:
+            if attached:
+                user32.AttachThreadInput(front_thread, me, False)
+    except Exception:  # only a convenience
+        log.debug("could not bring the window to the front", exc_info=True)
+
+
 def print_label_document(doc, printer):
     """Print as a browser does: the page's 780 px at 96 dpi, made smaller
     to fit the paper (never larger), pages without headers or numbers."""
@@ -3011,12 +3044,15 @@ class MainWindow(QMainWindow):
         self.btn_stop_install.setVisible(False)
         self.btn_cmd = QPushButton(_("Run command…"))
         self.btn_recheck = QPushButton(_("Re-run checks"))
+        self.btn_stop_tests = QPushButton(_("Stop tests"))
+        self.btn_stop_tests.setToolTip(_("Ends the running tests; the laptop stays untested"))
+        self.btn_stop_tests.setVisible(False)
         self.btn_reboot = QPushButton(_("Reboot"))
         self.btn_shutdown = QPushButton(_("Shut down"))
         self.btn_delete = QPushButton(_("Delete record"))
         self.btn_delete.setToolTip(_("Removes the selected laptops from the list (Del key)"))
         for b in (self.btn_shred, self.btn_stop, self.btn_install, self.btn_stop_install, self.btn_cmd, self.btn_recheck,
-                  self.btn_reboot, self.btn_shutdown):
+                  self.btn_stop_tests, self.btn_reboot, self.btn_shutdown):
             actions.addWidget(b)
         actions.addStretch(1)
         actions.addWidget(self.btn_delete)
@@ -3060,7 +3096,8 @@ class MainWindow(QMainWindow):
         self.btn_install.clicked.connect(self.do_install)
         self.btn_stop_install.clicked.connect(self.do_stop_install)
         self.btn_cmd.clicked.connect(self.do_command)
-        self.btn_recheck.clicked.connect(lambda: self._simple("recheck", _("Re-run all checks")))
+        self.btn_recheck.clicked.connect(self.do_recheck)
+        self.btn_stop_tests.clicked.connect(self.do_stop_tests)
         self.btn_reboot.clicked.connect(lambda: self._simple("reboot", _("Reboot")))
         self.btn_shutdown.clicked.connect(lambda: self._simple("shutdown", _("Shut down")))
         self.btn_delete.clicked.connect(self.do_delete)
@@ -3164,6 +3201,11 @@ class MainWindow(QMainWindow):
         self.act_labdoo_online.setChecked(bool(getattr(self.cfg, "labdoo_online", False)))
         self.act_labdoo_online.toggled.connect(self.set_labdoo_online)
         st.addAction(self.act_labdoo_online)
+        self.act_auto_test = QAction(_("Automatically test untested laptops"), self, checkable=True)
+        self.act_auto_test.setToolTip(_("Off: laptops only send their information; \"Re-run checks\" tests them."))
+        self.act_auto_test.setChecked(bool(getattr(self.cfg, "auto_test", True)))
+        self.act_auto_test.toggled.connect(self.set_auto_test)
+        st.addAction(self.act_auto_test)
         self.act_confirm_delete = QAction(_("Ask before deleting records"), self, checkable=True)
         self.act_confirm_delete.setChecked(bool(getattr(self.cfg, "confirm_delete", True)))
         self.act_confirm_delete.toggled.connect(self.set_confirm_delete)
@@ -3274,6 +3316,13 @@ class MainWindow(QMainWindow):
         )
 
     # ---------------------------------------------------------- Labdoo
+
+    def set_auto_test(self, on):
+        try:
+            server_config.set_value(self.cfg.path, "auto_test", "yes" if on else "no")
+        except OSError as exc:
+            log.warning("could not store auto_test: %s", exc)
+        self.cfg.auto_test = on
 
     def set_labdoo_online(self, on):
         on = bool(on)
@@ -3601,6 +3650,7 @@ class MainWindow(QMainWindow):
         n_online = sum(1 for s in serials if self.backend.is_online(s))
         wiping = self._wiping(serials)
         installing = self._installing(serials)
+        testing = self._testing(serials)
         # with several laptops selected the buttons act on all online ones
         for b, label, n in (
             (self.btn_shred, "Wipe drives…", n_online - len(wiping) - len(installing)),
@@ -3608,7 +3658,8 @@ class MainWindow(QMainWindow):
             (self.btn_install, "Install content…", n_online - len(wiping) - len(installing)),
             (self.btn_stop_install, "Stop installation", len(installing)),
             (self.btn_cmd, "Run command…", n_online),
-            (self.btn_recheck, "Re-run checks", n_online),
+            (self.btn_recheck, "Re-run checks", n_online - len(testing)),
+            (self.btn_stop_tests, "Stop tests", len(testing)),
             (self.btn_reboot, "Reboot", n_online),
             (self.btn_shutdown, "Shut down", n_online),
             (self.btn_delete, "Delete record", len(serials)),
@@ -3621,12 +3672,21 @@ class MainWindow(QMainWindow):
         self.btn_shred.setVisible(not wiping or n_online > len(wiping))
         self.btn_stop_install.setVisible(bool(installing))
         self.btn_install.setVisible(not installing or n_online > len(installing))
+        self.btn_stop_tests.setVisible(bool(testing))
+        self.btn_recheck.setVisible(not testing or n_online > len(testing))
 
     def _wiping(self, serials):
         return [s for s in serials if self.backend.is_online(s) and self.backend.stages.get(s) == "shredding"]
 
     def _installing(self, serials):
         return [s for s in serials if self.backend.is_online(s) and self.backend.stages.get(s) == "installing"]
+
+    def _testing(self, serials):
+        """Laptops whose checks run (started at connect or with "Re-run checks")."""
+        testing = getattr(self.backend, "testing", None)
+        if testing is None:
+            return [s for s in serials if self.backend.is_online(s) and self.backend.stages.get(s) in ("collecting", "stress_test")]
+        return [s for s in serials if self.backend.is_online(s) and s in testing]
 
     def _context_menu(self, pos):
         """Right click on the list: copy, the laptop actions, Labdoo page, remove."""
@@ -3645,14 +3705,17 @@ class MainWindow(QMainWindow):
         menu.addSeparator()
         wiping = self._wiping(serials)
         installing = self._installing(serials)
+        testing = self._testing(serials)
         n_online = sum(1 for s in serials if self.backend.is_online(s))
         for b, shown in (
-            (self.btn_shred, not wiping or n_online > len(wiping)),
+            # a wipe and an installation never run together on one laptop
+            (self.btn_shred, n_online > len(wiping) + len(installing) or not (wiping or installing)),
             (self.btn_stop, bool(wiping)),
-            (self.btn_install, not installing or n_online > len(installing)),
+            (self.btn_install, n_online > len(wiping) + len(installing) or not (wiping or installing)),
             (self.btn_stop_install, bool(installing)),
             (self.btn_cmd, True),
-            (self.btn_recheck, True),
+            (self.btn_recheck, not testing or n_online > len(testing)),
+            (self.btn_stop_tests, bool(testing)),
             (self.btn_reboot, True),
             (self.btn_shutdown, True),
         ):
@@ -3713,8 +3776,9 @@ class MainWindow(QMainWindow):
         self._send(serials, action)
 
     def do_shred(self):
-        wiping = set(self._wiping(self.selected_serials()))
-        serials = [s for s in self._online_selected() if s not in wiping]  # not twice
+        sel = self.selected_serials()
+        busy = set(self._wiping(sel)) | set(self._installing(sel))  # not twice, not during an installation
+        serials = [s for s in self._online_selected() if s not in busy]
         if not serials:
             return
         targets = []
@@ -3729,6 +3793,17 @@ class MainWindow(QMainWindow):
         dlg = ShredDialog(self, targets, ssd=ssd)
         if dlg.exec() == QDialog.Accepted:
             self._send(serials, "shred", **dlg.params())
+
+    def do_recheck(self):
+        testing = set(self._testing(self.selected_serials()))
+        serials = [s for s in self._online_selected() if s not in testing]  # running already
+        if serials:
+            self._send(serials, "recheck")
+
+    def do_stop_tests(self):
+        serials = self._testing(self.selected_serials())
+        if serials:
+            self._send(serials, "stop_tests")
 
     def do_stop_shred(self):
         serials = self._wiping(self.selected_serials())

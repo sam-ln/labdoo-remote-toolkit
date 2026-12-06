@@ -190,6 +190,16 @@ def check_fragment_fits(fragment):
         )
 
 
+def auto_fragment():
+    """Fragment size for an installation started on the laptop: up to
+    DEFAULT_FRAGMENT, half of the free RAM, in steps of 64 MB."""
+    free = mem_available()
+    if not free:
+        return DEFAULT_FRAGMENT
+    step = 64 * 1024 * 1024
+    return max(MIN_FRAGMENT, min(DEFAULT_FRAGMENT, (free - RAM_RESERVE) // 2 // step * step))
+
+
 class Fragments:
     """One RAM buffer of the fragment size. A thread downloads a fragment
     into it while the installer reads what has arrived."""
@@ -526,7 +536,8 @@ class Installer:
             raise InstallError("the installation needs Linux and root")
         disk = self._target_disk()
         image = self.plan.get("image")
-        if image and source_on_disk(getattr(self.source, "root", None), disk):
+        roots = self.p.get("media_roots") or [getattr(self.source, "root", None)]
+        if image and any(source_on_disk(r, disk) for r in roots):
             raise InstallError("the content comes from the disk the image would be written to; choose another disk")
         self.frags = Fragments(self.fragment)
         if image:

@@ -742,3 +742,48 @@ def test_source_on_target_disk(monkeypatch):
     assert not install.source_on_disk("/media/usb2/content", "/dev/sdb")
     assert not install.source_on_disk("/media/other", "/dev/sdb")
     assert not install.source_on_disk(None, "/dev/sdb")
+
+
+def test_overview_shows_running_and_waiting_downloads(store):
+    store.check_updates()
+    wait_jobs(store)
+    gate = threading.Event()
+    store.jobs.add("blocker", lambda job: gate.wait(10))
+    store.download("list", "EN_1")
+    state = {r["name"]: r["state"] for r in store.overview()[1]}
+    assert state["EN_1"] == "queued"
+    gate.set()
+    t0 = time.time()
+    while store.jobs.busy() and time.time() - t0 < 20:
+        states = {r["state"] for r in store.overview()[1] if r["name"] == "EN_1"}
+        assert states <= {"queued", "downloading", "complete"}
+        time.sleep(0.01)
+    wait_jobs(store)
+    assert {r["name"]: r["state"] for r in store.overview()[1]}["EN_1"] == "complete"
+
+
+def test_install_from_paths_on_two_drives(tmp_path):
+    """Console "install <image folder> <package .txt>": one plan with paths
+    relative to a common folder, also when image and package are on
+    different drives."""
+    from labdoo_rtk.client import config, main
+
+    make_root(str(tmp_path / "a" / "labdoo"))
+    make_root(str(tmp_path / "b" / "content"))
+    client = main.Client.__new__(main.Client)
+    client.cfg = config.load(str(tmp_path / "none.ini"))
+    img = tmp_path / "a" / "labdoo" / "GENERIC_images" / IMAGE
+    lst = tmp_path / "b" / "content" / "wiki-archive" / "content_list" / "EN_1.txt"
+    got = client.scan_paths(str(img), str(lst))
+    root, plan = got["media"], got["plan"]
+    assert root == str(tmp_path)
+    assert plan["image"]["name"] == IMAGE and os.path.isdir(os.path.join(root, plan["image"]["path"]))
+    items = [i for lang in plan["content"]["langs"] for i in lang["items"]]
+    assert items and all(os.path.isfile(os.path.join(root, i["path"])) for i in items)
+    assert plan["content"]["list"] == "EN_1"
+    one = client.scan_paths(str(img), None)  # only the image: its install-disk folder
+    assert one["media"] == str(tmp_path / "a" / "labdoo") and one["plan"]["content"] is None
+    with pytest.raises(ValueError, match="no Clonezilla image"):
+        client.scan_paths(str(tmp_path / "b"), None)
+    with pytest.raises(ValueError, match="not in a wiki-archive/content_list folder"):
+        client.scan_paths(None, str(img / "disk"))

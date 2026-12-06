@@ -271,3 +271,63 @@ def test_marker_filter_and_about_not_squeezed(win):
     box = gui.about_box(w)
     label = box.findChild(QtWidgets.QLabel, "qt_msgbox_informativelabel")
     assert "MIT" in label.text() and label.minimumWidth() > 400
+
+
+def test_stop_tests(win):
+    w = win
+    w.backend.stages["IDLE"] = "stress_test"
+    try:
+        select(w, "IDLE")
+        w._update_buttons()
+        assert w.btn_stop_tests.isVisible() and not w.btn_recheck.isVisible()
+        assert "Stop tests" in menu_texts(w) and "Re-run checks" not in menu_texts(w)
+        w.btn_stop_tests.click()
+        assert w.backend.sent[-1] == ("IDLE", "stop_tests", {})
+        select(w, "IDLE", "WIPING")  # one testing, one not: both buttons, each for one laptop
+        w._update_buttons()
+        assert w.btn_stop_tests.isVisible() and w.btn_recheck.isVisible()
+        w.btn_recheck.click()
+        assert w.backend.sent[-1] == ("WIPING", "recheck", {})
+    finally:
+        w.backend.stages["IDLE"] = "done"
+    w._update_buttons()
+    assert not w.btn_stop_tests.isVisible()
+
+
+def test_auto_test_menu(win, monkeypatch):
+    w = win
+    saved = []
+    monkeypatch.setattr(gui.server_config, "set_value", lambda path, k, v: saved.append((k, v)))
+    w.cfg.auto_test = True
+    w.set_auto_test(False)
+    assert saved == [("auto_test", "no")] and w.cfg.auto_test is False
+
+
+def test_no_wipe_during_installation(win):
+    w = win
+    w.backend.stages["IDLE"] = "installing"
+    try:
+        select(w, "IDLE", "WIPING")  # one installs, one wipes
+        w._update_buttons()
+        assert not w.btn_shred.isEnabled() and not w.btn_install.isEnabled()
+        texts = menu_texts(w)
+        assert "Wipe drives…" not in texts and "Install content…" not in texts
+        assert "Stop wipe" in texts and "Stop installation" in texts
+        n = len(w.backend.sent)
+        w.do_shred()
+        assert len(w.backend.sent) == n
+    finally:
+        w.backend.stages["IDLE"] = "done"
+
+
+def test_tests_seen_next_to_a_wipe(tmp_path):
+    from labdoo_rtk.server.backend import Backend
+
+    db = Database(str(tmp_path / "d.sqlite3"))
+    db.touch("S")
+    be = Backend(type("C", (), {"advertise": False})(), db, lambda *a: None)
+    be._dispatch("S", {"type": "stage", "stage": "shredding", "detail": "sda 1%", "progress": 0.01})
+    be._dispatch("S", {"type": "stage", "stage": "stress_test", "detail": "0/60s"})
+    assert be.stages["S"] == "shredding" and "S" in be.testing
+    be._dispatch("S", {"type": "stage", "stage": "done", "detail": "tests stopped"})
+    assert "S" not in be.testing and be.stages["S"] == "shredding"

@@ -19,8 +19,8 @@ import time
 from .. import __version__
 from ..common import discovery, fmt, protocol
 from ..common import version as versions
-from . import checks, config, install, shred, sound, wifi
-from .collectors import battery, system
+from . import checks, config, control, install, shred, sound, wifi
+from .collectors import battery, storage, system
 from .util import IS_LINUX, clean_env, info_once
 
 log = logging.getLogger("labdoo_rtk.client")
@@ -42,8 +42,17 @@ class Client:
         self.busy = threading.Lock()  # one shred at a time
         self.shred_stop = threading.Event()
         self.install_stop = threading.Event()
+        self.checks_stop = threading.Event()  # "Stop tests" on the server
         self.server = None
         self.server_host = None  # address of the server we are connected to
+        self.server_port = None
+        self.override = None  # (host, port) from the console's "connect"
+        self.wake = None  # asyncio.Event: stop waiting and connect again
+        self.job = None  # "wipe" or "install" while self.busy is held
+        self.stage_eta = None
+        self.local = {}  # id -> emit(event) for commands from the console
+        self.activity = {}  # job -> last stage of it, for the console's status line
+        self._local_n = 0
         self._reported = set()
         self.started = False
         self.registered = False
@@ -54,6 +63,11 @@ class Client:
     def send(self, msg_type, **fields):
         """Thread-safe send. Dropped if not connected; the full state is
         resent on reconnect."""
+        if msg_type in ("cmd_output", "cmd_done") and str(fields.get("id", "")).startswith("local:"):
+            emit = self.local.pop(fields["id"]) if msg_type == "cmd_done" else self.local.get(fields["id"])
+            if emit is not None:
+                emit(dict(fields, type=msg_type))
+            return
         if self.loop is None or self.queue is None:
             return
         data = protocol.encode(msg_type, **fields)
@@ -65,6 +79,10 @@ class Client:
 
     def set_stage(self, stage, detail="", progress=None, quiet=False, eta=None, **extra):
         self.stage = (stage, detail, progress)
+        self.stage_eta = eta
+        kind = JOB_OF_STAGE.get(stage)
+        if kind:
+            self.activity[kind] = {"stage": stage, "detail": detail, "progress": progress, "eta": eta}
         if not quiet:
             log.info("%s", _stage_line(stage, detail), extra={"kind": "stage"})
         # eta: estimated seconds left while wiping or installing
@@ -86,13 +104,15 @@ class Client:
     def start_checks(self, tests=True):
         if self.checks_thread and self.checks_thread.is_alive():
             return False
+        self.checks_stop.clear()
         self.checks_thread = threading.Thread(target=self._run_checks, args=(tests,), daemon=True)
         self.checks_thread.start()
         return True
 
     def _run_checks(self, tests=True):
         try:
-            checks.run_all(self.cfg, self.serial_info, self.wifi_iface, self.set_stage, self.send_report, tests)
+            checks.run_all(self.cfg, self.serial_info, self.wifi_iface, self.set_stage, self.send_report, tests,
+                           stop=self.checks_stop)
         except Exception as exc:
             log.exception("checks failed")
             self.set_stage("done", f"checks aborted: {exc}")
@@ -132,13 +152,17 @@ class Client:
     def handle_command(self, msg):
         action = msg.get("action")
         cid = msg.get("id")
-        log.info("command %s: %s", cid, action)
+        if str(cid).startswith("local:"):
+            log.info("console: %s", action)
+        else:
+            log.info("command %s: %s", cid, action)
         target = {
             "exec": self._cmd_exec,
             "shred": self._cmd_shred,
             "shutdown": lambda m: self._cmd_power(m, reboot=False),
             "reboot": lambda m: self._cmd_power(m, reboot=True),
             "recheck": self._cmd_recheck,
+            "stop_tests": self._cmd_stop_tests,
             "stop_shred": self._cmd_stop_shred,
             "play_sound": self._cmd_play_sound,
             "install_probe": self._cmd_install_probe,
@@ -212,11 +236,14 @@ class Client:
                     log.info("wipe: %s", line)
 
         if not self.busy.acquire(blocking=False):
-            self.send("cmd_done", id=cid, rc=None, error="a shred is already running")
+            self.send("cmd_done", id=cid, rc=None, error=f"a {self.job or 'wipe'} is already running")
             return
+        self.job = "wipe"
         try:
+            only = msg.get("disks")
+            only = [str(d) for d in only] if isinstance(only, list) and only else None
             try:
-                targets = shred.plan(self.cfg.shred_exclude_usb)
+                targets = shred.select(shred.plan(self.cfg.shred_exclude_usb), only)
             except shred.ShredRefused as exc:
                 log.warning("wipe refused: %s", exc)
                 self.send("cmd_done", id=cid, rc=None, error=f"refused: {exc}")
@@ -244,7 +271,7 @@ class Client:
                     "shredding", detail, None if fraction is None else round(fraction, 4), quiet=True, eta=eta
                 )
 
-            results = shred.shred_all(self.cfg.shred_exclude_usb, out, opts, on_progress, self.shred_stop)
+            results = shred.shred_all(self.cfg.shred_exclude_usb, out, opts, on_progress, self.shred_stop, only)
             ok = all(r["ok"] for r in results)
             stopped = self.shred_stop.is_set() and not ok
             self.send_report(
@@ -275,14 +302,17 @@ class Client:
                     shred.power_off()
                 else:
                     out("not shutting down because the wipe did not complete")
+                    log.warning("not shutting down: the wipe did not complete")
         finally:
+            self.job = None
             self.busy.release()
 
     def _cmd_stop_shred(self, msg):
-        if not self.busy.locked():
+        if self.job != "wipe":
             self.send("cmd_done", id=msg["id"], rc=None, error="no wipe running")
             return
         self.shred_stop.set()
+        log.info("stopping the wipe; a running built-in SSD erase finishes first")
         self.send(
             "cmd_output",
             id=msg["id"],
@@ -304,9 +334,12 @@ class Client:
                 log.debug("install: %s", text)
 
         if not self.busy.acquire(blocking=False):
-            self.send("cmd_done", id=cid, rc=None, error="a wipe or installation is already running")
+            self.send("cmd_done", id=cid, rc=None, error=f"a {self.job or 'wipe or installation'} is already running")
             return
+        self.job = "install"
         try:
+            if str(cid).startswith("local:") and not msg.get("fragment"):
+                msg = dict(msg, fragment=install.auto_fragment())
             self.install_stop.clear()
             resume = msg.get("resume") if isinstance(msg.get("resume"), dict) else None
             opts = (resume or {}).get("options") or msg
@@ -370,6 +403,7 @@ class Client:
             self.set_stage("install_done", f"failed: {exc}")
             self.send("cmd_done", id=cid, rc=1, error=str(exc))
         finally:
+            self.job = None
             self.busy.release()
 
     def _send_install_state(self, state):
@@ -377,7 +411,7 @@ class Client:
         self.send("install_state", state=state)
 
     def _cmd_stop_install(self, msg):
-        if not self.busy.locked():
+        if self.job != "install":
             self.send("cmd_done", id=msg["id"], rc=None, error="no installation running")
             return
         self.install_stop.set()
@@ -399,16 +433,173 @@ class Client:
             log.warning("speaker test: %s", err)
         self.send("cmd_done", id=cid, rc=0 if ok else 1, error=err)
 
+    def _cmd_stop_tests(self, msg):
+        if not (self.checks_thread and self.checks_thread.is_alive()):
+            self.send("cmd_done", id=msg["id"], rc=None, error="no tests running")
+            return
+        self.checks_stop.set()
+        self.checks_thread.join(30)  # the stress test ends within 2 s, a drive self-test is aborted
+        self.send("cmd_done", id=msg["id"], rc=0, error=None)
+
     def _cmd_recheck(self, msg):
+        if not self.started:
+            # started on the laptop before any server: the first connection
+            # must not start the checks again
+            self.started = True
+            step("Hardware checks")
         if self.start_checks():
             self.send("cmd_done", id=msg["id"], rc=0, error=None)
         else:
             self.send("cmd_done", id=msg["id"], rc=None, error="checks are already running")
 
+    # ------------------------------------------------------------ console
+
+    def run_local(self, action, params, emit):
+        """A command typed in the console: runs like one from the server,
+        answers go to emit(event) instead."""
+        self._local_n += 1
+        cid = f"local:{self._local_n}"
+        self.local[cid] = emit
+        self.handle_command(dict(params, action=action, id=cid))
+        return cid
+
+    def status(self):
+        stage, detail, progress = self.stage
+        jobs = []
+        if self.checks_thread and self.checks_thread.is_alive():
+            jobs.append("tests")
+        if self.job:
+            jobs.append(self.job)
+        return {
+            "serial": self.serial,
+            "version": __version__,
+            "connected": self.ws is not None,
+            "server": f"{self.server_host}:{self.server_port}" if self.server_host else None,
+            "override": f"{self.override[0]}:{self.override[1]}" if self.override else None,
+            "configured": bool(self.cfg.token),
+            "stage": _stage_line(stage, detail),
+            "progress": progress,
+            "eta": self.stage_eta,
+            "jobs": jobs,
+            "activity": {j: self.activity.get(j) for j in jobs},
+            "tested": bool(self.report.get("checks_done")),
+            "wiped": (self.report.get("shred") or {}).get("ok"),
+            "wifi": self.wifi_iface,
+            "addresses": _addresses(),
+        }
+
+    def drives(self):
+        """Drives for the console's wipe questions."""
+        exclude = self.cfg.shred_exclude_usb
+        try:
+            disks = storage.list_disks(exclude)
+        except Exception as exc:
+            return {"disks": [], "refused": f"drives could not be listed: {exc}"}
+        try:
+            targets = {d["name"] for d in shred.plan(exclude)}
+            refused = None
+        except shred.ShredRefused as exc:
+            targets, refused = set(), str(exc)
+        out = []
+        for d in disks:
+            why = None
+            if d["is_boot_device"]:
+                why = "boot drive"
+            elif d["name"] not in targets:
+                why = "USB drive" if d.get("transport") == "usb" else "not wiped"
+            out.append({k: d.get(k) for k in ("name", "size", "type", "model", "transport")} | {"target": why is None, "why": why})
+        return {"disks": out, "refused": refused}
+
+    def media(self):
+        """Drives on the laptop with Labdoo images or language packages."""
+        return {"media": install.scan_media()}
+
+    def scan_paths(self, image=None, package=None):
+        """Install plan from paths typed in the console: an image folder
+        and/or a language package list (wiki-archive/content_list/xx.txt)."""
+        plan, roots = {"image": None, "content": None}, []
+        if image:
+            image = os.path.realpath(image)
+            if not os.path.isdir(image):
+                raise ValueError(f"no folder {image}")
+            root = os.path.dirname(image)
+            if os.path.basename(root) == install.content.IMAGES_DIR:
+                root = os.path.dirname(root)
+            found = [i for i in install.scan_root(root)["images"]
+                     if os.path.realpath(os.path.join(root, i["path"])) == image]
+            if not found:
+                raise ValueError(f"no Clonezilla image that can be installed in {image}")
+            plan["image"] = found[0]
+            roots.append((root, "image"))
+        if package:
+            package = os.path.realpath(package)
+            if not os.path.isfile(package):
+                raise ValueError(f"no file {package}")
+            lists_dir = os.path.dirname(package)
+            root = os.path.dirname(os.path.dirname(lists_dir))
+            if not lists_dir.endswith(os.path.join(*install.content.LISTS_DIR.split("/"))):
+                raise ValueError(f"{package} is not in a {install.content.LISTS_DIR} folder")
+            name = install.content.list_name(os.path.basename(package))
+            found = [x for x in install.scan_root(root)["lists"] if x["list"] == name]
+            if not found:
+                raise ValueError(f"{os.path.basename(package)} names no content found next to it")
+            x = found[0]
+            plan["content"] = {"list": x["list"], "langs": x["langs"], "missing": x.get("missing") or []}
+            roots.append((root, "content"))
+        if not roots:
+            raise ValueError("nothing to install")
+        common = os.path.commonpath([r for r, _k in roots])
+        for root, kind in roots:
+            if root != common:  # paths in the plan are relative to the common folder
+                prefix = os.path.relpath(root, common)
+                if kind == "image":
+                    plan["image"] = dict(plan["image"], path=f"{prefix}/{plan['image']['path']}")
+                else:
+                    plan["content"]["langs"] = [
+                        dict(lang, items=[dict(i, path=f"{prefix}/{i['path']}") for i in lang["items"]])
+                        for lang in plan["content"]["langs"]]
+        return {"media": common, "plan": plan, "roots": [r for r, _k in roots]}
+
+    def connect_to(self, host, port=None):
+        """Console "connect": use this server from now on; empty or "auto"
+        finds the server again. Called in the event loop."""
+        if not self.cfg.token:
+            raise ValueError(NOT_CONFIGURED_SHORT)
+        host = (host or "").strip()
+        if host in ("", "auto"):
+            self.override = None
+            text = "looking for the server on the network again"
+        else:
+            if any(c.isspace() for c in host) or "/" in host:
+                raise ValueError(f"not an address: {host}")
+            try:
+                port = int(port or self.cfg.port)
+            except (TypeError, ValueError):
+                raise ValueError(f"not a port: {port}") from None
+            if not 0 < port < 65536:
+                raise ValueError(f"not a port: {port}")
+            self.override = (host, port)
+            text = f"connecting to {host}:{port}"
+        log.info("console: %s", text)
+        if self.ws is not None:
+            asyncio.ensure_future(self.ws.close())
+        if self.wake is not None:
+            self.wake.set()
+        return text
+
+    async def _pause(self, seconds):
+        """Wait, or less when the console asks for another server."""
+        try:
+            await asyncio.wait_for(self.wake.wait(), seconds)
+        except asyncio.TimeoutError:
+            pass
+
     # ------------------------------------------------------------ connection
 
     def resolve_server(self):
         """Server addresses to try, best first: [(host, port)]."""
+        if self.override:
+            return [self.override]
         configured = (self.cfg.host, self.cfg.port)
         if self.cfg.discovery:
             info_once(log, "looking for the server on the network (mDNS and broadcast, %g s)", self.cfg.discovery_timeout)
@@ -423,10 +614,17 @@ class Client:
 
         self.loop = asyncio.get_running_loop()
         self.queue = asyncio.Queue()
+        self.wake = asyncio.Event()
         self.started = False
+        if IS_LINUX:
+            self.control, _path = await control.serve(self)
+        if not self.cfg.token:
+            # no server configuration: no token, so no server would accept us
+            await asyncio.Event().wait()
         attempt = 0
         while True:
             attempt += 1
+            self.wake.clear()
             # section headers only once; a retry is a single line
             first = not self.started and attempt == 1
             if IS_LINUX and self.cfg.wifi_ssid:
@@ -448,8 +646,10 @@ class Client:
             # server with a different token) only means: try the next one.
             rejected = 0
             for host, port in candidates:
+                if self.wake.is_set():
+                    break  # the console asked for another server
                 url = f"ws://{host}:{port}/ws"
-                self.server_host = host
+                self.server_host, self.server_port = host, port
                 log.info("connecting to %s (attempt %d)", url, attempt)
                 try:
                     ws = await connect(url, proxy=None, open_timeout=10, ping_interval=10, ping_timeout=20, max_size=2**24)
@@ -475,9 +675,9 @@ class Client:
                     break  # this server accepted us; reconnect to it first next time
             if rejected and rejected == len(candidates):
                 # every server rejected the token: no point in hammering them
-                await asyncio.sleep(max(30, self.cfg.retry_interval))
+                await self._pause(max(30, self.cfg.retry_interval))
             log.debug("retrying in %g s", self.cfg.retry_interval)
-            await asyncio.sleep(self.cfg.retry_interval)
+            await self._pause(self.cfg.retry_interval)
 
     async def _session(self, ws):
         """Register with the server and serve commands until the connection
@@ -569,6 +769,28 @@ def _stage_line(stage, detail):
     return f"{label}: {detail}" if detail else label
 
 
+JOB_OF_STAGE = {"collecting": "tests", "stress_test": "tests", "shredding": "wipe", "installing": "install"}
+NOT_CONFIGURED_SHORT = "this stick is not set up for a server; the client works only on this laptop"
+NOT_CONFIGURED = (
+    "Not set up for a server: this client works only on this laptop.",
+    "To use the server, set up the stick in the server: Prepare USB Boot Device,",
+    "step 2 \"Configure client\".",
+)
+
+
+def _addresses():
+    """{interface: [IPv4]} without loopback."""
+    try:
+        import psutil
+        import socket
+
+        return {name: [a.address for a in entries if a.family == socket.AF_INET]
+                for name, entries in psutil.net_if_addrs().items()
+                if name != "lo" and any(a.family == socket.AF_INET for a in entries)}
+    except Exception:
+        return {}
+
+
 def _known(v):
     return "unknown" if v in (None, "") else v
 
@@ -650,6 +872,8 @@ class LogFormatter(logging.Formatter):
         c = (lambda code, text: f"{code}{text}{_RESET}") if self.color else (lambda code, text: text)
         if kind == "banner":
             return c(_ORANGE, msg)
+        if kind == "notice":
+            return "\n" + c(_YELLOW + _BOLD, msg) + "\n"
         if kind == "heading":
             return "\n" + c(_BOLD + _ORANGE, msg)
         t = c(_DIM, self.formatTime(record, "%H:%M:%S"))
@@ -733,8 +957,15 @@ def main(argv=None):
     ap.add_argument("--report", action="store_true", help="run the checks locally, print JSON and exit")
     ap.add_argument("--no-stress", action="store_true", help="skip the stress test")
     ap.add_argument("--wifi-test", action="store_true", help="only join the configured Wi-Fi, print the result and exit")
+    ap.add_argument("--console", action="store_true",
+                    help="log window with an input line for commands to the running client")
     ap.add_argument("--version", action="version", version=__version__)
     args = ap.parse_args(argv)
+
+    if args.console:
+        from . import console
+
+        return console.main()
 
     setup_logging(args.verbose)
     cfg = config.load(args.config)
@@ -744,14 +975,16 @@ def main(argv=None):
     step(f"Labdoo Remote Toolkit Client {__version__}")
     log.info("config     %s", cfg.source)
     local = args.report or args.wifi_test  # no server involved
-    if not local:
+    if not local and cfg.token:
         log.info("server     %s:%d, discovery %s", cfg.host, cfg.port, "on" if cfg.discovery else "off")
     if not args.report:
         log.info("Wi-Fi      %s", repr(cfg.wifi_ssid) if cfg.wifi_ssid else "not configured")
     if not args.wifi_test:
         log.info("stress     %s", f"{cfg.stress_seconds} s" if cfg.stress_seconds else "off")
     if not cfg.token and not local:
-        log.warning("no token in the config: the server will reject this client")
+        width = max(len(line) for line in NOT_CONFIGURED) + 4
+        box = ["#" * width] + [f"# {line:<{width - 4}} #" for line in NOT_CONFIGURED] + ["#" * width]
+        log.warning("%s", "\n".join(box), extra={"kind": "notice"})
     if IS_LINUX and os.geteuid() != 0:
         log.warning("not running as root: serial number, SMART and shred will not work")
 

@@ -326,3 +326,80 @@ def test_estimate_unknown_link_speed():
     assert rate > 0 and "Mbit" not in text
     rate, _text = estimate.link_rate({"kind": "wifi", "band": "5", "bitrate_mbit": 0})
     assert rate > 0
+
+
+def test_content_manager_shows_downloads(app, store):
+    import threading
+
+    dlg = contentgui.ContentManagerDialog(None, store, Cfg())
+
+    def row(name):
+        for i in range(dlg.tree.topLevelItemCount()):
+            it = dlg.tree.topLevelItem(i)
+            if (it.data(0, gui.Qt.UserRole) or {}).get("name") == name:
+                return it
+
+    gate = threading.Event()
+    store.jobs.add("blocker", lambda job: gate.wait(10))
+    store.download("list", "EN_1")
+    dlg._poll()
+    assert row("EN_1").text(3) == "waiting to download"
+    gate.set()
+    while store.jobs.busy():
+        process()
+    # a running download shows its share in its row
+    job = content.Job("Download EN_1", None, download=True, key=("list", "EN_1"))
+    job.total, job.done = 200, 90
+    store.jobs.current = job
+    dlg.refresh()
+    dlg._poll()
+    assert row("EN_1").text(3) == "downloading 45 %"
+    assert not dlg.btn_download.isEnabled()
+    store.jobs.current = None
+    dlg.close()
+
+
+def test_install_dialog_greys_out_downloads(app, store):
+    import threading
+
+    gate = threading.Event()
+    store.jobs.add("blocker", lambda job: gate.wait(10))
+    store.download("list", "EN_1")
+    store.download("image", IMAGE)
+    try:
+        dlg, _calls = make_dialog(store)
+        for combo, name in ((dlg.image, IMAGE), (dlg.lst, "EN_1")):
+            texts = [combo.itemText(i) for i in range(combo.count())]
+            assert f"{name} - still downloading" in texts and name not in texts
+            i = texts.index(f"{name} - still downloading")
+            assert not combo.model().item(i).isEnabled()
+        assert dlg.image.currentIndex() == 0 and dlg.lst.currentIndex() == 0
+        with pytest.raises(ValueError, match="still downloading"):
+            store.plan(None, "EN_1")
+    finally:
+        gate.set()
+    while store.jobs.busy():
+        process()
+    dlg._downloads_changed()
+    assert dlg.lst.findText("EN_1") > 0 and dlg.image.findText(IMAGE) > 0
+    dlg.close()
+
+
+def test_wifi_detected_by_adapter_type(monkeypatch):
+    from labdoo_rtk.server import estimate
+
+    text = ("Hardware Port: Ethernet\nDevice: en0\nEthernet Address: aa\n\n"
+            "Hardware Port: Wi-Fi\nDevice: en1\nEthernet Address: bb\n")
+    assert estimate.mac_hardware_ports(text) == {"en0": "other", "en1": "wifi"}
+    import psutil
+    from types import SimpleNamespace
+
+    monkeypatch.setattr(psutil, "net_if_addrs", lambda: {"wlan0": [SimpleNamespace(address="127.0.0.1")]})
+    monkeypatch.setattr(psutil, "net_if_stats", lambda: {"wlan0": SimpleNamespace(speed=300)})
+    monkeypatch.setattr(estimate, "is_wifi", lambda iface: True)
+    monkeypatch.setattr(estimate, "wifi_details", lambda iface: {})  # e.g. netsh without location permission
+    link = estimate.server_link("127.0.0.1")
+    assert link["kind"] == "wifi" and link["bitrate_mbit"] == 300.0
+    assert estimate.link_rate(link)[1] == "Wi-Fi (300 Mbit/s)"
+    monkeypatch.setattr(estimate, "is_wifi", lambda iface: None)  # unknown: not called a cable
+    assert estimate.server_link("127.0.0.1")["kind"] is None

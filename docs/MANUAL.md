@@ -35,7 +35,7 @@ Click **Prepare USB Boot Device…** (top right of the main window, or File menu
 1. **Image:** "Download from GitHub" takes the Labtix image that belongs to this server version (about 1.3 GB, downloaded once and kept for the next sticks, also without internet; an interrupted download goes on where it stopped; an older version is removed). "ISO file" uses an image you already have.
 2. **Method:**
    - *Write directly to the stick* — the usual choice. The stick then only holds Labtix.
-   - *Ventoy* — installs [Ventoy](https://www.ventoy.net), a boot menu that can hold several ISO files, and copies Labtix onto it. Ventoy is downloaded once after asking. If the stick already has Ventoy, the image is only added and your other ISOs stay. If it already holds a Labtix RTK image, you choose whether to replace it or keep both.
+   - *Ventoy* — installs [Ventoy](https://www.ventoy.net), a boot menu that can hold several ISO files, and copies Labtix onto it. Ventoy is downloaded once after asking. If the stick already has Ventoy, the image is only added and your other ISOs stay. If it already holds a Labtix RTK image, you choose whether to replace it or keep both. Ventoy starts the copied image after 5 seconds (set in `ventoy/ventoy.json` on the stick; other settings there stay).
 3. **USB stick:** pick the stick. Only USB drives are listed, never your computer's own disks. **Refresh** looks again after plugging one in; **Eject** removes it safely.
 4. Click **Flash…** and confirm. Writing takes a few minutes; a direct write is read back and checked.
 
@@ -77,6 +77,32 @@ You can write a new configuration at any time, for example for another Wi-Fi, wi
 A window on the laptop shows what it is doing: connecting to the Wi-Fi, finding the server, the hardware checks and, later, the wipe with the time left. If something fails, the reason is written there (Wi-Fi not in range, wrong password, Wi-Fi switched off, no driver).
 
 ![Log window on a laptop](laptop.png)
+
+### Commands on the laptop
+
+The window has a status line at the top (server connection, and what runs: "testing: stress test 30/60s", "wiping 50 %, 1 h left", "installing 19 %"), the log in the middle and an input line (`labdoo>`) at the bottom. Commands typed there run on this laptop, also without a server. Tab completes, the line below shows the parameters of the command you type, and missing parameters are asked for. Commands run in the background, so the tests can run during a wipe. A wipe and an installation never run at the same time. Ctrl+C cancels a question, PageUp and PageDown scroll the log.
+
+| Command | What it does |
+|---|---|
+| `help` | lists the commands; `help shred` explains one |
+| `status` | connection to the server, what runs on the laptop, results |
+| `test` | runs all hardware checks and tests |
+| `shred` | wipes drives: `shred [all\|<drive>...] [random\|zeros] [<passes>] [shutdown\|stay-on] [ssd-erase]` |
+| `install` | installs a Labdoo image and language package from a drive plugged into the laptop |
+| `stop` | stops the tests, a wipe or an installation: `stop tests`, `stop shred`, `stop install` |
+| `connect` | uses the server at this address: `connect 192.168.1.10` or `connect 192.168.1.10:47810`; `connect auto` finds it on the network again |
+| `shutdown`, `restart` | switch the laptop off or restart it |
+| `exit` | closes the window; the client keeps running (reopen it with `labdoo-rtk-log` in a terminal) |
+
+Program names open the program: `connman` (network and Wi-Fi), `zzzfm` (files), `terminal`, `gparted`, `gsmartcontrol`, `htop`, `sound`, `browser`, `debuglog` (the full client log). Other programs, such as `lsblk`, run with their output in the log.
+
+`shred` alone asks which drives (Enter = all drives that may be wiped, never the boot stick), random data or zeros, how many passes (Labdoo standard: 3), whether to use an SSD's built-in erase, whether to shut down afterwards, and then for a last confirmation. With everything given, for example `shred sda random 3 stay-on`, it starts at once.
+
+`install` alone looks on the drives plugged into the laptop for Labdoo images and language packages (in the folder layout of Labdoo's install disk, or an image folder anywhere) and lets you choose the drive, the image and the language package, then the disk to install on, the hostname and whether to shut down. You can also name everything: `install /media/USB/GENERIC_images/<image> /media/USB/wiki-archive/content_list/<package>.txt to sda hostname labdoo-00067212 stay-on`. Use `no-image` or `no-package` to install only one of them.
+
+What is started on the laptop shows on the server like anything started there.
+
+**Stick without server configuration:** when step 2 "Configure client" was skipped, the client does not look for a server. The window says so, the status line shows "Local only", and only the commands on the laptop work. To use the server, configure the stick in Prepare USB Boot Device, step 2.
 
 The laptop and the server computer must be in the same network. The laptop finds the server by itself and keeps trying until it does; you can start the laptops before the server. Nothing is written to the laptop's disk or the stick.
 
@@ -136,6 +162,8 @@ Under **Battery** you find the battery's **design voltage** and the **highest vo
 Each test has a check mark, a red X, or a dash when it does not apply. Click a test for its details.
 
 The tests run once when a laptop connects for the first time. When a laptop the list has tested before starts again (for example after the wipe), it only reads its information; **Re-run checks** runs the tests again.
+
+With **Settings → Automatically test untested laptops** off (it is on by default), new laptops only send their information too; **Re-run checks** tests them. **Stop tests** (instead of "Re-run checks" while a selected laptop is testing) ends the running tests, including a drive self-test; the laptop stays untested.
 
 - **Drives:** every internal drive runs its short SMART self-test (1-2 minutes, while the other checks go on), and its SMART values are read. The boot stick is left out. The test fails when SMART or the self-test fails, the drive reports a critical condition or an SSD has used up its rated life. It warns at reallocated, unreadable or uncorrectable sectors, media errors, trouble spinning up, 90 % of an SSD's rated life used, 10 or more errors in the drive's error log, or 50 or more transfer errors (connector or cable). After a wipe the drive is judged again: SMART is read once more, I/O errors during the wipe and unreadable sectors left after it fail the drive, new reallocated sectors and an average speed under 20 MB/s (5 MB/s on eMMC) give a warning.
 - **Battery:** passes only once its charge is seen rising on AC or falling on battery. Until then it shows a yellow **?**; a full battery needs the charger unplugged for a few minutes. It fails when the laptop reports it as defect, below 20 % of its original capacity (Labdoo's limit for replacing it), below 10 Wh capacity, under 30 minutes estimated runtime, or with no charge increase after 5 minutes on AC. Unplugging also gives a measured runtime instead of an estimate.
@@ -226,6 +254,7 @@ Afterwards, the Information tab shows the installed system and language packages
   ![Command log with output](manual/command-log.png)
 
 - **Re-run checks** runs all hardware checks and tests again, for example after plugging in a charger.
+- **Stop tests** ends tests that are running; the laptop stays untested.
 - **Reboot** / **Shut down** restart or switch off the laptops right away, without asking.
 - **Delete record** (or the Del key in the list) removes the laptops from the list (a connected laptop reappears with its next report). The question before it has a **Don't ask again** box; turn it back on in **Settings → Ask before deleting records**.
 - **File → Export…** opens a list of the laptops (the selected ones are preselected, else all). **Export as CSV** saves a table for Excel or LibreOffice; **Export as JSON** saves everything the server knows about them (reports, Labdoo data, markers, notes).

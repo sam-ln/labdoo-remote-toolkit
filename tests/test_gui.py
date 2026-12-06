@@ -873,3 +873,39 @@ def test_export_import_and_help(app, tmp_path, monkeypatch):
     assert seen[-1] == "https://example.org/r"
     assert gui.version_tuple("v0.16.0") > gui.version_tuple("0.9.9")
     w.close()
+
+
+def test_bring_to_front(app):
+    from PySide6.QtWidgets import QWidget
+
+    w = QWidget()
+    w.show()
+    w.showMinimized()
+    gui.bring_to_front(w)  # no error off Windows; restores a minimized window
+    assert not w.isMinimized()
+    w.close()
+
+
+def test_bring_to_front_windows_calls(app, monkeypatch):
+    import ctypes
+    from types import SimpleNamespace
+
+    from PySide6.QtWidgets import QWidget
+
+    calls = []
+    user32 = SimpleNamespace(
+        GetForegroundWindow=lambda: 111,
+        GetWindowThreadProcessId=lambda hwnd, pid: 7,
+        AttachThreadInput=lambda a, b, on: calls.append(("attach", a, b, on)) or 1,
+        BringWindowToTop=lambda hwnd: calls.append(("top", hwnd)),
+        SetForegroundWindow=lambda hwnd: calls.append(("front", hwnd)),
+    )
+    kernel32 = SimpleNamespace(GetCurrentThreadId=lambda: 9)
+    monkeypatch.setattr(ctypes, "windll", SimpleNamespace(user32=user32, kernel32=kernel32), raising=False)
+    monkeypatch.setattr(gui.sys, "platform", "win32")
+    w = QWidget()
+    w.show()
+    gui.bring_to_front(w)
+    hwnd = int(w.winId())
+    assert calls == [("attach", 7, 9, True), ("top", hwnd), ("front", hwnd), ("attach", 7, 9, False)]
+    w.close()

@@ -89,6 +89,9 @@ jobs:
           cache: pip
           cache-dependency-path: pyproject.toml
       - run: pip install "pyinstaller>=6,<7" ".[server]"
+      - name: Network adapters (install estimate)
+        # GetAdaptersAddresses must give the adapters under psutil's names
+        run: python tests/windows/adapters_check.py
       - name: Build
         shell: bash
         run: |

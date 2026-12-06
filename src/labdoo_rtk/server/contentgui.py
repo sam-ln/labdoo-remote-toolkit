@@ -50,6 +50,8 @@ STATE_TEXT = {
     "update": "update available",
     "complete": "downloaded",
     "manual": "added manually",
+    "downloading": "downloading",
+    "queued": "waiting to download",
 }
 RAM_RESERVE = 256 * 1024 * 1024  # as the client keeps free next to a fragment
 MIN_FRAGMENT_MB = 64
@@ -219,6 +221,8 @@ class ContentManagerDialog(QDialog):
                     it.setForeground(3, Qt.darkYellow)
                 elif r["state"] == "complete":
                     it.setForeground(3, Qt.darkGreen)
+                elif r["state"] in ("downloading", "queued"):
+                    it.setForeground(3, Qt.darkBlue)
                 elif r["state"] == "manual":
                     it.setForeground(3, Qt.darkRed if r.get("problem") else Qt.darkCyan)
                 self.tree.addTopLevelItem(it)
@@ -244,7 +248,7 @@ class ContentManagerDialog(QDialog):
     def _selection(self):
         rows = self.selected()
         self.btn_download.setEnabled(any(r["state"] in ("missing", "partial", "update") and r.get("remote") for r in rows))
-        self.btn_delete.setEnabled(any(r["state"] != "missing" for r in rows))
+        self.btn_delete.setEnabled(any(r["state"] not in ("missing", "downloading", "queued") for r in rows))
         self.btn_write.setEnabled(any(r["state"] in ("complete", "update") or r["state"] == "manual" and not r.get("problem") for r in rows))
         texts = []
         for r in rows[:3]:
@@ -274,6 +278,14 @@ class ContentManagerDialog(QDialog):
             if self._busy is not None:
                 self.refresh()
             self._busy = state
+        if job and job.download and job.key:
+            # percentage of the running download in its row
+            pct = f" {int(job.done * 100 / job.total)} %" if job.total > 1 else ""
+            for i in range(self.tree.topLevelItemCount()):
+                it = self.tree.topLevelItem(i)
+                r = it.data(0, Qt.UserRole)
+                if r and (r["kind"], r["name"]) == job.key and r["state"] == "downloading":
+                    it.setText(3, _(STATE_TEXT["downloading"]) + pct)
 
     # -- actions
 
@@ -284,7 +296,7 @@ class ContentManagerDialog(QDialog):
         self._poll()
 
     def delete(self):
-        rows = [r for r in self.selected() if r["state"] != "missing"]
+        rows = [r for r in self.selected() if r["state"] not in ("missing", "downloading", "queued")]
         if not rows:
             return
         answer = QMessageBox.question(
@@ -509,10 +521,19 @@ class InstallDialog(QDialog):
 
         self.async_ = _Async()
         self.async_.done.connect(self._async_done)
+        self._active = {}
         self._source_changed(False)
         for t in targets:
             self._ask(t["serial"], False)
             self._link(t.get("ip"))
+        # a download that finishes makes its image or package selectable
+        self.downloads_timer = QTimer(self)
+        self.downloads_timer.timeout.connect(self._downloads_changed)
+        self.downloads_timer.start(1500)
+
+    def _downloads_changed(self):
+        if not self.src_drive.isChecked() and self.store.jobs.activity() != self._active:
+            self._fill_content()
 
     # -- data from the laptops
 
@@ -626,20 +647,33 @@ class InstallDialog(QDialog):
                 self.lst.addItem(x["list"], {"content": {"list": x["list"], "langs": x["langs"], "missing": x.get("missing") or []},
                                              "description": content.list_description(parsed), "name": x["list"]})
         else:
+            active = self._active = self.store.jobs.activity()
             for img in sorted(self.store.local_images(), key=lambda i: (i["manual"], i["name"])):
+                if ("image", img["name"]) in active:
+                    continue  # listed below as still downloading
                 label = _("{name} (added manually)", name=img["name"]) if img["manual"] else img["name"]
                 self.image.addItem(label, {"name": img["name"], "description": content.image_description(img["name"]),
                                            "boot": img["plan"].get("boot"), "manual": img["manual"]})
             for x in sorted(self.store.local_lists(), key=lambda x: (x["manual"], x["name"])):
+                if ("list", x["name"]) in active:
+                    continue
                 label = _("{name} (added manually)", name=x["name"]) if x["manual"] else x["name"]
                 self.lst.addItem(label, {"name": x["name"], "description": content.list_description(x["parsed"]),
                                              "missing": x["missing"]})
+            # downloads that are running or waiting: shown, but cannot be chosen
+            for (kind, name) in sorted(active):
+                combo = self.image if kind == "image" else self.lst
+                combo.addItem(_("{name} - still downloading", name=name), None)
+                item = combo.model().item(combo.count() - 1)
+                item.setEnabled(False)
+                item.setToolTip(_("Can be chosen once the download is finished."))
         for combo, keep in ((self.image, keep_img), (self.lst, keep_lst)):
             for i in range(combo.count()):
                 if keep and (combo.itemData(i) or {}).get("name") == keep.get("name"):
                     combo.setCurrentIndex(i)
-        if (self.image.currentIndex() <= 0 and self.image.count() > 1 and not any(t.get("installed") for t in self.targets)
-                and not (self.image.itemData(1) or {}).get("manual")):
+        first = self.image.itemData(1) if self.image.count() > 1 else None
+        if (self.image.currentIndex() <= 0 and first and not any(t.get("installed") for t in self.targets)
+                and not first.get("manual")):
             self.image.setCurrentIndex(1)
         self.image.blockSignals(False)
         self.lst.blockSignals(False)
