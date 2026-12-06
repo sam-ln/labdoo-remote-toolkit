@@ -3759,7 +3759,20 @@ class MainWindow(QMainWindow):
             if info.get("last"):
                 self._content_timer.stop()
                 self.content_label.hide()
-                self._notify(_("Educational content"), text)
+                self._downloads_done(info.get("downloads") or [])
+
+    def _downloads_done(self, downloads):
+        """One notification when all started downloads are done (none for
+        list updates, deletes or stopped downloads)."""
+        if not downloads or any(d.get("error") == _("Stopped") for d in downloads):
+            return
+        failed = [d for d in downloads if d.get("error")]
+        if not failed:
+            text = _("All downloads are finished.")
+        else:
+            text = _("{n} of {total} downloads failed:", n=len(failed), total=len(downloads)) + "\n" + "\n".join(
+                _("{title}: {error}", title=d["title"], error=d["error"]) for d in failed)
+        self._notify(_("Educational content"), text)
 
     def _show_content_job(self):
         job = self.store.jobs.current

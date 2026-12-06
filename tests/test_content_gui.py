@@ -241,9 +241,39 @@ def test_resume_from_the_context_menu(win):
     assert params["resume"]["id"] == "x" and params["fragment"] == 128 * 1024 * 1024 and params["port"] == 47812
 
 
-def test_content_events_show_progress_and_notify(win):
+def test_content_events_show_progress_and_notify(win, monkeypatch):
     w = win
+    notes = []
+    monkeypatch.setattr(w, "_notify", lambda title, text: notes.append(text))
     w.on_event("content_queued", "", {"title": "Download EN_1"})
-    w.on_event("content_finished", "", {"title": "Download EN_1", "error": None, "last": True})
+    w.on_event("content_finished", "", {"title": "Download EN_1", "error": None, "last": True,
+                                        "downloads": [{"title": "Download EN_1", "error": None}]})
     assert "Finished: Download EN_1" in w.statusBar().currentMessage()
     assert not w.content_label.isVisible()
+    assert notes == ["All downloads are finished."]
+    # a list update alone: no notification
+    w.on_event("content_finished", "", {"title": "Check for updates", "error": None, "last": True, "downloads": []})
+    # stopped: none either
+    w.on_event("content_finished", "", {"title": "Download X", "error": "Stopped", "last": True,
+                                        "downloads": [{"title": "Download X", "error": "Stopped"}]})
+    assert len(notes) == 1
+    w.on_event("content_finished", "", {"title": "Download X", "error": "404", "last": True,
+                                        "downloads": [{"title": "Download EN_1", "error": None}, {"title": "Download X", "error": "404"}]})
+    assert notes[-1].startswith("1 of 2 downloads failed")
+
+
+def test_jobs_report_downloads_on_the_last_job():
+    events = []
+    jobs = content.Jobs(lambda kind, info: events.append((kind, info)))
+    gate = __import__("threading").Event()
+    jobs.add("Check for updates", lambda job: gate.wait(5))
+    jobs.add("Download A", lambda job: None, download=True)
+    jobs.add("Download B", lambda job: (_ for _ in ()).throw(RuntimeError("bad")), download=True)
+    gate.set()
+    t0 = time.time()
+    while jobs.busy() or len([e for e in events if e[0] == "finished"]) < 3:
+        assert time.time() - t0 < 5
+        time.sleep(0.01)
+    done = [info for kind, info in events if kind == "finished"]
+    assert [d["downloads"] for d in done[:2]] == [[], []]
+    assert done[2]["last"] and done[2]["downloads"] == [{"title": "Download A", "error": None}, {"title": "Download B", "error": "bad"}]

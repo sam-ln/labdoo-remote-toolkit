@@ -731,6 +731,8 @@ DE = {
     "Estimate": "Schätzung",
     "Finished": "Fertig",
     "Finished: {title}": "Fertig: {title}",
+    "All downloads are finished.": "Alle Downloads sind fertig.",
+    "{n} of {total} downloads failed:": "{n} von {total} Downloads sind fehlgeschlagen:",
     "Folder for the educational content": "Ordner für die Lerninhalte",
     "Fragment size:": "Fragmentgröße:",
     "Fragment {n} of {total} - {left} to go": "Fragment {n} von {total} - noch {left}",

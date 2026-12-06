@@ -500,7 +500,7 @@ class Store:
 
     def download(self, kind, name):
         title = _("Download {name}", name=name)
-        self.jobs.add(title, lambda job: self._download(job, kind, name))
+        self.jobs.add(title, lambda job: self._download(job, kind, name), download=True)
 
     def _download(self, job, kind, name):
         if self.catalog is None:
@@ -803,9 +803,10 @@ def human(n):
 
 
 class Job:
-    def __init__(self, title, fn):
+    def __init__(self, title, fn, download=False):
         self.title = title
         self.fn = fn
+        self.download = download
         self.stop = threading.Event()
         self.done = 0
         self.total = 0
@@ -844,9 +845,10 @@ class Jobs:
         self.current = None
         self.lock = threading.Lock()
         self.thread = None
+        self.downloads = []  # finished downloads since the jobs were last idle
 
-    def add(self, title, fn):
-        job = Job(title, fn)
+    def add(self, title, fn, download=False):
+        job = Job(title, fn, download)
         with self.lock:
             self.queue.append(job)
             if self.thread is None or not self.thread.is_alive():
@@ -887,7 +889,13 @@ class Jobs:
             with self.lock:
                 self.current = None
                 last = not self.queue
-            self.notify("finished", {"title": job.title, "error": job.error, "last": last})
+                if job.download:
+                    self.downloads.append({"title": job.title, "error": job.error})
+                downloads = self.downloads if last else []
+                if last:
+                    self.downloads = []
+            # downloads: all downloads started since the last idle time, on the last job only
+            self.notify("finished", {"title": job.title, "error": job.error, "last": last, "downloads": downloads})
 
 
 # ---------------------------------------------------------------- web server for the laptops
