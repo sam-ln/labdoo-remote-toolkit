@@ -33,12 +33,13 @@ def link_rate(link):
     link = link or {}
     kind = link.get("kind")
     if kind == "ethernet":
-        mbit = link.get("speed_mbit") or 1000
-        return mbit * 0.94 / 8 * MB, _("cable {speed} Mbit/s", speed=mbit) if link.get("speed_mbit") else _("cable")
+        known = isinstance(link.get("speed_mbit"), (int, float)) and link["speed_mbit"] > 0  # -1: unknown
+        mbit = link["speed_mbit"] if known else 1000
+        return mbit * 0.94 / 8 * MB, _("cable {speed} Mbit/s", speed=mbit) if known else _("cable")
     if kind == "wifi":
         band = link.get("band")
         label = _("Wi-Fi {band} GHz", band=band) if band else _("Wi-Fi")
-        if link.get("bitrate_mbit"):
+        if isinstance(link.get("bitrate_mbit"), (int, float)) and link["bitrate_mbit"] > 0:
             return link["bitrate_mbit"] * 0.5 / 8 * MB, f"{label} ({link['bitrate_mbit']:g} Mbit/s)"
         return WIFI_BAND_RATE.get(band, 3 * MB), label
     return None, _("unknown")
@@ -116,7 +117,7 @@ def estimate(plan, disk, report, source, server_link=None, client_link=None, med
     slowest = max((t_src, src_name), (t_disk, _("the laptop's disk")), (t_cpu, _("the laptop's processor")))
     lines.append(
         _("Transfer {size} at about {rate} MB/s; {what} sets the pace.", size=human(compressed + content_bytes),
-          rate=f"{(compressed + content_bytes) / max(t_src, t_disk, t_cpu) / MB:.1f}", what=slowest[1])
+          rate=f"{(compressed + content_bytes) / max(t_src, t_disk, t_cpu, 1e-9) / MB:.1f}", what=slowest[1])
     )
     if source == "drive" and t_disk > t_src:
         lines.append(_("The laptop's disk is slower than the drive."))

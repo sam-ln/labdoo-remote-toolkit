@@ -317,3 +317,12 @@ def test_needs_new_client():
     assert needs_new_client({**gpt, "parts": [{"fs": "dd"}, {"fs": "ext4"}]})
     assert needs_new_client({**gpt, "boot": {"table": "dos"}})
     assert needs_new_client({**gpt, "meta": ["swappt-sda5.info"]})
+
+
+def test_estimate_unknown_link_speed():
+    from labdoo_rtk.server import estimate
+
+    rate, text = estimate.link_rate({"kind": "ethernet", "speed_mbit": -1})
+    assert rate > 0 and "Mbit" not in text
+    rate, _text = estimate.link_rate({"kind": "wifi", "band": "5", "bitrate_mbit": 0})
+    assert rate > 0
