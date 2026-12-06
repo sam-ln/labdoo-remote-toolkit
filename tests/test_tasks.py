@@ -1032,7 +1032,7 @@ def test_real_server_and_client(tmp_path, monkeypatch):
         wait(lambda: kinds()[0] == ("wipe", "paused"), "the paused wipe")
         assert client.jobs.kinds() == [] and kinds()[1] == ("install", "queued")  # the paused wipe holds the list
         be.tasks.resume(wipe["id"])
-        wait(lambda: client.jobs.kinds() == ["wipe"], "the resumed wipe")
+        wait(lambda: len(resumed) == 2, "the resumed wipe")
         assert resumed[-1]["disks"]["sda"]["offset"] == 1 << 20
         gates["wipe"].set()
         wait(lambda: client.jobs.kinds() == ["install"], "the installation")

@@ -4787,6 +4787,11 @@ class MainWindow(QMainWindow):
 
     def closeEvent(self, event):
         self.detail.save_notes()
+        if self.monitor is not None:
+            # a window of its own: closed and freed with the main window
+            self.monitor.close()
+            self.monitor.deleteLater()
+            self.monitor = None
         super().closeEvent(event)
 
     def do_delete(self):
