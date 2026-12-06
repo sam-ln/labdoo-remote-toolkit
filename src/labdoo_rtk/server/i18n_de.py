@@ -819,6 +819,8 @@ DE = {
     "{name}: cannot write to the content folder ({error})": "{name}: Kann nicht in den Inhaltsordner schreiben ({error})",
     "Could not write {path}": "Konnte {path} nicht schreiben",
     "Could not start printing.": "Drucken konnte nicht gestartet werden.",
+    "The database {path} is in use by another program. Is the server already running?": "Die Datenbank {path} wird von einem anderen Programm benutzt. Läuft der Server schon?",
+    "The database {path} cannot be opened ({error}). Keep it under another name and start with an empty list?": "Die Datenbank {path} kann nicht geöffnet werden ({error}). Unter anderem Namen aufbewahren und mit einer leeren Liste starten?",
     "Started in legacy BIOS mode; the image needs UEFI. Switch the BIOS to UEFI and start the stick again.": "Im Legacy-BIOS-Modus gestartet; das Image braucht UEFI. Im BIOS auf UEFI umstellen und den Stick neu starten.",
     "Starting": "Startet",
     "Stop": "Stopp",

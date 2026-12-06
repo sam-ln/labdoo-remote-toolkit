@@ -3,10 +3,13 @@
 import argparse
 import logging
 import os
+import sqlite3
 import sys
+import time
 
 from .. import __version__
 from . import config, i18n
+from .i18n import _
 from .backend import Backend
 from .db import Database
 
@@ -43,6 +46,46 @@ def set_accent(app):
         if hasattr(QPalette, "Accent"):  # Qt 6.6+
             pal.setColor(group, QPalette.Accent, orange)
     app.setPalette(pal)
+
+
+
+def set_aside(path):
+    """Rename a damaged database (and its WAL files) so a new one can start."""
+    stamp = time.strftime("%Y%m%d-%H%M%S")
+    for ext in ("", "-wal", "-shm"):
+        if os.path.exists(path + ext):
+            os.replace(path + ext, f"{path}.damaged-{stamp}{ext}")
+    return f"{path}.damaged-{stamp}"
+
+
+def open_database(path):
+    """The database, or None when it cannot be used (message shown)."""
+    from PySide6.QtWidgets import QMessageBox
+
+    title = "Labdoo Remote Toolkit Server"
+    try:
+        return Database(path)
+    except sqlite3.OperationalError as exc:
+        if "locked" in str(exc):
+            QMessageBox.critical(None, title, _("The database {path} is in use by another program. Is the server already running?", path=path))
+            return None
+        error = exc
+    except sqlite3.DatabaseError as exc:
+        error = exc
+    logging.error("cannot open %s: %s", path, error)
+    answer = QMessageBox.question(
+        None, title,
+        _("The database {path} cannot be opened ({error}). Keep it under another name and start with an empty list?",
+          path=path, error=error))
+    if answer != QMessageBox.Yes:
+        return None
+    try:
+        kept = set_aside(path)
+        logging.warning("damaged database kept as %s", kept)
+        return Database(path)
+    except (OSError, sqlite3.DatabaseError) as exc:
+        QMessageBox.critical(None, title, str(exc))
+        return None
 
 
 def main(argv=None):
@@ -85,7 +128,9 @@ def main(argv=None):
     except Exception:
         logging.exception("could not load the icon")
 
-    db = Database(cfg.db_path)
+    db = open_database(cfg.db_path)
+    if db is None:
+        return 1
     try:
         from . import firefox
 

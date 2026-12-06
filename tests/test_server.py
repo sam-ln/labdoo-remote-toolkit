@@ -344,3 +344,19 @@ def test_tested_before_and_kept_results(tmp_path):
     db.update_report("S1", {"stress": {"passed": True}, "wifi": {"working": True}, "checks_done": "x"})
     r = db.update_report("S1", {"cpu": {"cores": 4}}, replace=True)
     assert r["stress"] == {"passed": True} and r["wifi"] and r["checks_done"] == "x"
+
+
+def test_damaged_database_is_set_aside(tmp_path, monkeypatch):
+    from PySide6.QtWidgets import QApplication, QMessageBox
+
+    from labdoo_rtk.server import main
+
+    QApplication.instance() or QApplication([])
+    path = tmp_path / "labdoo.sqlite3"
+    path.write_bytes(b"this is not a database" * 100)
+    monkeypatch.setattr(QMessageBox, "question", lambda *a, **k: QMessageBox.No)
+    assert main.open_database(str(path)) is None and path.exists()
+    monkeypatch.setattr(QMessageBox, "question", lambda *a, **k: QMessageBox.Yes)
+    db = main.open_database(str(path))
+    assert db is not None and db.all() == []
+    assert [p.name for p in tmp_path.glob("labdoo.sqlite3.damaged-*")]
