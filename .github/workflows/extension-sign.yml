@@ -1,0 +1,70 @@
+# Adds the signed Firefox extension to releases that went out while Mozilla
+# had not approved it yet (build.yml writes an "extension-pending" notice into
+# those releases), and removes the notice. Every 30 minutes, or by hand for one
+# release (also to replace an unsigned XPI in an older release).
+name: extension-sign
+
+on:
+  schedule:
+    - cron: "17,47 * * * *"
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Release tag (e.g. v0.18.0); empty: all releases waiting for approval"
+        required: false
+
+permissions:
+  contents: write
+
+concurrency:
+  group: extension-sign
+
+jobs:
+  sign:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      GH_TOKEN: ${{ github.token }}
+      AMO_JWT_ISSUER: ${{ secrets.AMO_JWT_ISSUER }}
+      AMO_JWT_SECRET: ${{ secrets.AMO_JWT_SECRET }}
+      REPO: ${{ github.repository }}
+      TAG: ${{ inputs.tag }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Add approved extensions
+        run: |
+          if [ -n "$TAG" ]; then
+            TAGS="$TAG"
+          else
+            TAGS=$(gh api "repos/$REPO/releases?per_page=30" \
+              --jq '.[] | select(.body // "" | contains("<!-- extension-pending -->")) | .tag_name')
+          fi
+          [ -n "$TAGS" ] || { echo "no release waiting for the extension"; exit 0; }
+          for tag in $TAGS; do
+            VERSION="${tag#v}"
+            echo "== $tag"
+            set +e
+            python3 ci/amo_fetch.py "$VERSION" signed.xpi 0
+            rc=$?
+            set -e
+            if [ "$rc" = 1 ]; then
+              echo "::error title=Extension $VERSION::Mozilla rejected this version or it is not on AMO"
+              continue
+            fi
+            [ "$rc" = 0 ] || continue  # still waiting
+            unzip -l signed.xpi > list.txt
+            grep -q "META-INF/mozilla.rsa" list.txt || { echo "::error::$VERSION: AMO file is not signed"; continue; }
+            NAME="labdoo-rtk-firefox-$VERSION.xpi"
+            mv signed.xpi "$NAME"
+            gh release upload "$tag" "$NAME" --clobber --repo "$REPO"
+            gh api "repos/$REPO/releases/tags/$tag" --jq '.body // ""' > body.md
+            # drop the notice (with the blank line before it)
+            python3 - <<'PY'
+          import re
+          s = open("body.md").read()
+          s = re.sub(r"\n*<!-- extension-pending -->.*?<!-- /extension-pending -->\n?", "\n", s, flags=re.S)
+          open("body.md", "w").write(s.strip() + "\n")
+          PY
+            gh release edit "$tag" --notes-file body.md --repo "$REPO"
+            echo "$tag: signed extension added"
+          done

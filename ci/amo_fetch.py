@@ -5,9 +5,10 @@ network error, or the version was already uploaded by an earlier attempt).
 
     python ci/amo_fetch.py VERSION OUT.xpi DEADLINE
 
-DEADLINE is a Unix time; the script waits until then. The API key and secret
-come from AMO_JWT_ISSUER / AMO_JWT_SECRET. Exits 0 with the signed file,
-1 if it was not signed in time or was rejected.
+DEADLINE is a Unix time; the script waits until then (a DEADLINE in the past
+checks once). The API key and secret come from AMO_JWT_ISSUER / AMO_JWT_SECRET.
+Exit codes: 0 signed file saved, 1 rejected or not on AMO, 2 still waiting for
+Mozilla's approval (or AMO not reachable) at the deadline.
 """
 
 import base64
@@ -49,12 +50,14 @@ def main():
     version, out, deadline = sys.argv[1], sys.argv[2], float(sys.argv[3])
     url = f"{API}{ADDON}/versions/{version if '.' in version else 'v' + version}/"
     started = time.time()
+    waiting = False  # AMO knows the version and has not decided yet
     while True:
         try:
             info = json.loads(get(url))
             file = info.get("file") or {}
             status = file.get("status")
             print(f"version {version}: file status {status}", flush=True)
+            waiting = True
             if status == "public" and file.get("url"):
                 data = get(file["url"])
                 algo, _, digest = (file.get("hash") or "").partition(":")
@@ -71,14 +74,14 @@ def main():
         except urllib.error.HTTPError as e:
             print(f"AMO answered {e.code} {e.reason}", flush=True)
             # 404: the version was never uploaded; nothing to wait for
-            if e.code == 404 and time.time() - started > 900:
+            if e.code == 404 and (time.time() - started > 900 or time.time() + 60 > deadline):
                 print("this version is not on AMO")
                 return 1
         except (OSError, ValueError) as e:
             print(f"AMO not reachable: {e}", flush=True)
         if time.time() + 60 > deadline:
-            print("not signed in time")
-            return 1
+            print("still waiting for Mozilla's approval" if waiting else "AMO did not answer")
+            return 2  # maybe later: checked again by extension-sign.yml
         time.sleep(60)
 
 
