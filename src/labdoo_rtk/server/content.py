@@ -14,6 +14,7 @@ background thread (Jobs). The ContentServer gives the files to the
 laptops while installing: HTTP, with ranges, only with the server token.
 """
 
+import errno
 import hashlib
 import http.server
 import json
@@ -267,6 +268,9 @@ class Store:
         self.catalog = None
         self._parts_cache = {}
         self.jobs = Jobs(self._job_event)
+        # a folder the user chose: never created again when it is gone
+        # (a drive that is not connected), else files land on another drive
+        self.must_exist = False
         self.load()
 
     # -- persistence
@@ -289,7 +293,17 @@ class Store:
         except (OSError, ValueError):
             return None
 
+    def missing(self):
+        """True when the chosen content folder is not there (drive not connected)."""
+        return self.must_exist and not os.path.isdir(self.root)
+
+    def _check_root(self):
+        if self.missing():
+            raise RuntimeError(_("The content folder {path} was not found. Connect its drive or choose another folder.",
+                                 path=self.root))
+
     def _write_json(self, name, data):
+        self._check_root()
         path = self.meta_path(name)
         os.makedirs(os.path.dirname(path), exist_ok=True)
         with open(path + ".tmp", "w", encoding="utf-8") as f:
@@ -636,6 +650,7 @@ class Store:
     def _fetch(self, job, rel, approx):
         """Download one file, going on from a .part file if there is one."""
         dest = self.path(rel)
+        self._check_root()
         os.makedirs(os.path.dirname(dest), exist_ok=True)
         part = dest + ".part"
         failures = 0
@@ -666,6 +681,10 @@ class Store:
                 if failures > 5 or exc.code == 404:
                     raise RuntimeError(f"{rel}: {exc}") from None
             except (OSError, ValueError) as exc:
+                if isinstance(exc, OSError) and exc.errno in (errno.ENOSPC, errno.EDQUOT, errno.EROFS, errno.EACCES):
+                    # retrying does not help: the folder is full or not writable
+                    raise RuntimeError(_("{name}: cannot write to the content folder ({error})",
+                                         name=rel.rsplit("/", 1)[-1], error=exc.strerror or exc)) from None
                 failures += 1
                 if failures > 5:
                     raise RuntimeError(f"{rel}: {exc}") from None
@@ -752,8 +771,9 @@ class Store:
             if row["state"] == "update":
                 self.download(row["kind"], row["name"])
 
-    def relocate(self, new_root, mode):
-        """Use another content folder; mode "move", "copy" or "none"."""
+    def relocate(self, new_root, mode, on_done=None):
+        """Use another content folder; mode "move", "copy" or "none".
+        on_done(new_root) runs once the folder is in use (not after an error)."""
         old = self.root
 
         def run(job):
@@ -784,6 +804,8 @@ class Store:
             with self.lock:
                 self.root = new_root
                 self.load()
+            if on_done:
+                on_done(new_root)
 
         self.jobs.add(_("Move the content folder") if mode == "move" else _("Copy the content folder") if mode == "copy" else _("Change the content folder"), run)
 
@@ -1028,7 +1050,15 @@ class ContentServer:
                 path = server.resolve(urllib.parse.unquote(urllib.parse.urlsplit(self.path).path))
                 if path is None:
                     return self._fail(404)
-                size = os.path.getsize(path)
+                try:
+                    f = open(path, "rb")  # noqa: SIM115 - closed below
+                    size = os.fstat(f.fileno()).st_size
+                except OSError:  # deleted, moved or the drive is gone
+                    return self._fail(404)
+                with f:
+                    self._send(f, size, head)
+
+            def _send(self, f, size, head):
                 start, end = 0, size
                 rng = self.headers.get("Range")
                 if rng:
@@ -1048,11 +1078,10 @@ class ContentServer:
                 self.end_headers()
                 if head:
                     return
-                with open(path, "rb") as f:
-                    try:
-                        self.connection.sendfile(f, start, end - start)
-                    except (ConnectionError, OSError) as exc:
-                        log.debug("content transfer ended: %s", exc)
+                try:
+                    self.connection.sendfile(f, start, end - start)
+                except (ConnectionError, OSError) as exc:
+                    log.debug("content transfer ended: %s", exc)
 
         class Server(socketserver.ThreadingMixIn, http.server.HTTPServer):
             daemon_threads = True

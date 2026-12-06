@@ -284,10 +284,17 @@ def test_relocate_and_write_to_drive(store, tmp_path, monkeypatch):
     store.check_updates()
     store.download("list", "EN_1")
     wait_jobs(store)
-    new = str(tmp_path / "moved")
-    store.relocate(new, "move")
+    old = store.root
+    blocked = tmp_path / "blocked"
+    blocked.write_text("a file, not a folder")
+    used = []
+    store.relocate(str(blocked / "x"), "copy", used.append)
     wait_jobs(store)
-    assert store.root == new
+    assert store.root == old and not used  # a failed copy keeps the old folder
+    new = str(tmp_path / "moved")
+    store.relocate(new, "move", used.append)
+    wait_jobs(store)
+    assert store.root == new and used == [new]
     assert store.overview()[1][0]["state"] == "complete"
     assert not os.path.exists(str(tmp_path / "content"))
 
@@ -362,6 +369,17 @@ def test_http_source_refuses_wrong_token(served):
     src = install.HttpSource(f"http://127.0.0.1:{port}/", "bad", threading.Event())
     with pytest.raises(install.InstallError, match="403"):
         list(src.chunks("wiki-archive/content_list/EN_1.txt", 0, 10))
+
+
+def test_sources_notice_a_shorter_file(served, tmp_path):
+    data, port = served
+    rel = "wiki-archive/content_list/EN_1.txt"
+    size = len(data["files"][rel])
+    stop = threading.Event()
+    with pytest.raises(install.InstallError, match="changed"):
+        list(install.HttpSource(f"http://127.0.0.1:{port}/", "tok", stop).chunks(rel, size + 5, size + 10))
+    with pytest.raises(install.InstallError, match="shorter"):
+        list(install.DirSource(str(tmp_path / "root"), stop).chunks(rel, 0, size + 10))
 
 
 def test_fragment_must_fit_in_ram(monkeypatch):
@@ -658,3 +676,69 @@ def _mk(root):
     d = os.path.join(root, "wiki-archive", "kiwix", "wikis", "EN")
     os.makedirs(d, exist_ok=True)
     return os.path.join(d, "my_kiwix_2026-12.zim")
+
+
+def test_homepages_replace_and_add(tmp_path):
+    from types import SimpleNamespace
+
+    from labdoo_rtk.client import install
+
+    a = tmp_path / "home/labdoo/.mozilla/firefox-esr/x.default-esr"
+    b = tmp_path / "home/student/.mozilla/firefox-esr/y.default-esr"
+    a.mkdir(parents=True)
+    b.mkdir(parents=True)
+    (a / "prefs.js").write_text('user_pref("a", 1);\nuser_pref("browser.startup.homepage", "about:blank");\n')
+    (b / "prefs.js").write_text('user_pref("a", 1);')
+    fake = SimpleNamespace(out=lambda *_: None)
+    install.Installer._homepages(fake, str(tmp_path), 'file:///a|file:///b"c')
+    want = 'user_pref("browser.startup.homepage", "file:///a|file:///b\\"c");'
+    for d in (a, b):
+        text = (d / "prefs.js").read_text()
+        assert text.count("browser.startup.homepage") == 1 and want in text
+        assert 'user_pref("a", 1);' in text
+
+
+def test_resume_finds_renamed_disk(monkeypatch):
+    import threading
+
+    from labdoo_rtk.client import install
+    from labdoo_rtk.client.collectors import storage
+
+    disk = {"name": "sdb", "path": "/dev/sdb", "serial": "W1", "size_bytes": 500, "is_boot_device": False}
+    stick = {"name": "sda", "path": "/dev/sda", "serial": "U1", "size_bytes": 16, "is_boot_device": True}
+    monkeypatch.setattr(storage, "list_disks", lambda _smart: [stick, disk])
+    state = {"plan": {"image": None, "content": None}, "done": [], "options": {},
+             "disk": {"name": "sda", "path": "/dev/sda", "serial": "W1", "size_bytes": 500}}
+    states, lines = [], []
+    inst = install.Installer({"resume": state}, None, states.append, None, lines.append, threading.Event())
+    assert inst._target_disk() == "/dev/sdb"
+    assert inst.state["disk"]["name"] == "sdb" and states
+    disk["serial"] = "OTHER"
+    with pytest.raises(install.InstallError, match="not the one"):
+        inst._target_disk()
+
+
+def test_missing_chosen_folder_is_not_created(store):
+    store.must_exist = True  # a folder the user chose, its drive not connected
+    assert store.missing()
+    store.check_updates()
+    wait_jobs(store)
+    errors = [i["error"] for k, i in store.events if k == "finished" and i["error"]]
+    assert errors and "not found" in errors[0]
+    assert not os.path.exists(store.root)
+    store.must_exist = False
+    store.check_updates()
+    wait_jobs(store)
+    assert os.path.isdir(store.root)
+
+
+def test_source_on_target_disk(monkeypatch):
+    from labdoo_rtk.client import install
+
+    monkeypatch.setattr(install, "lsblk", lambda dev=None: [
+        {"path": "/dev/sdb", "children": [{"path": "/dev/sdb1"}]}])
+    monkeypatch.setattr(install, "mounts", lambda: {"/dev/sdb1": ["/media/usb"], "/dev/sda1": ["/media/other"]})
+    assert install.source_on_disk("/media/usb/content", "/dev/sdb")
+    assert not install.source_on_disk("/media/usb2/content", "/dev/sdb")
+    assert not install.source_on_disk("/media/other", "/dev/sdb")
+    assert not install.source_on_disk(None, "/dev/sdb")

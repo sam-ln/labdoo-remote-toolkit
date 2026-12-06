@@ -38,6 +38,7 @@ checkpoint goes to the server, which keeps it; "Resume" sends it back.
 """
 
 import hashlib
+import json
 import logging
 import os
 import re
@@ -123,6 +124,8 @@ class HttpSource:
             except urllib.error.HTTPError as exc:
                 if exc.code in (403, 404):
                     raise InstallError(f"server: {rel}: {exc.code} {exc.reason}") from None
+                if exc.code == 416:  # shorter than in the plan
+                    raise InstallError(f"server: {rel} changed since the installation started") from None
                 failures += 1
                 self._wait(failures, exc)
             except (OSError, ValueError) as exc:
@@ -282,8 +285,6 @@ def block_size_bytes(dev):
 
 
 def lsblk(dev=None):
-    import json
-
     args = ["lsblk", "-J", "-b", "-o", "NAME,KNAME,PATH,TYPE,SIZE,FSTYPE,LABEL,MOUNTPOINT,TRAN,ROTA,MODEL,SERIAL,PKNAME"]
     if dev:
         args.append(dev)
@@ -322,6 +323,19 @@ def release_disk(disk, out):
             sh(["swapoff", path], out, check=False)
         for mp in m.get(path, []):
             sh(["umount", mp], out, check=False)
+
+
+def source_on_disk(root, disk):
+    """True when the folder root is on a partition of disk."""
+    if not root:
+        return False
+    real = os.path.realpath(root)
+    m = mounts()
+    for d in _walk(lsblk(disk)):
+        for mp in m.get(d.get("path") or f"/dev/{d.get('kname')}", []):
+            if real == mp or real.startswith(mp.rstrip("/") + "/"):
+                return True
+    return False
 
 
 def usb_speed(kname):
@@ -512,6 +526,8 @@ class Installer:
             raise InstallError("the installation needs Linux and root")
         disk = self._target_disk()
         image = self.plan.get("image")
+        if image and source_on_disk(getattr(self.source, "root", None), disk):
+            raise InstallError("the content comes from the disk the image would be written to; choose another disk")
         self.frags = Fragments(self.fragment)
         if image:
             self._fetch_meta(image)
@@ -585,9 +601,21 @@ class Installer:
         disks = {d["name"]: d for d in storage.list_disks(False)}
         if self.state.get("disk"):
             want = self.state["disk"]
+
+            def same(d):
+                return d and d.get("serial") == want.get("serial") and d.get("size_bytes") == want.get("size_bytes")
+
             d = disks.get(want["name"])
-            if not d or d.get("serial") != want.get("serial") or d.get("size_bytes") != want.get("size_bytes"):
+            if not same(d) and want.get("serial"):
+                # the names can change after a restart (USB stick found first)
+                found = [x for x in disks.values() if same(x) and not x.get("is_boot_device")]
+                d = found[0] if len(found) == 1 else None
+            if not same(d):
                 raise InstallError(f"disk {want['name']} is not the one the installation started on")
+            if d["name"] != want["name"]:
+                self.out(f"the disk is now called {d['name']} (was {want['name']})")
+                self.state["disk"] = dict(want, name=d["name"], path=d["path"])
+                self.save()
             return d["path"]
         name = self.p.get("disk")
         d = disks.get(name)
@@ -783,6 +811,13 @@ class Installer:
         raise InstallError(f"{p['part']}: no partclone header")
 
     def _write_part(self, disk, p):
+        try:
+            self._write_part_data(disk, p)
+        except clonezilla.ImageError as exc:
+            # name the partition and file type, e.g. "sda1 (dd): not a partclone image"
+            raise InstallError(f"{p['part']} ({p['fs']}): {exc}") from None
+
+    def _write_part_data(self, disk, p):
         image = self.plan["image"]
         dev = self._part_dev(disk, p)
         size = block_size_bytes(dev)
@@ -957,6 +992,9 @@ class Installer:
         hostname = (self.state["options"].get("hostname") or "").strip()
         if not hostname or hostname == "labdoo-000xxxxx":
             return
+        if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9-]{0,62}", hostname):
+            self.out(f"hostname {hostname!r} is not valid; left as it is")
+            return
         for rel in ("etc/hosts", "etc/hostname"):
             path = os.path.join(root, rel)
             try:
@@ -1059,11 +1097,11 @@ class Installer:
                             continue
                         with open(prefs, encoding="utf-8", errors="surrogateescape") as f:
                             text = f.read()
-                        text = re.sub(
-                            r'user_pref\("browser\.startup\.homepage",.*',
-                            lambda _m: f'user_pref("browser.startup.homepage", "{homepages}");',
-                            text,
-                        )
+                        line = 'user_pref("browser.startup.homepage", %s);' % json.dumps(homepages)
+                        text, n = re.subn(r'user_pref\("browser\.startup\.homepage",.*', lambda _m: line, text)
+                        if not n:
+                            # a profile without its own start page yet
+                            text = text + ("" if not text or text.endswith("\n") else "\n") + line + "\n"
                         with open(prefs, "w", encoding="utf-8", errors="surrogateescape") as f:
                             f.write(text)
         self.out("Firefox start pages set")
@@ -1294,6 +1332,7 @@ def scan_media(exclude_disk=None):
                 continue
             entry.update({
                 "device": path,
+                "disk": disk,
                 "label": d.get("label"),
                 "fstype": d.get("fstype"),
                 "usb_mbit": usb_speed(disk),

@@ -187,7 +187,9 @@ jobs:
 
   firefox-extension:
     runs-on: ubuntu-latest
-    timeout-minutes: 150
+    timeout-minutes: 60
+    outputs:
+      signed: ${{ steps.sign.outputs.signed }}
     env:
       AMO_JWT_ISSUER: ${{ secrets.AMO_JWT_ISSUER }}
       AMO_JWT_SECRET: ${{ secrets.AMO_JWT_SECRET }}
@@ -211,38 +213,53 @@ jobs:
           mkdir -p out
           (cd extension && zip -q -r -X "../out/labdoo-rtk-firefox-$VERSION.xpi" .)
           echo "VERSION=$VERSION" >> "$GITHUB_ENV"
-      # Signed by Mozilla (unlisted) on tags. Approval can take a while, so
-      # wait up to two hours; the release fails if the extension is not signed.
+      # Signed by Mozilla (unlisted) on tags. Approval usually takes minutes
+      # but can take days, so wait 15 minutes at most: without the signed file
+      # the release goes out without the extension and extension-sign.yml adds
+      # it once Mozilla has approved it.
       - name: Sign
+        id: sign
         if: startsWith(github.ref, 'refs/tags/v')
-        timeout-minutes: 130
+        timeout-minutes: 40
         run: |
           [ -n "$AMO_JWT_ISSUER" ] || { echo "::error title=Extension not signed::AMO_JWT_ISSUER / AMO_JWT_SECRET are not set"; exit 1; }
-          DEADLINE=$(( $(date +%s) + 7200 ))
+          DEADLINE=$(( $(date +%s) + 900 ))
+          signed() {
+            cp "$1" "out/labdoo-rtk-firefox-$VERSION.xpi"
+            echo "signed=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          }
           # web-ext gives up on the first network error while it waits for
           # Mozilla's validation, so try again; once the version is uploaded
           # (approval timeout, or "Bad Request" because it exists already),
-          # wait for it with amo_fetch.py instead of submitting again
+          # ask AMO with amo_fetch.py instead of submitting again
           for attempt in 1 2 3 4; do
             LEFT=$(( (DEADLINE - $(date +%s)) * 1000 ))
-            [ "$LEFT" -gt 60000 ] || break
+            [ "$LEFT" -gt 60000 ] || LEFT=60000
             if ci/web-ext/node_modules/.bin/web-ext sign --channel unlisted --source-dir extension --artifacts-dir signed \
                 --api-key "$AMO_JWT_ISSUER" --api-secret "$AMO_JWT_SECRET" --timeout 900000 --approval-timeout "$LEFT" --verbose \
                 > sign.log 2>&1; then
               grep -vE "Authorization|JWT" sign.log | tail -20
-              cp signed/*.xpi "out/labdoo-rtk-firefox-$VERSION.xpi"
-              exit 0
+              signed signed/*.xpi
             fi
             grep -vE "Authorization|JWT" sign.log | tail -40
             grep -qE "Approval: timeout|Submission failed|already exists" sign.log && break
             echo "attempt $attempt failed, retrying in $((attempt * 30)) s"
             sleep $((attempt * 30))
           done
-          if python3 ci/amo_fetch.py "$VERSION" signed.xpi "$DEADLINE"; then
-            cp signed.xpi "out/labdoo-rtk-firefox-$VERSION.xpi"
+          set +e
+          python3 ci/amo_fetch.py "$VERSION" signed.xpi "$(( $(date +%s) + 300 ))"
+          rc=$?
+          set -e
+          [ "$rc" = 0 ] && signed signed.xpi
+          if [ "$rc" = 2 ]; then
+            # no unsigned extension in the release: Firefox would not install it
+            rm -f "out/labdoo-rtk-firefox-$VERSION.xpi"
+            echo "signed=false" >> "$GITHUB_OUTPUT"
+            echo "::warning title=Extension approval pending::Released without the extension; extension-sign.yml adds it once Mozilla has approved it."
             exit 0
           fi
-          echo "::error title=Extension not signed::Mozilla did not sign the extension within two hours. See the Sign step log."
+          echo "::error title=Extension not signed::Mozilla rejected the extension or it was not uploaded. See the Sign step log."
           exit 1
       - uses: actions/upload-artifact@v4
         with:
@@ -358,6 +375,8 @@ jobs:
         with:
           fetch-depth: 0
       - name: Release notes
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
           TAG="${GITHUB_REF#refs/tags/}"
           BLOB="https://github.com/${{ github.repository }}/blob/$TAG"
@@ -375,6 +394,25 @@ jobs:
               git log --no-merges --reverse --pretty='- %s (%h)' "$TAG"
             fi
           } > notes.md
+          if [ "${{ needs.firefox-extension.outputs.signed }}" = "false" ]; then
+            # the newest earlier release with a signed extension
+            # (a signed XPI holds META-INF/mozilla.rsa)
+            LINK=""
+            for url in $(gh api "repos/${{ github.repository }}/releases?per_page=30" \
+                --jq '.[] | .assets[] | select(.name | test("^labdoo-rtk-firefox-.*\\.xpi$")) | .browser_download_url'); do
+              curl -sfL -o prev.xpi "$url" && unzip -l prev.xpi > prev.txt && grep -q "META-INF/mozilla.rsa" prev.txt && { LINK="$url"; break; }
+            done
+            PREV_NAME=$(basename "${LINK:-none}")
+            {
+              echo
+              echo "<!-- extension-pending -->"
+              echo "> **Firefox extension:** waiting for Mozilla's approval. It is added to this release once approved."
+              [ -n "$LINK" ] && echo "> Until then use the previous version: [$PREV_NAME]($LINK)."
+              echo "<!-- /extension-pending -->"
+            } > pending.md
+            # right below the setup line
+            { head -n 1 notes.md; cat pending.md; tail -n +2 notes.md; } > notes.new && mv notes.new notes.md
+          fi
           cat notes.md
       - uses: actions/download-artifact@v4
         with:

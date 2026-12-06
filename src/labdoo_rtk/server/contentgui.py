@@ -5,8 +5,8 @@ import os
 import shutil
 import threading
 
-from PySide6.QtCore import QObject, Qt, QTimer, QUrl, Signal
-from PySide6.QtGui import QDesktopServices
+from PySide6.QtCore import QObject, QRegularExpression, Qt, QTimer, QUrl, Signal
+from PySide6.QtGui import QDesktopServices, QRegularExpressionValidator
 from PySide6.QtWidgets import (
     QAbstractItemView,
     QButtonGroup,
@@ -34,8 +34,10 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from .. import __version__
 from ..common import content as layout
 from ..common import fmt
+from ..common import version as versions
 from . import config as server_config
 from . import content, estimate
 from .i18n import _
@@ -51,6 +53,17 @@ STATE_TEXT = {
 }
 RAM_RESERVE = 256 * 1024 * 1024  # as the client keeps free next to a fragment
 MIN_FRAGMENT_MB = 64
+HOSTNAME_RE = r"[A-Za-z0-9][A-Za-z0-9-]{0,62}"
+NEW_IMAGE_CLIENT = "0.18.1"  # first client with MBR, raw (dd) partitions and swap
+
+
+def needs_new_client(image):
+    """True when an image plan uses what clients before 0.18.1 cannot install."""
+    if not image:
+        return False
+    return ((image.get("boot") or {}).get("table") == "dos"
+            or any(p.get("fs") == "dd" for p in image.get("parts") or [])
+            or any(n.startswith("swappt-") for n in image.get("meta") or []))
 
 
 def job_text(job, pending=0):
@@ -184,7 +197,10 @@ class ContentManagerDialog(QDialog):
 
     def refresh(self):
         selected = {(r["kind"], r["name"]) for r in self.selected()}
-        self.location.setText(self.store.root + self._free_text())
+        if self.store.missing():
+            self.location.setText(self.store.root + "  " + _("(not found - is the drive connected?)"))
+        else:
+            self.location.setText(self.store.root + self._free_text())
         self.tree.clear()
         images, lists = self.rows()
         for title, rows in ((_("Operating system images"), images), (_("Language packages"), lists)):
@@ -284,7 +300,11 @@ class ContentManagerDialog(QDialog):
         if not new or os.path.normcase(os.path.abspath(new)) == os.path.normcase(os.path.abspath(self.store.root)):
             return
         new = os.path.abspath(new)
-        if new.startswith(os.path.abspath(self.store.root) + os.sep):
+        real_new = os.path.normcase(os.path.realpath(new))
+        real_old = os.path.normcase(os.path.realpath(self.store.root))
+        if real_new == real_old:
+            return
+        if real_new.startswith(real_old.rstrip(os.sep) + os.sep):
             QMessageBox.warning(self, _("Change folder"), _("Choose a folder outside the current one."))
             return
         mode = "none"
@@ -305,12 +325,18 @@ class ContentManagerDialog(QDialog):
             if clicked not in (move, copy, keep):
                 return
             mode = "move" if clicked is move else "copy" if clicked is copy else "none"
-        try:
-            server_config.set_value(self.cfg.path, "content_dir", new)
-        except OSError as exc:
-            log.warning("could not store content_dir: %s", exc)
-        self.cfg.content_dir = new
-        self.store.relocate(new, mode)
+        cfg = self.cfg
+
+        def use(folder):
+            # only once the content is there: a failed move keeps the old folder
+            try:
+                server_config.set_value(cfg.path, "content_dir", folder)
+            except OSError as exc:
+                log.warning("could not store content_dir: %s", exc)
+            cfg.content_dir = folder
+
+        self.store.must_exist = True
+        self.store.relocate(new, mode, use)
         self.location.setText(new)
 
     def write_to_drive(self):
@@ -379,6 +405,8 @@ class InstallDialog(QDialog):
             self.disk_combos[t["serial"]] = combo
             edit = QLineEdit(default_hostname(t.get("labdoo_id")))
             edit.setMinimumWidth(150)
+            # letters, digits and hyphens, as a hostname allows
+            edit.setValidator(QRegularExpressionValidator(QRegularExpression(HOSTNAME_RE), edit))
             self.table.setCellWidget(row, 2, edit)
             self.host_edits[t["serial"]] = edit
         self.table.resizeRowsToContents()
@@ -666,6 +694,7 @@ class InstallDialog(QDialog):
             warnings.append(_("Not in the language package, installed without them: {files}", files=", ".join(missing)))
         frag = self.fragment.value() * 1024 * 1024
         lines = []
+        blocked = []
         laptops = len(self.targets) if not self.src_drive.isChecked() else 1
         for t in self.targets:
             s = t["serial"]
@@ -675,6 +704,11 @@ class InstallDialog(QDialog):
             if pr.get("error"):
                 warnings.append(name + _("No answer from the laptop ({error})", error=pr["error"]))
             boot = (img or {}).get("boot")
+            cv = (t.get("report") or {}).get("client_version")
+            if needs_new_client((plan or {}).get("image")) and versions.compare(cv, NEW_IMAGE_CLIENT) == -1:
+                blocked.append(s)
+                warnings.append(name + _("The stick has client {client}, which cannot install this image. Update the stick to {server}.",
+                                         client=cv, server=__version__))
             if img and pr.get("uefi") is False and not (boot or {}).get("bios"):
                 warnings.append(name + _("Started in legacy BIOS mode; the image needs UEFI. Switch the BIOS to UEFI and start the stick again."))
             if img and pr.get("uefi") and boot and boot.get("bios") and not boot.get("uefi"):
@@ -690,6 +724,9 @@ class InstallDialog(QDialog):
                                          size=content.human(disk["size_bytes"]), n=gb))
             if not disk:
                 warnings.append(name + _("No disk to install on"))
+            elif img and (self.drive() or {}).get("disk") and self.drive()["disk"] == disk.get("name"):
+                blocked.append(s)  # blocks the installation as well
+                warnings.append(name + _("The content is on {disk}; choose another disk for the image.", disk=disk["name"]))
             if plan and (plan.get("image") or plan.get("content")) and pr and not pr.get("error"):
                 media = self.drive() or {}
                 est = estimate.estimate(plan, disk, t.get("report"), "drive" if media else "server",
@@ -714,6 +751,8 @@ class InstallDialog(QDialog):
         ok = bool(plan and (plan.get("image") or plan.get("content"))) and all(
             self.disk_combos[t["serial"]].currentData() for t in self.targets)
         if img and not self.erase.isChecked():
+            ok = False
+        if blocked:
             ok = False
         if self.src_drive.isChecked() and not self.drive():
             ok = False

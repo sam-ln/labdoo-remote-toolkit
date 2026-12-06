@@ -2095,7 +2095,9 @@ def print_label_document(doc, printer):
     scale = min(rect.width() / labelsheet.PAGE_WIDTH, printer.resolution() / 96.0)
     page_h = rect.height() / scale
     doc.setPageSize(QSizeF(labelsheet.PAGE_WIDTH, page_h))
-    painter = QPainter(printer)
+    painter = QPainter()
+    if not painter.begin(printer):  # e.g. the PDF cannot be written there
+        return False
     try:
         painter.scale(scale, scale)
         for i in range(doc.pageCount()):
@@ -2107,6 +2109,7 @@ def print_label_document(doc, printer):
             painter.restore()
     finally:
         painter.end()
+    return True
 
 
 def label_resources(labels, logo):
@@ -3332,7 +3335,10 @@ class MainWindow(QMainWindow):
             printer.setOutputFileName(path)
         elif QPrintDialog(printer, self).exec() != QDialog.Accepted:
             return
-        print_label_document(label_document(labels, logo), printer)
+        if not print_label_document(label_document(labels, logo), printer):
+            QMessageBox.warning(self, _("Print labels"), _("Could not write {path}", path=path) if choice == "pdf"
+                                else _("Could not start printing."))
+            return
         msg = _("Saved the labels of {n} laptop(s) to {path}", n=len(labels), path=path) if choice == "pdf" else _(
             "Sent the labels of {n} laptop(s) to the printer", n=len(labels))
         if len(labels) < wanted:
