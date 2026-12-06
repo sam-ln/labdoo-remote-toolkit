@@ -179,6 +179,7 @@ The server can install Labdoo's base system (Ubuntu with the Labdoo setup) and a
 - **Check for updates** reads the list again; entries with a newer version show "update available". **Update all** downloads them.
 - **Delete** removes entries from this computer. Files that another language package still uses are kept.
 - **Location → Change…** picks another folder, for example on an external drive. If there is content in the old folder, the server asks whether to move it, copy it or leave it there.
+- **Images added by hand:** copy a Clonezilla image folder anywhere into the content folder, for example an older Labdoo image from `22_04_LTS_archive` on the FTP server (also those for legacy BIOS) or an image you saved yourself. It shows up with the status "added manually" and can be installed like a downloaded one. The description says whether it starts in UEFI or legacy BIOS mode. Images with LVM, without gzip compression or from Clonezilla versions before partclone are listed but cannot be installed.
 - **Write to drive…** copies the selected entries to a drive in the folder layout of Labdoo's install disk, next to what is on it already. The Labtix installer finds them there, and so does this toolkit (see "From a drive on the laptop" below). FAT drives are refused because they cannot hold files over 4 GB; use NTFS, exFAT or ext4.
 
 ### Install
@@ -190,12 +191,12 @@ Select one or more connected laptops and click **Install content…**.
 - **Disk:** the laptop's drive to install on. The USB stick is never offered.
 - **Hostname:** `labdoo-` and the last 8 digits of the Labdoo ID, as Labdoo names its laptops. Without an ID the image keeps its own name.
 - **Source:** *From this computer* streams the files from the server. *From a drive on the laptop* (one laptop at a time) searches the drives plugged into the laptop for Labdoo content and lists what it found; pick the drive.
-- **System / Language package:** only what is downloaded (or on the drive). **None** as system adds a language package to a laptop that already has the Labdoo system, so the system can be installed first and content added later.
+- **System / Language package:** only what is downloaded or added by hand (or on the drive). **None** as system adds a language package to a laptop that already has the Labdoo system, so the system can be installed first and content added later.
 - **Fragment size:** the data comes in pieces of this size (default 1024 MB, at least 64 MB). Each piece is held in the laptop's RAM, written to the disk, and then the position is saved. The installation can stop at any point and go on from the last saved piece. The dialog warns when a piece does not fit into the laptop's free RAM.
 - **Estimate:** how long it takes and what limits the speed: the network (cable or Wi-Fi band on both sides, shared when several laptops install at once), the drive on the laptop (USB 2 or 3, hard disk or SSD), or the laptop's own disk (with the speed measured during the wipe, if there was one).
 - Tick **All data on the selected disk will be erased** to confirm. Not needed when only adding a language package.
 
-The laptop must have started the stick in UEFI mode: the Labdoo image needs it. The dialog warns otherwise.
+The current Labdoo image needs UEFI: the laptop must have started the stick in UEFI mode. Older images for legacy BIOS install in either mode; after the installation, switch the laptop to legacy BIOS (CSM) so it starts. The dialog warns in both cases.
 
 While a laptop installs, the list and its details show what is being written, the fragment and how many are left, the speed and the time left.
 
@@ -203,10 +204,10 @@ While a laptop installs, the list and its details show what is being written, th
 
 What happens on the laptop, in order:
 
-1. The partition table of the image is written, stretched to the size of the disk (Clonezilla's own tool).
+1. The partition table of the image (GPT or MBR) is written, stretched to the size of the disk (Clonezilla's own tools).
 2. Each partition is written from the image. The data is unpacked on the laptop as it arrives; nothing is stored on the stick.
 3. Everything written is read back from the disk and compared with a checksum taken while writing.
-4. The file systems are checked and enlarged to fill their partitions, and the UEFI boot entry is set.
+4. The boot code of the image is written, the file systems are checked and enlarged to fill their partitions, and the UEFI boot entry is set (only in UEFI mode).
 5. Hostname and a new machine ID are set.
 6. The language package: the learning collections are unpacked to `/home/labdoo/Public/wikis/`, the Kiwix files copied to `/home/labdoo/Public/kiwix/wikis/` and checked, and the Firefox start pages set.
 7. Owners and permissions of the Public folder are set as the Labtix installer does.
@@ -300,7 +301,7 @@ At the first start the server asks whether to load information from labdoo.org; 
 
 **The laptop does not start from the stick.** Try another boot menu key or USB port. In the laptop's setup (often F2 or Del), turn off Secure Boot, or turn on Legacy/CSM boot on older laptops.
 
-**The installation does not start or stops.** "legacy BIOS mode": switch the laptop's setup to UEFI and start the stick again. "does not fit in the free RAM": choose a smaller fragment size. "no data from the server": the laptop lost the network for several minutes; resume the installation once it is back. On Windows, the firewall must allow the server on private networks (the laptops fetch the files on TCP port 47812).
+**The installation does not start or stops.** "legacy BIOS mode": switch the laptop's setup to UEFI and start the stick again, or use an older image for legacy BIOS. "does not fit in the free RAM": choose a smaller fragment size. "no data from the server": the laptop lost the network for several minutes; resume the installation once it is back. On Windows, the firewall must allow the server on private networks (the laptops fetch the files on TCP port 47812).
 
 **The extension says there is no laptop data.** Start the server once on this computer, then restart Firefox.
 

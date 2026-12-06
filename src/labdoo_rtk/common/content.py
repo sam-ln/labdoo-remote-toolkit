@@ -25,6 +25,7 @@ The suffix of the name (EN_DE_250) is the smallest disk in GB.
 
 import fnmatch
 import hashlib
+import os
 import posixpath
 import re
 import struct
@@ -130,7 +131,80 @@ def newest(names):
     return max(names, key=lambda n: ([m.group(0) for m in DATE_RE.finditer(n)], n))
 
 
-def image_plan(path, files):
+BIOS_BOOT = "21686148-6449-6E6F-744E-656564454649"
+EFI_SYSTEM = "C12A7328-F81F-11D2-BA4B-00A0C93EC93B"
+SKIP_DIRS = {"wiki-archive", "System Volume Information", "$RECYCLE.BIN", "lost+found"}
+
+
+def image_boot(pt_sf):
+    """How an image starts, from its <disk>-pt.sf (sfdisk -d):
+    {"table": "gpt"|"dos", "bios": bool, "uefi": bool}, None without one.
+    MBR: legacy BIOS (UEFI too with an EFI partition, type ef). GPT: UEFI
+    with an EFI system partition, legacy BIOS with a BIOS boot partition."""
+    text = pt_sf or ""
+    if not re.search(r"^/dev/\S+\s*:", text, re.M):
+        return None
+    m = re.search(r"^label:\s*(\w+)", text, re.M)
+    table = m.group(1).lower() if m else "dos"  # old sfdisk dumps have no label line
+    types = [t.upper() for t in re.findall(r"(?:type|Id)=\s*([0-9A-Fa-f-]+)", text)]
+    if table == "gpt":
+        return {"table": "gpt", "bios": BIOS_BOOT in types, "uefi": EFI_SYSTEM in types}
+    return {"table": "dos", "bios": True, "uefi": "EF" in types}
+
+
+def read_boot(path):
+    """image_boot of an image folder on this computer."""
+    try:
+        with open(os.path.join(path, "disk"), encoding="utf-8", errors="replace") as f:
+            disk = (f.read().split() or ["sda"])[0]
+    except OSError:
+        disk = "sda"
+    try:
+        with open(os.path.join(path, f"{disk}-pt.sf"), encoding="utf-8", errors="replace") as f:
+            return image_boot(f.read())
+    except OSError:
+        return None
+
+
+def image_problem(files):
+    """Why an image folder cannot be installed ("lvm", "compression",
+    "old", "empty"), or None. files: names."""
+    names = set(files)
+    if "lvm_vg_dev.list" in names or any(n.startswith("lvm_") for n in names):
+        return "lvm"
+    if any(re.search(r"-ptcl-img\.(zst|bz2|xz|lz4|lzo|lzma|lzip)\.", n) for n in names):
+        return "compression"
+    if any(re.search(r"\.(ntfs|dd|\w+)-img\.(gz\.)?a[a-z]$", n) and "-ptcl-" not in n for n in names):
+        return "old"
+    if not clonezilla.image_parts(names):
+        return "empty"
+    return None
+
+
+def is_image_dir(names):
+    names = set(names)
+    return "clonezilla-img" in names or ("parts" in names and "disk" in names)
+
+
+def find_images(root, depth=4):
+    """Image folders below root (relative, with /): GENERIC_images/<image>
+    and folders anywhere else that hold a Clonezilla image (added by hand)."""
+    out = []
+    root = os.path.abspath(root)
+    for dirpath, dirnames, filenames in os.walk(root):
+        rel = os.path.relpath(dirpath, root)
+        level = 0 if rel == "." else rel.count(os.sep) + 1
+        if level and is_image_dir(filenames):
+            out.append(rel.replace(os.sep, "/"))
+            dirnames[:] = []
+            continue
+        if level >= depth:
+            dirnames[:] = []
+        dirnames[:] = sorted(d for d in dirnames if not d.startswith(".") and d not in SKIP_DIRS)
+    return out
+
+
+def image_plan(path, files, boot=None):
     """Install plan of an image directory. files: {name: size}."""
     names = set(files)
     if "clonezilla-img" not in names and "parts" not in names:
@@ -141,6 +215,7 @@ def image_plan(path, files):
     return {
         "name": posixpath.basename(path.rstrip("/")),
         "path": path,
+        "boot": boot,
         "meta": [n for n in sorted(names) if n not in {s for p in parts.values() for s in p["slices"]} and files[n] < 4 * 1024 * 1024],
         "parts": [
             {"part": part, "fs": p["fs"], "slices": [{"name": s, "size": files[s]} for s in p["slices"]]}

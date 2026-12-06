@@ -47,6 +47,7 @@ STATE_TEXT = {
     "partial": "incomplete",
     "update": "update available",
     "complete": "downloaded",
+    "manual": "added manually",
 }
 RAM_RESERVE = 256 * 1024 * 1024  # as the client keeps free next to a fragment
 MIN_FRAGMENT_MB = 64
@@ -202,6 +203,8 @@ class ContentManagerDialog(QDialog):
                     it.setForeground(3, Qt.darkYellow)
                 elif r["state"] == "complete":
                     it.setForeground(3, Qt.darkGreen)
+                elif r["state"] == "manual":
+                    it.setForeground(3, Qt.darkRed if r.get("problem") else Qt.darkCyan)
                 self.tree.addTopLevelItem(it)
                 if (r["kind"], r["name"]) in selected:
                     it.setSelected(True)
@@ -226,7 +229,7 @@ class ContentManagerDialog(QDialog):
         rows = self.selected()
         self.btn_download.setEnabled(any(r["state"] in ("missing", "partial", "update") and r.get("remote") for r in rows))
         self.btn_delete.setEnabled(any(r["state"] != "missing" for r in rows))
-        self.btn_write.setEnabled(any(r["state"] in ("complete", "update") for r in rows))
+        self.btn_write.setEnabled(any(r["state"] in ("complete", "update") or r["state"] == "manual" and not r.get("problem") for r in rows))
         texts = []
         for r in rows[:3]:
             t = f"<b>{r['name']}</b><br>" + (r.get("description") or "").replace("\n", "<br>")
@@ -311,7 +314,7 @@ class ContentManagerDialog(QDialog):
         self.location.setText(new)
 
     def write_to_drive(self):
-        rows = [r for r in self.selected() if r["state"] in ("complete", "update")]
+        rows = [r for r in self.selected() if r["state"] in ("complete", "update") or r["state"] == "manual" and not r.get("problem")]
         if not rows:
             return
         target = QFileDialog.getExistingDirectory(self, _("Drive or folder to write to"))
@@ -586,7 +589,8 @@ class InstallDialog(QDialog):
         if self.src_drive.isChecked():
             m = self.drive() or {}
             for img in m.get("images") or []:
-                self.image.addItem(img["name"], {"name": img["name"], "plan": img, "description": content.image_description(img["name"])})
+                self.image.addItem(img["name"], {"name": img["name"], "plan": img, "description": content.image_description(img["name"]),
+                                                 "boot": img.get("boot")})
             for x in m.get("lists") or []:
                 parsed = {"langs": [{"lang": lg["lang"], "wikis": [i["name"] for i in lg["items"] if i["kind"] == "wiki"],
                                      "kiwix": [i["name"] for i in lg["items"] if i["kind"] == "kiwix"]} for lg in x["langs"]],
@@ -594,8 +598,10 @@ class InstallDialog(QDialog):
                 self.lst.addItem(x["list"], {"content": {"list": x["list"], "langs": x["langs"], "missing": x.get("missing") or []},
                                              "description": content.list_description(parsed), "name": x["list"]})
         else:
-            for img in self.store.local_images():
-                self.image.addItem(img["name"], {"name": img["name"], "description": content.image_description(img["name"])})
+            for img in sorted(self.store.local_images(), key=lambda i: (i["manual"], i["name"])):
+                label = _("{name} (added manually)", name=img["name"]) if img["manual"] else img["name"]
+                self.image.addItem(label, {"name": img["name"], "description": content.image_description(img["name"]),
+                                           "boot": img["plan"].get("boot"), "manual": img["manual"]})
             for x in self.store.local_lists():
                 self.lst.addItem(x["name"], {"name": x["name"], "description": content.list_description(x["parsed"]),
                                              "missing": x["missing"]})
@@ -603,7 +609,8 @@ class InstallDialog(QDialog):
             for i in range(combo.count()):
                 if keep and (combo.itemData(i) or {}).get("name") == keep.get("name"):
                     combo.setCurrentIndex(i)
-        if self.image.currentIndex() <= 0 and self.image.count() > 1 and not any(t.get("installed") for t in self.targets):
+        if (self.image.currentIndex() <= 0 and self.image.count() > 1 and not any(t.get("installed") for t in self.targets)
+                and not (self.image.itemData(1) or {}).get("manual")):
             self.image.setCurrentIndex(1)
         self.image.blockSignals(False)
         self.lst.blockSignals(False)
@@ -642,7 +649,10 @@ class InstallDialog(QDialog):
     def update_info(self, *_args):
         img = self.image.currentData()
         lst = self.lst.currentData()
-        self.description.setText("\n".join(x["description"] for x in (img, lst) if x and x.get("description")))
+        texts = [x["description"] for x in (img, lst) if x and x.get("description")]
+        if img and img.get("boot"):
+            texts.insert(1, content.boot_text(img["boot"]))
+        self.description.setText("\n".join(texts))
         self.erase.setVisible(bool(img))
         warnings = []
         try:
@@ -663,8 +673,11 @@ class InstallDialog(QDialog):
             name = f"{s}: " if len(self.targets) > 1 else ""
             if pr.get("error"):
                 warnings.append(name + _("No answer from the laptop ({error})", error=pr["error"]))
-            if img and pr.get("uefi") is False:
+            boot = (img or {}).get("boot")
+            if img and pr.get("uefi") is False and not (boot or {}).get("bios"):
                 warnings.append(name + _("Started in legacy BIOS mode; the image needs UEFI. Switch the BIOS to UEFI and start the stick again."))
+            if img and pr.get("uefi") and boot and boot.get("bios") and not boot.get("uefi"):
+                warnings.append(name + _("The image starts only in legacy BIOS mode: switch the BIOS to legacy mode (CSM) after the installation."))
             free = pr.get("ram_free")
             if free and frag + RAM_RESERVE > free:
                 most = max(MIN_FRAGMENT_MB, int((free - RAM_RESERVE) / 1024 / 1024) // 64 * 64)

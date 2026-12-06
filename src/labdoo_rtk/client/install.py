@@ -5,21 +5,31 @@ zzzFM), which runs
     ocs-sr -e1 auto -e2 -r -icrc -icds -scr -j2 -k1 -p true restoredisk IMAGE DISK
 and then sets the hostname, unpacks the content and fixes the permissions:
 
-  1 partition table   Clonezilla's ocs-expand-gpt-pt with the image's
-                      sda-pt.sf (-k1: partitions in proportion, the last one
-                      to the end of the disk; the EFI partition keeps its size)
+  1 partition table   Clonezilla's ocs-expand-gpt-pt (GPT) or
+                      ocs-expand-mbr-pt (MBR, older images for legacy BIOS)
+                      with the image's sda-pt.sf (-k1: partitions in
+                      proportion, the last one to the end of the disk; the
+                      EFI partition keeps its size); swap partitions get
+                      mkswap with their UUID
   2 partitions        each partclone image is written by
                       common.clonezilla.Partclone (what partclone.restore
                       does, but it can stop and go on later)
   3 check             the written blocks are read back from the disk and
                       compared with the CRC32 taken while writing
-  4 resize            Clonezilla's ocs-resize-part per partition (-r:
+  4 boot code         as Clonezilla: the first 446 bytes of sda-mbr, on MBR
+                      disks also the hidden data between MBR and the first
+                      partition (-j2)
+  5 resize            Clonezilla's ocs-resize-part per partition (-r:
                       e2fsck -f, resize2fs)
-  5 boot entry        Clonezilla's update-efi-nvram-boot-entry
-  6 system            hostname (as the Labtix installer), new machine-id
-  7 content           per language: unpack the collections (tar with pigz),
+  6 boot entry        Clonezilla's update-efi-nvram-boot-entry (GPT, UEFI)
+  7 system            hostname (as the Labtix installer), new machine-id
+  8 content           per language: unpack the collections (tar with pigz),
                       Firefox start pages, copy the Kiwix files
-  8 permissions       the chmod/chown commands of the Labtix installer
+  9 permissions       the chmod/chown commands of the Labtix installer
+
+Images added by hand (older Labdoo images, own Clonezilla images) go the
+same way; the system steps are left out when the disk holds no Labdoo
+system.
 
 Data comes from the server (HTTP with ranges) or from a drive on the
 laptop, in fragments: a fragment is downloaded into RAM while it is
@@ -336,6 +346,22 @@ def uefi():
     return os.path.isdir("/sys/firmware/efi")
 
 
+def partition_starts(disk):
+    """Start sectors (512 bytes) of the partitions of a disk, from sysfs."""
+    name = os.path.basename(disk)
+    out = []
+    try:
+        entries = os.listdir(f"/sys/block/{name}")
+    except OSError:
+        return out
+    for e in entries:
+        if e.startswith(name):
+            v = read_file(f"/sys/block/{name}/{e}/start")
+            if v and v.strip().isdigit():
+                out.append(int(v))
+    return out
+
+
 def need_space(path, size, name):
     st = os.statvfs(path)
     free = st.f_bavail * st.f_frsize
@@ -488,9 +514,12 @@ class Installer:
         image = self.plan.get("image")
         self.frags = Fragments(self.fragment)
         if image:
-            if not uefi():
-                raise InstallError("the laptop started in legacy BIOS mode; the Labdoo image needs UEFI (switch the BIOS to UEFI and start the stick again)")
             self._fetch_meta(image)
+            boot = self.boot = self._boot()
+            if not uefi() and not boot["bios"]:
+                raise InstallError("the laptop started in legacy BIOS mode; this image needs UEFI (switch the BIOS to UEFI and start the stick again)")
+            if uefi() and not boot["uefi"]:
+                self.out("this image starts only in legacy BIOS mode: switch the BIOS to legacy mode (CSM) after the installation")
             if not self.done("partition"):
                 self.report("partition table")
                 self._partition(disk)
@@ -501,22 +530,28 @@ class Installer:
             for p in image["parts"]:
                 if not self.done("verify:" + p["part"]):
                     self._verify_part(disk, p)
+            if not self.done("bootcode"):
+                self.report("boot code")
+                self._boot_code(disk)
+                self.mark("bootcode")
             if not self.done("resize"):
                 self.report("resize")
                 for p in image["parts"]:
                     self._resize(self._part_dev(disk, p))
                 self.mark("resize")
             if not self.done("efi"):
-                self.report("boot entry")
-                self._efi(disk)
+                if boot["table"] == "gpt" and uefi():
+                    self.report("boot entry")
+                    self._efi(disk)
                 self.mark("efi")
-        root = self._mount_root(disk)
-        self.state["os"] = self._os_name(root)
-        if image and not self.done("system"):
+        cont = self.plan.get("content")
+        root = self._mount_root(disk, need=bool(cont))
+        labdoo = bool(root) and os.path.isdir(os.path.join(root, "home", "labdoo"))
+        self.state["os"] = self._os_name(root) if root else None
+        if image and root and not self.done("system"):
             self.report("system")
             self._hostname(root)
             self.mark("system")
-        cont = self.plan.get("content")
         if cont:
             for lang in cont["langs"]:
                 for item in [i for i in lang["items"] if i["kind"] == "wiki"]:
@@ -528,14 +563,17 @@ class Installer:
                 for item in [i for i in lang["items"] if i["kind"] == "kiwix"]:
                     if not self.done("content:" + item["path"]):
                         self._copy_kiwix(root, item)
-        if cont or image:
+        if (cont or image) and labdoo:
             if not self.done("permissions"):
                 self.report("permissions")
                 self._permissions(root)
                 self.mark("permissions")
-        if image and not self.done("machine-id"):
+        if image and root and os.path.isdir(os.path.join(root, "etc")) and not self.done("machine-id"):
             self._machine_id(root)
             self.mark("machine-id")
+        if image and not labdoo:
+            self.out("no Labdoo system on the disk: hostname and permissions left as they are" if root else
+                     "no Linux system found on the disk: only the image was written")
         self.report("done")
 
     # -- disk
@@ -579,6 +617,11 @@ class Installer:
                 f.write(data)
             if name in ("disk", "parts"):
                 self.meta[name] = data.decode("utf-8", "replace")
+        problem = content.image_problem(image["meta"] + [s["name"] for p in image["parts"] for s in p["slices"]])
+        if problem in ("lvm", "compression", "old"):
+            raise InstallError({"lvm": "images with LVM are not supported",
+                                "compression": "only images compressed with gzip are supported",
+                                "old": "images of old Clonezilla versions (without partclone) are not supported"}[problem])
         for name in image["meta"]:
             want = sums.get(name)
             if want and hashlib.md5(open(os.path.join(self.meta_dir, name), "rb").read()).hexdigest() != want:
@@ -598,26 +641,32 @@ class Installer:
         for kind in ("pt.sf", "pt.parted"):
             src = os.path.join(self.meta_dir, f"{img_disk}-{kind}")
             if not os.path.exists(src):
-                raise InstallError(f"{img_disk}-{kind} missing in the image")
+                if kind == "pt.sf":
+                    raise InstallError(f"{img_disk}-{kind} missing in the image")
+                continue
             with open(src, encoding="utf-8", errors="replace") as f:
                 text = f.read()
             with open(os.path.join(self.meta_dir, f"{tgt}-{kind}"), "w", encoding="utf-8") as f:
                 f.write(conv(text))
-        if "label: gpt" not in open(os.path.join(self.meta_dir, f"{tgt}-pt.sf"), encoding="utf-8").read():
-            raise InstallError("only images with a GPT partition table are supported")
-        for tool in ("ocs-expand-gpt-pt", "sfdisk", "parted"):
+        gpt = self.boot["table"] == "gpt"
+        expand = "ocs-expand-gpt-pt" if gpt else "ocs-expand-mbr-pt"
+        for tool in (expand, "sfdisk", "parted"):
             if not which(tool):
                 raise InstallError(f"{tool} not found; start the laptop from the Labdoo RTK stick")
         release_disk(disk, out)
-        # as Clonezilla: clean the MBR, GPT label if there is none, then the
+        # as Clonezilla: clean the MBR, a label of the image's kind, then the
         # proportional partition table (-k1, -icds)
         sh(["dd", "if=/dev/zero", f"of={disk}", "bs=512", "count=1"], out)
-        r = subprocess.run(["parted", "-s", disk, "print"], capture_output=True, text=True, env=clean_env())
-        if re.search(r"Error:.*: unrecognised disk label", (r.stdout or "") + (r.stderr or "")):
-            sh(["parted", "-s", disk, "mklabel", "gpt"], out)
+        if gpt:
+            r = subprocess.run(["parted", "-s", disk, "print"], capture_output=True, text=True, env=clean_env())
+            if re.search(r"Error:.*: unrecognised disk label", (r.stdout or "") + (r.stderr or "")):
+                sh(["parted", "-s", disk, "mklabel", "gpt"], out)
+        else:
+            # also removes a GPT (with its copy at the end of the disk)
+            sh(["parted", "-s", disk, "mklabel", "msdos"], out)
         sfdisk_help = subprocess.run(["sfdisk", "--help"], capture_output=True, text=True, env=clean_env()).stdout or ""
         extra = "--force" + (" --wipe always" if "--wipe" in sfdisk_help else "")
-        sh(["ocs-expand-gpt-pt", "-icds", "--batch", os.path.join(self.meta_dir, f"{tgt}-pt.sf"), disk], out,
+        sh([expand, "-icds", "--batch", os.path.join(self.meta_dir, f"{tgt}-pt.sf"), disk], out,
            env={"EXTRA_SFDISK_OPT": extra})
         sh(["partprobe", disk], out, check=False)
         sh(["udevadm", "settle"], out, check=False)
@@ -630,6 +679,67 @@ class Installer:
                 time.sleep(0.5)
             else:
                 raise InstallError(f"{dev} did not appear after creating the partition table")
+        self._swap(disk)
+
+    def _boot(self):
+        img_disk = (self.meta.get("disk") or "sda").strip().split()[0]
+        try:
+            with open(os.path.join(self.meta_dir, f"{img_disk}-pt.sf"), encoding="utf-8", errors="replace") as f:
+                boot = content.image_boot(f.read())
+        except OSError:
+            boot = None
+        if not boot:
+            raise InstallError(f"{img_disk}-pt.sf missing in the image")
+        return boot
+
+    def _swap(self, disk):
+        """Swap partitions as Clonezilla makes them: mkswap with the UUID and
+        label from swappt-<part>.info (the system's fstab may name them)."""
+        img_disk = (self.meta.get("disk") or "sda").strip().split()[0]
+        for name in sorted(os.listdir(self.meta_dir)):
+            m = re.match(r"^swappt-(.+)\.info$", name)
+            if not m:
+                continue
+            with open(os.path.join(self.meta_dir, name), encoding="utf-8", errors="replace") as f:
+                text = f.read()
+            dev = clonezilla.partition_device(disk, clonezilla.part_number(m.group(1), img_disk))
+            cmd = ["mkswap"]
+            u = re.search(r'^UUID="?([0-9A-Fa-f-]+)', text, re.M)
+            lab = re.search(r'^LABEL="?([^"\n]*)', text, re.M)
+            if u:
+                cmd += ["-U", u.group(1)]
+            if lab and lab.group(1):
+                cmd += ["-L", lab.group(1)]
+            sh(cmd + [dev], self.out, check=False)
+
+    def _boot_code(self, disk):
+        """As ocs-sr: on MBR disks the hidden data between the MBR and the
+        first partition (when it fits), then the boot code (first 446
+        bytes) from <disk>-mbr."""
+        img_disk = (self.meta.get("disk") or "sda").strip().split()[0]
+        hidden = os.path.join(self.meta_dir, f"{img_disk}-hidden-data-after-mbr")
+        mbr = os.path.join(self.meta_dir, f"{img_disk}-mbr")
+        fd = os.open(disk, os.O_RDWR)
+        try:
+            if self.boot["table"] == "dos" and os.path.exists(hidden):
+                with open(hidden, "rb") as f:
+                    data = f.read()
+                sectors = len(data) // 512
+                starts = partition_starts(disk)
+                space = (min(starts) - 1) if starts else 0
+                if sectors and sectors <= space:
+                    os.pwrite(fd, data[:sectors * 512], 512)
+                    self.out(f"hidden data after the MBR restored ({sectors} sectors)")
+                else:
+                    self.out(f"hidden data after the MBR ({sectors} sectors) does not fit before the first partition; left out")
+            if os.path.exists(mbr):
+                with open(mbr, "rb") as f:
+                    code = f.read(446)
+                if len(code) == 446:
+                    os.pwrite(fd, code, 0)
+            os.fsync(fd)
+        finally:
+            os.close(fd)
 
     # -- partition data
 
@@ -681,13 +791,17 @@ class Installer:
         fd = os.open(dev, os.O_RDWR)
         try:
             write = lambda off, data: os.pwrite(fd, data, off)  # noqa: E731
+            raw = p["fs"] == "dd"
             if resume:
-                head = self._read_head(image, p)
-                pc = clonezilla.Partclone(write, size=size, head=head, state=resume["stream"]["sink"])
+                if raw:
+                    pc = clonezilla.Raw(write, size=size, state=resume["stream"]["sink"])
+                else:
+                    head = self._read_head(image, p)
+                    pc = clonezilla.Partclone(write, size=size, head=head, state=resume["stream"]["sink"])
                 st = clonezilla.Stream(pc, resume=resume["stream"])
                 self.out(f"{p['part']}: going on at {fmt_bytes(st.c)}")
             else:
-                pc = clonezilla.Partclone(write, size=size)
+                pc = clonezilla.Raw(write, size=size) if raw else clonezilla.Partclone(write, size=size)
                 st = clonezilla.Stream(pc)
             frag_before = self.frags_done()
             n_before = 0
@@ -722,6 +836,7 @@ class Installer:
             os.fsync(fd)
             self.heads[p["part"]] = pc.head_bytes()
             self.state["data_crc"][p["part"]] = pc.data_crc
+            self.state.setdefault("data_len", {})[p["part"]] = pc.header.data_bytes
             self.state["part"] = None
             self.out(f"{p['part']}: {fmt_bytes(pc.header.data_bytes)} written ({pc.header.fs})")
             self.mark("data:" + p["part"])
@@ -730,20 +845,25 @@ class Installer:
 
     def _verify_part(self, disk, p):
         """Read the written blocks back and compare the CRC32."""
-        head = self.heads.get(p["part"]) or self._read_head(self.plan["image"], p)
-        h = clonezilla.Header(head)
-        runs = clonezilla.bitmap_runs(head[clonezilla.HEADER_LEN:clonezilla.HEADER_LEN + h.bitmap_len], h.total_blocks)
+        if p["fs"] == "dd":
+            block_size = 1
+            runs = [(0, int((self.state.get("data_len") or {}).get(p["part"]) or 0))]
+        else:
+            head = self.heads.get(p["part"]) or self._read_head(self.plan["image"], p)
+            h = clonezilla.Header(head)
+            block_size = h.block_size
+            runs = clonezilla.bitmap_runs(head[clonezilla.HEADER_LEN:clonezilla.HEADER_LEN + h.bitmap_len], h.total_blocks)
         dev = self._part_dev(disk, p)
         fd = os.open(dev, os.O_RDONLY)
         crc = 0
         done = 0
-        total = h.data_bytes or 1
+        total = sum(n for _f, n in runs) * block_size or 1
         last = time.monotonic()
         try:
             drop_cache(fd)  # read from the disk, not from the cache
             for first, count in runs:
-                pos = first * h.block_size
-                left = count * h.block_size
+                pos = first * block_size
+                left = count * block_size
                 while left:
                     b = os.pread(fd, min(8 * CHUNK, left), pos)
                     if not b:
@@ -796,15 +916,25 @@ class Installer:
         p3 = clonezilla.partition_device(disk, 3)
         return p3 if os.path.exists(p3) else clonezilla.partition_device(disk, 2)
 
-    def _mount_root(self, disk):
+    def _mount_root(self, disk, need=True):
+        """Mount the system partition. need: content goes on it, so it must
+        be a Labdoo system; otherwise None when there is no Linux system."""
         dev = self._root_partition(disk)
         os.makedirs(TARGET_MOUNT, exist_ok=True)
         if TARGET_MOUNT in [mp for mps in mounts().values() for mp in mps]:
             sh(["umount", TARGET_MOUNT], self.out, check=False)
-        sh(["mount", dev, TARGET_MOUNT], self.out)
+        if need:
+            sh(["mount", dev, TARGET_MOUNT], self.out)
+        else:
+            r = subprocess.run(["mount", dev, TARGET_MOUNT], capture_output=True, text=True, env=clean_env())
+            if r.returncode != 0:
+                return None
         self.mounted = True
-        if not os.path.isdir(os.path.join(TARGET_MOUNT, "home", "labdoo")):
+        if need and not os.path.isdir(os.path.join(TARGET_MOUNT, "home", "labdoo")):
             raise InstallError(f"{dev} holds no Labdoo system (/home/labdoo missing)")
+        if not need and not os.path.isdir(os.path.join(TARGET_MOUNT, "etc")):
+            self._umount()
+            return None
         return TARGET_MOUNT
 
     def _umount(self):
@@ -1069,8 +1199,11 @@ def find_roots(top, depth=3):
     top = os.path.abspath(top)
     for dirpath, dirnames, filenames in os.walk(top):
         rel_depth = dirpath[len(top):].count(os.sep)
-        if "clonezilla-img" in filenames:
-            roots.add(os.path.dirname(os.path.dirname(dirpath)))
+        if content.is_image_dir(filenames):
+            # GENERIC_images/<image> as on Labdoo's install disk; an image put
+            # elsewhere: the folder that holds it
+            parent = os.path.dirname(dirpath)
+            roots.add(os.path.dirname(parent) if os.path.basename(parent) == content.IMAGES_DIR else parent)
             dirnames[:] = []
             continue
         if dirpath.endswith(os.path.join("wiki-archive", "content_list")):
@@ -1103,10 +1236,12 @@ def scan_root(root):
             return []
 
     images = []
-    for name in subdirs(content.IMAGES_DIR):
-        rel = f"{content.IMAGES_DIR}/{name}"
+    for rel in content.find_images(root):
+        files = files_in(rel)
+        if content.image_problem(files):
+            continue
         try:
-            images.append(content.image_plan(rel, files_in(rel)))
+            images.append(content.image_plan(rel, files, content.read_boot(os.path.join(root, *rel.split("/")))))
         except clonezilla.ImageError:
             continue
     wikis = {lang: files_in(f"{content.WIKIS_DIR}/{lang}") for lang in subdirs(content.WIKIS_DIR)}
@@ -1149,8 +1284,12 @@ def scan_media(exclude_disk=None):
             if r.returncode != 0:
                 continue
         roots = find_roots(mp)
+        seen = set()
         for root in roots:
             entry = scan_root(root)
+            # a root inside another one: its images were found there already
+            entry["images"] = [i for i in entry["images"] if os.path.join(root, i["path"]) not in seen]
+            seen.update(os.path.join(root, i["path"]) for i in entry["images"])
             if not entry["images"] and not entry["lists"]:
                 continue
             entry.update({

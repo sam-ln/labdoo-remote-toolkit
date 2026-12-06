@@ -277,3 +277,33 @@ def test_jobs_report_downloads_on_the_last_job():
     done = [info for kind, info in events if kind == "finished"]
     assert [d["downloads"] for d in done[:2]] == [[], []]
     assert done[2]["last"] and done[2]["downloads"] == [{"title": "Download A", "error": None}, {"title": "Download B", "error": "bad"}]
+
+
+def test_manual_images_in_manager_and_install_dialog(app, store):
+    from content_fixture import MBR_IMAGE, make_manual
+
+    make_manual(store.root)
+    dlg = contentgui.ContentManagerDialog(None, store, Cfg())
+    rows = {}
+    for i in range(dlg.tree.topLevelItemCount()):
+        row = dlg.tree.topLevelItem(i).data(0, gui.Qt.UserRole)
+        if row:
+            rows[row["name"]] = dlg.tree.topLevelItem(i)
+    assert rows[MBR_IMAGE].text(3) == "added manually" and rows[IMAGE].text(3) == "downloaded"
+    rows[MBR_IMAGE].setSelected(True)
+    assert dlg.btn_write.isEnabled() and dlg.btn_delete.isEnabled() and not dlg.btn_download.isEnabled()
+    assert "Added by hand" in dlg.description.text()
+    dlg.close()
+
+    ilg, _calls = make_dialog(store)
+    labels = [ilg.image.itemText(i) for i in range(ilg.image.count())]
+    assert f"{MBR_IMAGE} (added manually)" in labels
+    assert ilg.image.currentText() == IMAGE  # the downloaded image is preselected
+    ilg.image.setCurrentIndex(labels.index(f"{MBR_IMAGE} (added manually)"))
+    assert "legacy BIOS mode only" in ilg.description.text()
+    assert "switch the BIOS to legacy mode" in ilg.warnings.text()  # the laptop started in UEFI mode
+    assert ilg.params("S1")["plan"]["image"]["boot"]["table"] == "dos"
+    # a laptop in legacy BIOS mode: fine for this image
+    ilg2, _c = make_dialog(store, dict(PROBE, uefi=False))
+    ilg2.image.setCurrentIndex(labels.index(f"{MBR_IMAGE} (added manually)"))
+    assert "UEFI" not in ilg2.warnings.text() and "legacy" not in ilg2.warnings.text()
