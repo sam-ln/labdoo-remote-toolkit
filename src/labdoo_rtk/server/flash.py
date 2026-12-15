@@ -25,6 +25,7 @@ import urllib.error
 import urllib.request
 import zipfile
 from dataclasses import dataclass
+from pathlib import Path
 
 from .. import __version__
 from . import config
@@ -671,7 +672,7 @@ def unmount_all(disk):
         _diskutil("unmountDisk", "/dev/" + mac_whole_disk(disk.path))
         return
     try:
-        mounts = open("/proc/mounts").read().splitlines()
+        mounts = Path("/proc/mounts").read_text().splitlines()
     except OSError:
         return
     base = os.path.basename(disk.path)
@@ -680,7 +681,7 @@ def unmount_all(disk):
         if src.startswith("/dev/") and os.path.basename(os.path.realpath(src)).startswith(base):
             mp = mp.replace("\\040", " ")
             subprocess.run(["umount", mp], capture_output=True)
-            if mp in open("/proc/mounts").read():
+            if mp in Path("/proc/mounts").read_text():
                 subprocess.run(["umount", "-l", mp], capture_output=True)
 
 
@@ -850,7 +851,7 @@ def install_ventoy(tool, disk, progress=None, usb_check=True):
         # not cancellable: stopping half way leaves a broken stick
         while p.poll() is None or not os.path.exists(done_file):
             try:
-                pct = int(open(os.path.join(tool_dir, "cli_percent.txt")).read().strip() or 0)
+                pct = int(Path(tool_dir, "cli_percent.txt").read_text().strip() or 0)
                 if progress:
                     progress(pct / 100)
             except (OSError, ValueError):
@@ -864,13 +865,13 @@ def install_ventoy(tool, disk, progress=None, usb_check=True):
                 break
             time.sleep(0.5)
         try:
-            ok = open(done_file).read().strip() == "0"
+            ok = Path(done_file).read_text().strip() == "0"
         except OSError:
             ok = False
         if not ok:
             log_txt = ""
             try:
-                log_txt = open(os.path.join(tool_dir, "cli_log.txt"), errors="replace").read()[-600:]
+                log_txt = Path(tool_dir, "cli_log.txt").read_text(errors="replace")[-600:]
             except OSError:
                 pass
             raise FlashError("Ventoy installation failed. " + log_txt.strip())

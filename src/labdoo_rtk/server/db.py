@@ -313,7 +313,7 @@ class Database:
             fields.get("labdoo_model"),
             fields.get("notes"),
             js(fields.get("manual")),
-            js(sorted(set(int(i) for i in marker_ids))),
+            js(sorted({int(i) for i in marker_ids})),
             js(fields.get("installed")),
         )
         with self.lock:
@@ -396,7 +396,7 @@ class Database:
 
     def set_device_markers(self, serial, ids):
         with self.lock:
-            self._store_markers(serial, sorted(set(int(i) for i in ids)))
+            self._store_markers(serial, sorted({int(i) for i in ids}))
             self.conn.commit()
 
     def seed_markers(self, examples):

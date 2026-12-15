@@ -52,6 +52,7 @@ import urllib.parse
 import urllib.request
 import uuid
 import zlib
+from pathlib import Path
 
 from ..common import clonezilla, content, fmt
 from .util import IS_LINUX, clean_env, read_file, which
@@ -767,7 +768,7 @@ class Installer:
             )
         for name in image["meta"]:
             want = sums.get(name)
-            if want and hashlib.md5(open(os.path.join(self.meta_dir, name), "rb").read()).hexdigest() != want:
+            if want and hashlib.md5(Path(self.meta_dir, name).read_bytes()).hexdigest() != want:
                 raise InstallError(f"{name} of the image is damaged (MD5)")
 
     def _partition(self, disk):

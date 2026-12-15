@@ -28,6 +28,7 @@ import re
 import subprocess
 import threading
 import time
+from pathlib import Path
 
 from .collectors import storage
 from .util import IS_LINUX, clean_env, run, which
@@ -104,7 +105,7 @@ def _on_disk(dev, name):
 
 def _release(disk, emit):
     """Unmount partitions and disable swap on the target disk."""
-    swaps = (open("/proc/swaps").read() if os.path.exists("/proc/swaps") else "").splitlines()[1:]
+    swaps = (Path("/proc/swaps").read_text() if os.path.exists("/proc/swaps") else "").splitlines()[1:]
     for line in swaps:
         dev = line.split()[0]
         if _on_disk(dev, disk["name"]):

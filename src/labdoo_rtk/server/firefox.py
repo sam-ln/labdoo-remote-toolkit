@@ -67,7 +67,7 @@ def _num(x, digits=0):
     if x is None:
         return ""
     if digits == 0:
-        return str(int(round(x)))
+        return str(round(x))
     return f"{round(x, digits):g}"
 
 

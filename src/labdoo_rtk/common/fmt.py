@@ -5,7 +5,7 @@ def fmt_duration(seconds):
     """~5 min, ~1 h 20 min."""
     if seconds is None:
         return None
-    m = int(round(seconds / 60))
+    m = round(seconds / 60)
     if m < 1:
         return "<1 min"
     if m < 60:
