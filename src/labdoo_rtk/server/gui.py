@@ -208,28 +208,6 @@ def marker_dot(painter, x, y, size, color):
     painter.restore()
 
 
-def check_icon(size=12):
-    """The tick on a set marker (its dot would vanish in the chip colour)."""
-    pm = _hidpi_pixmap(size)
-    p = QPainter(pm)
-    p.setRenderHint(QPainter.Antialiasing)
-    pen = p.pen()
-    pen.setColor(QColor("#222222"))
-    pen.setWidthF(size / 6)
-    pen.setCapStyle(Qt.RoundCap)
-    pen.setJoinStyle(Qt.RoundJoin)
-    p.setPen(pen)
-    p.drawPolyline(
-        [
-            QPoint(int(size * 0.15), int(size * 0.55)),
-            QPoint(int(size * 0.42), int(size * 0.8)),
-            QPoint(int(size * 0.88), int(size * 0.22)),
-        ]
-    )
-    p.end()
-    return QIcon(pm)
-
-
 def marker_icon(color, size=12):
     pm = _hidpi_pixmap(size)
     p = QPainter(pm)
@@ -371,14 +349,6 @@ class FlowLayout(QLayout):
             x += hint.width() + sp
             line = max(line, hint.height())
         return y + line + m.bottom() - outer.y()
-
-
-def marker_chip_style(color):
-    c = QColor(color)
-    return (
-        "QToolButton { border: 1px solid palette(mid); border-radius: 11px; padding: 3px 10px; }"
-        f"QToolButton:checked {{ background: {c.name()}; border-color: {c.darker(150).name()}; color: #222; }}"
-    )
 
 
 class MarkerField(QFrame):
@@ -1707,9 +1677,6 @@ class TasksTab(QWidget):
         for table in (self.active, self.scheduled, self.previous):
             table.itemSelectionChanged.connect(lambda t=table: self._selected(t))
 
-    def current_id(self):
-        return self.selected_id
-
     def current(self):
         return next((t for t in self.tasks if t["id"] == self.selected_id), None)
 
@@ -1946,9 +1913,6 @@ class Job(QObject):
         self.thread.join(None if msecs is None else msecs / 1000)
         return not self.thread.is_alive()
 
-    def isRunning(self):
-        return self.thread.is_alive()
-
     def run(self):
         try:
             result = self.fn(
@@ -2111,7 +2075,6 @@ class LabdooImportDialog(QDialog):
         self.cfg = cfg
         self.db = db
         self.job = None
-        self.user_entries = []
         self.entries, self.missing = [], []
         self.setWindowTitle(_("Import from Labdoo"))
         self.resize(820, 560)
@@ -2258,7 +2221,6 @@ class LabdooImportDialog(QDialog):
                 self.cfg.labdoo_user = uid
             except OSError:
                 pass
-        self.user_entries = entries
         serials, ids = self._known()
         rows = []
         for e in entries:
@@ -3271,7 +3233,6 @@ class IntroDialog(QDialog):
             lay.addLayout(box)
 
         self._open_usb = open_usb
-        self._get_extension = get_extension
         usb = QPushButton(_("Prepare USB Boot Device…"))
         usb.clicked.connect(self._usb)
         step(

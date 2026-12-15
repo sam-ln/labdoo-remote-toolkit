@@ -53,10 +53,6 @@ def interface_info(iface):
     }
 
 
-def has_ipv4(iface):
-    return ipv4_address(iface) is not None
-
-
 def ipv4_address(iface):
     rc, out, _ = run(["ip", "-4", "-o", "addr", "show", "dev", iface])
     m = re.search(r"inet (\d+\.\d+\.\d+\.\d+)", out) if rc == 0 else None
@@ -100,7 +96,9 @@ def rfkill_unblock():
 def _wifi_pci_devices():
     rc, out, _ = run(["lspci", "-nn"])
     return [
-        ln.split(": ", 1)[-1] for ln in out.splitlines() if re.search(r"network controller|wireless|802\.11", ln, re.IGNORECASE)
+        ln.split(": ", 1)[-1]
+        for ln in out.splitlines()
+        if re.search(r"network controller|wireless|802\.11", ln, re.IGNORECASE)
     ]
 
 

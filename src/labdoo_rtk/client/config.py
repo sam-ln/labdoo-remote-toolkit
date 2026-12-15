@@ -29,7 +29,6 @@ DEFAULTS = {
     "wifi": {
         "ssid": "",
         "psk": "",
-        "interface": "",
     },
     "checks": {
         "stress_seconds": "60",
@@ -144,7 +143,6 @@ class ClientConfig:
     retry_interval: float
     wifi_ssid: str
     wifi_psk: str
-    wifi_interface: str
     stress_seconds: int
     bluetooth_scan_seconds: int
     assumed_load_watts: float
@@ -209,7 +207,6 @@ def load(path=None):
         retry_interval=get("server", "retry_interval", "float"),
         wifi_ssid=get("wifi", "ssid"),
         wifi_psk=get("wifi", "psk"),
-        wifi_interface=get("wifi", "interface"),
         stress_seconds=get("checks", "stress_seconds", "int"),
         bluetooth_scan_seconds=get("checks", "bluetooth_scan_seconds", "int"),
         assumed_load_watts=get("checks", "assumed_load_watts", "float"),

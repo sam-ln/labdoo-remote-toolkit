@@ -6,7 +6,6 @@ from labdoo_rtk.client import wifi
 class Cfg:
     wifi_ssid = "Labdoo WLAN"
     wifi_psk = "secret123"
-    wifi_interface = ""
 
 
 SERVICES = (

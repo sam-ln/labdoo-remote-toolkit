@@ -523,11 +523,7 @@ def _prune(keep):
     d = os.path.dirname(keep)
     for name in os.listdir(d):
         path = os.path.join(d, name)
-        base = (
-            name[: -len(".sha256")]
-            if name.endswith(".sha256")
-            else name.removesuffix(".part")
-        )
+        base = name[: -len(".sha256")] if name.endswith(".sha256") else name.removesuffix(".part")
         if re.match(r"^Labtix_.+_labdoo-rtk-.+\.iso$", base, re.IGNORECASE) and base != os.path.basename(keep):
             _remove(path)
 

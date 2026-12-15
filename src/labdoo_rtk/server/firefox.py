@@ -28,8 +28,6 @@ HOST_EXE = "labdoo-rtk-firefox-host" + (".exe" if sys.platform == "win32" else "
 SETTINGS_NAME = "native-host.json"
 WIPED_NOTE = "Data has been securely wiped."
 
-# SMBIOS chassis types
-LAPTOP_CHASSIS = {8, 9, 10, 11, 14, 30, 31, 32}
 DESKTOP_CHASSIS = {3, 4, 5, 6, 7, 13, 15, 16, 24, 35, 36}
 
 

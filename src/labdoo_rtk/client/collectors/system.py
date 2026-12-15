@@ -1,7 +1,6 @@
 """Serial number, model, CPU, RAM, manufacturing year."""
 
 import glob
-import json
 import os
 import platform
 import re
@@ -305,7 +304,3 @@ def os_info():
         if m:
             info["os_release"] = m.group(1)
     return info
-
-
-def dump_json(obj):
-    return json.dumps(obj, indent=2, default=str)

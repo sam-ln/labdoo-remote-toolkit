@@ -37,18 +37,6 @@ LISTS_DIR = "wiki-archive/content_list"
 WIKIS_DIR = "wiki-archive/wikis"
 KIWIX_DIR = "wiki-archive/kiwix/wikis"
 
-# small files of an image directory, fetched before the partition data
-IMAGE_META = (
-    "clonezilla-img",
-    "disk",
-    "parts",
-    "MD5SUM",
-    "efi-nvram.dat",
-    "blkid.list",
-    "dev-fs.list",
-    "Info-img-id.txt",
-)
-
 
 def _block(lines, head):
     """Lines of the block that starts with head, up to the first empty line
