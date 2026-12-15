@@ -11,13 +11,15 @@ from PySide6.QtCore import QCoreApplication, QEvent
 
 from mock_server import build, gui
 
+from labdoo_rtk.server import details, markers, usbdialog
+
 OUT = sys.argv[1] if len(sys.argv) > 1 else "manual"
 os.makedirs(OUT, exist_ok=True)
 app, db, backend, cfg = build()
 gui.flash.usb_disks = lambda: [gui.flash.Disk(r"\\.\PhysicalDrive2", 2, "SanDisk Ultra USB 3.0", 32_000_000_000)]
 CURRENT = "[server]\nhost = 192.168.0.35\nport = 47810\ntoken = x\n[wifi]\nssid = Labdoo-Hub\npsk = x\n"
-gui.stick.discover = lambda extra=None: [
-    gui.stick.Target("raw-disk", r"\\.\PhysicalDrive2", "disk 2: SanDisk Ultra USB 3.0, 32.0 GB", current=CURRENT)
+usbdialog.stick.discover = lambda extra=None: [
+    usbdialog.stick.Target("raw-disk", r"\\.\PhysicalDrive2", "disk 2: SanDisk Ultra USB 3.0, 32.0 GB", current=CURRENT)
 ]
 gui.server_config.load_client_defaults = lambda c: {
     "ssid": "Labdoo-Hub",
@@ -47,7 +49,7 @@ def select(w, serial):
 
 
 def expand(w, key):
-    for er in w.detail.findChildren(gui.ExpandableRow):
+    for er in w.detail.findChildren(details.ExpandableRow):
         if er.key == key and er.isVisibleTo(w):
             er.toggle()
     app.processEvents()
@@ -67,7 +69,7 @@ db.finish_command("a1", 0, None)
 save(gui.IntroDialog(None, lambda: None, lambda: None), "intro.png")
 
 # markers on two laptops
-db.seed_markers(gui.example_markers())
+db.seed_markers(markers.example_markers())
 pickup, adapter, battery = (m["id"] for m in db.markers())
 db.set_device_markers("PF0KX3LM", [pickup, adapter])
 db.set_device_markers("CN0X7K2D", [battery])
@@ -113,7 +115,7 @@ cd.cmd.setText("lsusb; uptime")
 save(cd, "command.png")
 
 # USB dialog with Advanced open
-ud = gui.UsbDialog(w, cfg)
+ud = usbdialog.UsbDialog(w, cfg)
 ud.adv_toggle.setChecked(True)
 ud.refresh_all()
 ud.resize(760, 760)

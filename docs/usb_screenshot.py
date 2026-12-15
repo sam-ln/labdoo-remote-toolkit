@@ -7,7 +7,7 @@ import os, sys, tempfile
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "src"))
 from PySide6.QtWidgets import QApplication
-from labdoo_rtk.server import gui, main as smain, i18n, flash, stick
+from labdoo_rtk.server import flash, gui, i18n, main as smain, stick, usbdialog
 from labdoo_rtk.server import config as server_config
 
 app = QApplication([])
@@ -35,7 +35,7 @@ class C:
     path = os.path.join(d, "x.ini")
 
 
-dlg = gui.UsbDialog(None, C())
+dlg = usbdialog.UsbDialog(None, C())
 dlg.show()
 app.processEvents()
 dlg.refresh_all()

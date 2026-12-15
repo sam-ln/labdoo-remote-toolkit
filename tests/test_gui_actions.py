@@ -12,7 +12,7 @@ from fakes import LaptopJobs, connect
 from sample_report import SAMPLE
 
 from labdoo_rtk.common import version as versions
-from labdoo_rtk.server import gui, i18n, present
+from labdoo_rtk.server import devicelist, gui, i18n, markers, pickers, present
 from labdoo_rtk.server.db import Database
 
 
@@ -217,7 +217,7 @@ def test_menu_delete_and_recheck(win, monkeypatch):
 
 def test_device_pick_dialog(win):
     w = win
-    d = gui.DevicePickDialog(None, w.db, "Export", "text", [("CSV", "csv"), ("JSON", "json")], ["OFF"])
+    d = pickers.DevicePickDialog(None, w.db, "Export", "text", [("CSV", "csv"), ("JSON", "json")], ["OFF"])
     assert d.selected() == ["OFF"] and d.count.text() == "1 of 3 selected"
     csv, json_ = d.choice_buttons
     d.table.clearSelection()
@@ -236,10 +236,10 @@ def test_wiped_column(win):
     m = w.model
     rows = {m.serial_at(r): r for r in range(m.rowCount())}
     UR = gui.Qt.UserRole
-    assert m.headerData(gui.WIPED_COL, gui.Qt.Horizontal) == "Wiped"
-    assert m.data(m.index(rows["WIPING"], gui.WIPED_COL), UR) == 2
-    assert m.data(m.index(rows["OFF"], gui.WIPED_COL), UR) == 0
-    assert m.data(m.index(rows["OFF"], gui.WIPED_COL), gui.Qt.ToolTipRole) is None
+    assert m.headerData(devicelist.WIPED_COL, gui.Qt.Horizontal) == "Wiped"
+    assert m.data(m.index(rows["WIPING"], devicelist.WIPED_COL), UR) == 2
+    assert m.data(m.index(rows["OFF"], devicelist.WIPED_COL), UR) == 0
+    assert m.data(m.index(rows["OFF"], devicelist.WIPED_COL), gui.Qt.ToolTipRole) is None
     w.grab()  # tick, spinner and empty cell drawn
 
 
@@ -266,8 +266,8 @@ def test_update_check_versions():
 
 
 def test_marker_chips_spacing_and_height(app):
-    f = gui.MarkerField()
-    defs = [{"id": i, "name": f"Marker number {i}", "color": gui.MARKER_COLORS[i]} for i in range(5)]
+    f = markers.MarkerField()
+    defs = [{"id": i, "name": f"Marker number {i}", "color": markers.MARKER_COLORS[i]} for i in range(5)]
     f.set_markers(defs, [0])
     f.resize(500, f.flow.heightForWidth(500))
     f.show()
@@ -289,7 +289,7 @@ def test_marker_chips_spacing_and_height(app):
 
 def test_marker_filter_and_about_not_squeezed(win):
     w = win
-    w.db.seed_markers([("A very long marker name", gui.MARKER_COLORS[0])])
+    w.db.seed_markers([("A very long marker name", markers.MARKER_COLORS[0])])
     w.db.set_device_markers("IDLE", [w.db.markers()[0]["id"]])
     w.reload()
     QtWidgets.QApplication.processEvents()
@@ -620,7 +620,7 @@ def test_only_one_installation_per_laptop(win, monkeypatch):
 
 def test_serial_column_hidden_with_labdoo_data(win):
     w = win
-    col = [k for k, _l in gui.COLUMNS].index("serial")
+    col = [k for k, _l in devicelist.COLUMNS].index("serial")
     w._show_labdoo(True)
     assert w.table.isColumnHidden(col)
     w._show_labdoo(False)
