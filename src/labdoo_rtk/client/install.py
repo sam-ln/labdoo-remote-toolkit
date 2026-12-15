@@ -621,49 +621,7 @@ class Installer:
             raise InstallError("the content comes from the disk the image would be written to; choose another disk")
         self.frags = Fragments(self.fragment)
         if image:
-            self._fetch_meta(image)
-            boot = self.boot = self._boot()
-            if not uefi() and not boot["bios"]:
-                raise InstallError(
-                    "the laptop started in legacy BIOS mode; this image needs UEFI (switch the BIOS to UEFI and start the stick again)"
-                )
-            if uefi() and not boot["uefi"]:
-                self.out(
-                    "this image starts only in legacy BIOS mode: switch the BIOS to legacy mode (CSM) after the installation"
-                )
-            if not uefi() and boot["uefi"]:
-                self.out(
-                    "the stick was started in legacy BIOS mode: no UEFI boot entry can be set, the laptop will "
-                    "start the system only in legacy mode (CSM). For UEFI, start the stick in UEFI mode."
-                )
-            if not self.done("partition"):
-                self.report("partition table", phase="partition")
-                self._partition(disk)
-                self.mark("partition")
-            for p in image["parts"]:
-                if not self.done("data:" + p["part"]):
-                    self._write_part(disk, p)
-            if self.verify:
-                for p in image["parts"]:
-                    if not self.done("verify:" + p["part"]):
-                        self._verify_part(disk, p)
-            elif not self.done("verify"):
-                self.out("check of the written data left out")
-                self.mark("verify")
-            if not self.done("bootcode"):
-                self.report("boot code", phase="boot")
-                self._boot_code(disk)
-                self.mark("bootcode")
-            if not self.done("resize"):
-                self.report("resize", phase="boot")
-                for p in image["parts"]:
-                    self._resize(self._part_dev(disk, p))
-                self.mark("resize")
-            if not self.done("efi"):
-                if boot["table"] == "gpt" and uefi():
-                    self.report("boot entry", phase="boot")
-                    self._efi(disk)
-                self.mark("efi")
+            self._write_image(disk, image)
         cont = self.plan.get("content")
         root = self._mount_root(disk, need=bool(cont))
         labdoo = bool(root) and os.path.isdir(os.path.join(root, "home", "labdoo"))
@@ -673,16 +631,7 @@ class Installer:
             self._hostname(root)
             self.mark("system")
         if cont:
-            for lang in cont["langs"]:
-                for item in [i for i in lang["items"] if i["kind"] == "wiki"]:
-                    if not self.done("content:" + item["path"]):
-                        self._unpack(root, item)
-                if not self.done("homepages:" + lang["lang"]):
-                    self._homepages(root, lang["homepages"])
-                    self.mark("homepages:" + lang["lang"])
-                for item in [i for i in lang["items"] if i["kind"] == "kiwix"]:
-                    if not self.done("content:" + item["path"]):
-                        self._copy_kiwix(root, item)
+            self._install_content(root, cont)
         if (cont or image) and labdoo:
             if not self.done("permissions"):
                 self.report("permissions", phase="permissions")
@@ -698,6 +647,65 @@ class Installer:
                 else "no Linux system found on the disk: only the image was written"
             )
         self.report("done", phase="permissions")
+
+    def _write_image(self, disk, image):
+        """Partition table, partition data, check, boot code, resize and boot entry."""
+        self._fetch_meta(image)
+        boot = self.boot = self._boot()
+        if not uefi() and not boot["bios"]:
+            raise InstallError(
+                "the laptop started in legacy BIOS mode; this image needs UEFI (switch the BIOS to UEFI and start the stick again)"
+            )
+        if uefi() and not boot["uefi"]:
+            self.out(
+                "this image starts only in legacy BIOS mode: switch the BIOS to legacy mode (CSM) after the installation"
+            )
+        if not uefi() and boot["uefi"]:
+            self.out(
+                "the stick was started in legacy BIOS mode: no UEFI boot entry can be set, the laptop will "
+                "start the system only in legacy mode (CSM). For UEFI, start the stick in UEFI mode."
+            )
+        if not self.done("partition"):
+            self.report("partition table", phase="partition")
+            self._partition(disk)
+            self.mark("partition")
+        for p in image["parts"]:
+            if not self.done("data:" + p["part"]):
+                self._write_part(disk, p)
+        if self.verify:
+            for p in image["parts"]:
+                if not self.done("verify:" + p["part"]):
+                    self._verify_part(disk, p)
+        elif not self.done("verify"):
+            self.out("check of the written data left out")
+            self.mark("verify")
+        if not self.done("bootcode"):
+            self.report("boot code", phase="boot")
+            self._boot_code(disk)
+            self.mark("bootcode")
+        if not self.done("resize"):
+            self.report("resize", phase="boot")
+            for p in image["parts"]:
+                self._resize(self._part_dev(disk, p))
+            self.mark("resize")
+        if not self.done("efi"):
+            if boot["table"] == "gpt" and uefi():
+                self.report("boot entry", phase="boot")
+                self._efi(disk)
+            self.mark("efi")
+
+    def _install_content(self, root, cont):
+        """Wikis, start pages and Kiwix files of each language."""
+        for lang in cont["langs"]:
+            for item in [i for i in lang["items"] if i["kind"] == "wiki"]:
+                if not self.done("content:" + item["path"]):
+                    self._unpack(root, item)
+            if not self.done("homepages:" + lang["lang"]):
+                self._homepages(root, lang["homepages"])
+                self.mark("homepages:" + lang["lang"])
+            for item in [i for i in lang["items"] if i["kind"] == "kiwix"]:
+                if not self.done("content:" + item["path"]):
+                    self._copy_kiwix(root, item)
 
     # -- disk
 
