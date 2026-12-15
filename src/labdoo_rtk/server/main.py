@@ -170,7 +170,7 @@ def main(argv=None):
     # again once the start (network, firewall question) has settled
     from PySide6.QtCore import QTimer
 
-    from .gui import bring_to_front
+    from .widgets import bring_to_front
 
     QTimer.singleShot(0, lambda: bring_to_front(win))
     QTimer.singleShot(1500, lambda: bring_to_front(win) if not QApplication.activeWindow() else None)
