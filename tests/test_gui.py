@@ -144,7 +144,13 @@ def test_main_window(app, tmp_path, monkeypatch):
 def test_shred_dialog(app):
     # hard disks only: 3 random passes, no SSD option
     dlg = gui.ShredDialog(None, [("S", "Model", ["sda: 500 GB HDD"])])
-    assert dlg.params() == {"passes": 3, "pattern": "random", "zero_pass": False, "secure_erase": False, "shutdown": False}
+    assert dlg.params() == {
+        "passes": 3,
+        "pattern": "random",
+        "zero_pass": False,
+        "secure_erase": False,
+        "shutdown": False,
+    }
     assert not dlg.secure.isVisibleTo(dlg)
     dlg.secure.setChecked(True)
     assert dlg.params()["secure_erase"] is False
@@ -215,8 +221,14 @@ def test_usb_dialog_state_after_restart(app, monkeypatch, tmp_path):
 
     disks = [flash.Disk("/dev/sdy", -1, "A", 8_000_000_000), flash.Disk("/dev/sdz", -1, "B", 16_000_000_000, True)]
     monkeypatch.setattr(flash, "usb_disks", lambda: disks)
-    monkeypatch.setattr(stick, "discover", lambda extra=(): [
-        stick.Target("raw-disk", "/dev/sdy", "A", current=""), stick.Target("raw-disk", "/dev/sdz", "B", current="")])
+    monkeypatch.setattr(
+        stick,
+        "discover",
+        lambda extra=(): [
+            stick.Target("raw-disk", "/dev/sdy", "A", current=""),
+            stick.Target("raw-disk", "/dev/sdz", "B", current=""),
+        ],
+    )
     monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path))
     monkeypatch.setenv("APPDATA", str(tmp_path))
 
@@ -251,7 +263,11 @@ def test_relaunch_args():
     from labdoo_rtk.server import stick
 
     assert stick.relaunch_args(["-c", "x.ini", "--usb-dialog", "old.json"], ["--usb-dialog", "new.json"]) == [
-        "-c", "x.ini", "--usb-dialog", "new.json"]
+        "-c",
+        "x.ini",
+        "--usb-dialog",
+        "new.json",
+    ]
     assert stick.relaunch_args(["--usb-dialog=a", "-v"]) == ["-v"]
 
 
@@ -411,8 +427,11 @@ def test_labdoo_import_dialog(app, tmp_path, monkeypatch):
     assert "4 laptop(s) imported" in shown[0] and "1 already in the list" in shown[0] and "99999" in shown[0]
 
     # by IDs: pages are read one by one
-    monkeypatch.setattr(labdoo, "fetch_entry", lambda lid: {"id": lid, "serial": "NEW1", "model": "X", "status": "S0"}
-                        if lid == "000000777" else None)
+    monkeypatch.setattr(
+        labdoo,
+        "fetch_entry",
+        lambda lid: {"id": lid, "serial": "NEW1", "model": "X", "status": "S0"} if lid == "000000777" else None,
+    )
     d = gui.LabdooImportDialog(None, cfg, db)
     assert d.tabs.currentIndex() == 1  # the last user is remembered
     d.tabs.setCurrentIndex(0)
@@ -516,7 +535,9 @@ def test_print_labels(app, tmp_path, monkeypatch):
     for serial in ("A1", "B2"):
         for row in range(w.proxy.rowCount()):
             if w.model.serial_at(w.proxy.mapToSource(w.proxy.index(row, 0)).row()) == serial:
-                w.table.selectionModel().select(w.proxy.index(row, 0), gui.QItemSelectionModel.Select | gui.QItemSelectionModel.Rows)
+                w.table.selectionModel().select(
+                    w.proxy.index(row, 0), gui.QItemSelectionModel.Select | gui.QItemSelectionModel.Rows
+                )
     run()
     assert seen["rows"] == 3 and sorted(seen["pre"]) == ["A1", "B2"]
     assert sorted(asked[-1]) == ["000067210", "000067211"]
@@ -571,6 +592,7 @@ def test_delete_key_and_dont_ask(app, tmp_path, monkeypatch):
             asked.append(box.text())
             box.checkBox().setChecked(tick)
             return reply
+
         monkeypatch.setattr(gui.QMessageBox, "exec", fake_exec)
 
     # No: nothing deleted
@@ -695,7 +717,11 @@ def test_markers(app, tmp_path, monkeypatch):
     assert db.seed_markers(gui.example_markers()) is False  # not again
     w.reload()
     assert [w.marker_filter.itemText(i) for i in range(w.marker_filter.count())] == [
-        "All markers", "Waiting for pickup", "Needs power adapter", "Without marker"]
+        "All markers",
+        "Waiting for pickup",
+        "Needs power adapter",
+        "Without marker",
+    ]
 
     # no laptop has a marker: no column, no filter box
     assert w.table.isColumnHidden(gui.MARKERS_COL) and w.marker_filter.isHidden()
@@ -729,7 +755,9 @@ def test_markers(app, tmp_path, monkeypatch):
     w.grab()  # dots drawn
 
     def shown():
-        return sorted(w.model.serial_at(w.proxy.mapToSource(w.proxy.index(r, 0)).row()) for r in range(w.proxy.rowCount()))
+        return sorted(
+            w.model.serial_at(w.proxy.mapToSource(w.proxy.index(r, 0)).row()) for r in range(w.proxy.rowCount())
+        )
 
     # filter by marker, without marker, and by name in the text filter
     w.marker_filter.setCurrentIndex(w.marker_filter.findData(adapter))
@@ -763,7 +791,9 @@ def test_markers(app, tmp_path, monkeypatch):
     # edit and delete: the laptops follow
     db.update_marker(adapter, "Netzteil fehlt", "#123456")
     w.reload()
-    assert w.model.marker_names(next(i for i, r in enumerate(w.model.rows) if r["serial"] == "A1")) == ["Netzteil fehlt"]
+    assert w.model.marker_names(next(i for i, r in enumerate(w.model.rows) if r["serial"] == "A1")) == [
+        "Netzteil fehlt"
+    ]
     db.delete_marker(adapter)
     assert db.get("A1")["markers"] == [] and db.get("B2")["markers"] == [pickup]
     w.reload()

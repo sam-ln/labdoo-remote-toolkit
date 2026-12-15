@@ -89,8 +89,13 @@ class Client:
         if kind == J.TESTS and self.jobs.of_kind(J.INFO):
             kind = J.INFO
         if kind:
-            self.activity[kind] = {"stage": stage, "detail": detail, "progress": progress, "eta": eta,
-                                   "install": extra.get("install")}
+            self.activity[kind] = {
+                "stage": stage,
+                "detail": detail,
+                "progress": progress,
+                "eta": eta,
+                "install": extra.get("install"),
+            }
             job = self.jobs.of_kind(kind)
             if job and kind == J.TESTS and not quiet:  # the information read is no task
                 self._job_output(job["id"], _stage_line(stage, detail) + "\n")
@@ -136,8 +141,15 @@ class Client:
 
     def _run_checks(self, job, tests=True):
         try:
-            completed = checks.run_all(self.cfg, self.serial_info, self.wifi_iface, self.set_stage, self.send_report,
-                                       tests, stop=self.checks_stop)
+            completed = checks.run_all(
+                self.cfg,
+                self.serial_info,
+                self.wifi_iface,
+                self.set_stage,
+                self.send_report,
+                tests,
+                stop=self.checks_stop,
+            )
         except Exception as exc:
             log.exception("checks failed")
             self.set_stage("done", f"checks aborted: {exc}")
@@ -323,8 +335,16 @@ class Client:
                     "shredding", detail, None if fraction is None else round(fraction, 4), quiet=True, eta=eta
                 )
 
-            results = shred.shred_all(self.cfg.shred_exclude_usb, out, opts, on_progress, self.shred_stop, only,
-                                      resume=resume, on_checkpoint=lambda st: self._checkpoint(cid, J.WIPE, st))
+            results = shred.shred_all(
+                self.cfg.shred_exclude_usb,
+                out,
+                opts,
+                on_progress,
+                self.shred_stop,
+                only,
+                resume=resume,
+                on_checkpoint=lambda st: self._checkpoint(cid, J.WIPE, st),
+            )
             ok = all(r["ok"] for r in results)
             stopped = self.shred_stop.is_set() and not ok
             halt = self.halt.get(J.WIPE) or "cancel"
@@ -367,7 +387,9 @@ class Client:
     def _end(self, cid, state, error):
         """End a job started by a command: free it, report it, answer the command."""
         self.jobs.end(cid, state, error)
-        self.send("cmd_done", id=cid, rc=0 if state == J.DONE else 1, error=error or (state if state != J.DONE else None))
+        self.send(
+            "cmd_done", id=cid, rc=0 if state == J.DONE else 1, error=error or (state if state != J.DONE else None)
+        )
 
     def _checkpoint(self, cid, kind, state, force=False):
         """A job's last state to go on from: kept with the job and sent to
@@ -404,7 +426,9 @@ class Client:
             self.send("cmd_done", id=cid, rc=None, error="no wipe or installation running", job=want)
             return
         self.halt[job["kind"]] = how
-        text = ("pausing" if how == "pause" else "cancelling") + (" the wipe" if job["kind"] == J.WIPE else " the installation")
+        text = ("pausing" if how == "pause" else "cancelling") + (
+            " the wipe" if job["kind"] == J.WIPE else " the installation"
+        )
         if job["kind"] == J.WIPE:
             text += "; a running built-in SSD erase finishes first"
         log.info("%s", text)
@@ -466,9 +490,15 @@ class Client:
                 source = install.HttpSource(f"http://{self.server_host}:{port}/", self.cfg.token, self.install_stop)
             step("Install")
             plan = (resume or msg).get("plan") or {}
-            what = " + ".join(x for x in ((plan.get("image") or {}).get("name"), (plan.get("content") or {}).get("list")) if x)
-            log.info("installing %s from the %s%s", what, "drive " + source.describe() if kind == "drive" else "server",
-                     " (resuming)" if resume else "")
+            what = " + ".join(
+                x for x in ((plan.get("image") or {}).get("name"), (plan.get("content") or {}).get("list")) if x
+            )
+            log.info(
+                "installing %s from the %s%s",
+                what,
+                "drive " + source.describe() if kind == "drive" else "server",
+                " (resuming)" if resume else "",
+            )
             shown = [0.0, None]
             last = [0.0]
 
@@ -486,11 +516,18 @@ class Client:
                 if now - last[0] < 2 and info.get("step") != "done":
                     return
                 last[0] = now
-                self.set_stage("installing", detail, None if fraction is None else round(fraction, 4), quiet=True,
-                               eta=eta, install=info)
+                self.set_stage(
+                    "installing",
+                    detail,
+                    None if fraction is None else round(fraction, 4),
+                    quiet=True,
+                    eta=eta,
+                    install=info,
+                )
 
-            inst = install.Installer(msg, source, lambda st: self._checkpoint(cid, J.INSTALL, st), progress, out,
-                                     self.install_stop)
+            inst = install.Installer(
+                msg, source, lambda st: self._checkpoint(cid, J.INSTALL, st), progress, out, self.install_stop
+            )
             self.set_stage("installing", "starting", 0.0)
             try:
                 inst.run()
@@ -615,7 +652,10 @@ class Client:
                 why = "boot drive"
             elif d["name"] not in targets:
                 why = "USB drive" if d.get("transport") == "usb" else "not wiped"
-            out.append({k: d.get(k) for k in ("name", "size", "type", "model", "transport")} | {"target": why is None, "why": why})
+            out.append(
+                {k: d.get(k) for k in ("name", "size", "type", "model", "transport")}
+                | {"target": why is None, "why": why}
+            )
         return {"disks": out, "refused": refused}
 
     def media(self):
@@ -633,8 +673,9 @@ class Client:
             root = os.path.dirname(image)
             if os.path.basename(root) == install.content.IMAGES_DIR:
                 root = os.path.dirname(root)
-            found = [i for i in install.scan_root(root)["images"]
-                     if os.path.realpath(os.path.join(root, i["path"])) == image]
+            found = [
+                i for i in install.scan_root(root)["images"] if os.path.realpath(os.path.join(root, i["path"])) == image
+            ]
             if not found:
                 raise ValueError(f"no Clonezilla image that can be installed in {image}")
             plan["image"] = found[0]
@@ -665,7 +706,8 @@ class Client:
                 else:
                     plan["content"]["langs"] = [
                         dict(lang, items=[dict(i, path=f"{prefix}/{i['path']}") for i in lang["items"]])
-                        for lang in plan["content"]["langs"]]
+                        for lang in plan["content"]["langs"]
+                    ]
         return {"media": common, "plan": plan, "roots": [r for r, _k in roots]}
 
     def connect_to(self, host, port=None):
@@ -733,7 +775,9 @@ class Client:
             return [self.override]
         configured = (self.cfg.host, self.cfg.port)
         if self.cfg.discovery:
-            info_once(log, "looking for the server on the network (mDNS and broadcast, %g s)", self.cfg.discovery_timeout)
+            info_once(
+                log, "looking for the server on the network (mDNS and broadcast, %g s)", self.cfg.discovery_timeout
+            )
             found = discovery.discover_all(self.cfg.discovery_timeout)
             if found:
                 return found + ([configured] if configured not in found and self.cfg.host else [])
@@ -788,7 +832,9 @@ class Client:
                 self.server_host, self.server_port = host, port
                 log.info("connecting to %s (attempt %d)", url, attempt)
                 try:
-                    ws = await connect(url, proxy=None, open_timeout=10, ping_interval=10, ping_timeout=20, max_size=2**24)
+                    ws = await connect(
+                        url, proxy=None, open_timeout=10, ping_interval=10, ping_timeout=20, max_size=2**24
+                    )
                 except Exception as exc:
                     log.warning("connection to %s failed: %s", url, exc or type(exc).__name__)
                     continue
@@ -898,8 +944,14 @@ DEBUG_LOG_FILE = "/tmp/labdoo-rtk-client-debug.log"  # everything, incl. each co
 
 # report parts not worth a line in the log window
 QUIET_KEYS = ("client_version", "collected_at", "serial_source", "serial", "os", "network", "checks_done")
-STAGE_LABELS = {"stress_test": "stress test", "shredding": "wiping", "shred_done": "wipe", "shutting_down": "shutting down",
-                "installing": "installing", "install_done": "installation"}
+STAGE_LABELS = {
+    "stress_test": "stress test",
+    "shredding": "wiping",
+    "shred_done": "wipe",
+    "shutting_down": "shutting down",
+    "installing": "installing",
+    "install_done": "installation",
+}
 
 
 def _stage_line(stage, detail):
@@ -923,11 +975,13 @@ def _text(v):
 def _origin(job_id):
     """Who started a job with this id: the console or the server."""
     return "laptop" if str(job_id).startswith("local:") else "server"
+
+
 NOT_CONFIGURED_SHORT = "this stick is not set up for a server; the client works only on this laptop"
 NOT_CONFIGURED = (
     "Not set up for a server: this client works only on this laptop.",
     "To use the server, set up the stick in the server: Prepare USB Boot Device,",
-    "step 2 \"Configure client\".",
+    'step 2 "Configure client".',
 )
 
 
@@ -937,9 +991,11 @@ def _addresses():
         import psutil
         import socket
 
-        return {name: [a.address for a in entries if a.family == socket.AF_INET]
-                for name, entries in psutil.net_if_addrs().items()
-                if name != "lo" and any(a.family == socket.AF_INET for a in entries)}
+        return {
+            name: [a.address for a in entries if a.family == socket.AF_INET]
+            for name, entries in psutil.net_if_addrs().items()
+            if name != "lo" and any(a.family == socket.AF_INET for a in entries)
+        }
     except Exception:
         return {}
 
@@ -966,15 +1022,21 @@ def _summary(key, value):
             )
         if key == "battery":
             bats = [b for b in v.get("batteries", []) if b.get("present")]
-            return "battery    " + (", ".join(
-                f"{b.get('full_mah')} mAh" + (", reported defect" if b.get("reported_defect") else "") for b in bats) or "none")
+            return "battery    " + (
+                ", ".join(
+                    f"{b.get('full_mah')} mAh" + (", reported defect" if b.get("reported_defect") else "") for b in bats
+                )
+                or "none"
+            )
         if key in ("wifi", "bluetooth"):
             name = "Wi-Fi" if key == "wifi" else "Bluetooth"
             return f"{name:<10} {'works' if v.get('working') else 'not working'} ({v.get('detail')})"
         if key == "drive_selftest":
             if v.get("running"):
                 return "self-test  started"
-            return "self-test  " + (", ".join(f"{d.get('disk')} {d.get('result')}" for d in v.get("disks", [])) or "none")
+            return "self-test  " + (
+                ", ".join(f"{d.get('disk')} {d.get('result')}" for d in v.get("disks", [])) or "none"
+            )
         if key == "stress":
             return f"stress     {v.get('verdict')}"
         if key == "gpu":
@@ -985,8 +1047,10 @@ def _summary(key, value):
             return f"year       {_known(v.get('estimate'))}"
         if key == "shred":
             return f"wipe       {'done' if v.get('ok') else 'failed'}" + "".join(
-                f", {d.get('disk')} {d.get('mb_per_s')} MB/s" + (f" {d['io_errors']} I/O errors" if d.get("io_errors") else "")
-                for d in v.get("disks", []) if d.get("mb_per_s")
+                f", {d.get('disk')} {d.get('mb_per_s')} MB/s"
+                + (f" {d['io_errors']} I/O errors" if d.get("io_errors") else "")
+                for d in v.get("disks", [])
+                if d.get("mb_per_s")
             )
     except Exception:
         pass
@@ -1007,7 +1071,14 @@ BANNER = r"""
 
 # ANSI colours for the log window (lxterminal/xterm); the debug file stays plain
 _ORANGE, _BOLD, _DIM, _YELLOW, _RED, _GREEN, _RESET = (
-    "\033[38;5;202m", "\033[1m", "\033[2m", "\033[33m", "\033[31m", "\033[32m", "\033[0m")
+    "\033[38;5;202m",
+    "\033[1m",
+    "\033[2m",
+    "\033[33m",
+    "\033[31m",
+    "\033[32m",
+    "\033[0m",
+)
 
 
 class LogFormatter(logging.Formatter):
@@ -1081,8 +1152,11 @@ def setup_logging(verbose):
             try:
                 h = logging.FileHandler(path)
                 h.setLevel(level)
-                h.setFormatter(LogFormatter(color) if color else
-                               logging.Formatter("%(asctime)s %(levelname)-7s %(message)s", "%H:%M:%S"))
+                h.setFormatter(
+                    LogFormatter(color)
+                    if color
+                    else logging.Formatter("%(asctime)s %(levelname)-7s %(message)s", "%H:%M:%S")
+                )
                 handlers.append(h)
                 os.chmod(path, 0o644)  # the desktop log window reads it
             except OSError:
@@ -1109,9 +1183,12 @@ def main(argv=None):
     ap.add_argument("-v", "--verbose", action="store_true")
     ap.add_argument("--report", action="store_true", help="run the checks locally, print JSON and exit")
     ap.add_argument("--no-stress", action="store_true", help="skip the stress test")
-    ap.add_argument("--wifi-test", action="store_true", help="only join the configured Wi-Fi, print the result and exit")
-    ap.add_argument("--console", action="store_true",
-                    help="log window with an input line for commands to the running client")
+    ap.add_argument(
+        "--wifi-test", action="store_true", help="only join the configured Wi-Fi, print the result and exit"
+    )
+    ap.add_argument(
+        "--console", action="store_true", help="log window with an input line for commands to the running client"
+    )
     ap.add_argument("--version", action="version", version=__version__)
     args = ap.parse_args(argv)
 

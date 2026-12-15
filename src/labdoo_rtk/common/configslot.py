@@ -50,7 +50,7 @@ def parse_slot(data):
     not a slot."""
     if not data.startswith(HEADER):
         return None
-    rest = data[len(HEADER):]
+    rest = data[len(HEADER) :]
     end = rest.find(END)
     if end < 0:
         return None

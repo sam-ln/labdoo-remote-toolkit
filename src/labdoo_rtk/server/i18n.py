@@ -17,7 +17,7 @@ _table = {}
 
 
 def system_language():
-    """"de" for a German system, otherwise "en"."""
+    """ "de" for a German system, otherwise "en"."""
     names = []
     try:
         from PySide6.QtCore import QLocale

@@ -133,7 +133,15 @@ def safe_entry(dev):
     try:
         return entry(dev)
     except Exception:
-        return {"serial": dev["serial"], "model": "", "added": "", "first_seen": 0, "tests": "", "wiped": None, "fields": {"serial": dev["serial"]}}
+        return {
+            "serial": dev["serial"],
+            "model": "",
+            "added": "",
+            "first_seen": 0,
+            "tests": "",
+            "wiped": None,
+            "fields": {"serial": dev["serial"]},
+        }
 
 
 # ------------------------------------------------------------ database
@@ -347,8 +355,17 @@ class Host:
         text = base64.b64encode(data).decode("ascii")
         parts = [text[i : i + PHOTO_PART_CHARS] for i in range(0, len(text), PHOTO_PART_CHARS)]
         for i, part in enumerate(parts):
-            self.send({"event": "photo", "id": self.photo_count, "part": i, "parts": len(parts), "data": part,
-                       "mime": mime, "target": target})
+            self.send(
+                {
+                    "event": "photo",
+                    "id": self.photo_count,
+                    "part": i,
+                    "parts": len(parts),
+                    "data": part,
+                    "mime": mime,
+                    "target": target,
+                }
+            )
 
     def _photo_idle(self):
         self.photos = None

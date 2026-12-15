@@ -35,7 +35,7 @@ def partclone_image(blocks, used, block_size=4096, bpc=4, fs="EXTFS"):
     crc = clonezilla.M32
     n = 0
     for b in sorted(used):
-        data = blocks[b * block_size:(b + 1) * block_size]
+        data = blocks[b * block_size : (b + 1) * block_size]
         out += data
         crc = clonezilla.partclone_crc(crc, data)
         n += 1
@@ -50,7 +50,7 @@ def pigz_like(data, every=16384):
     out = bytearray(b"\x1f\x8b\x08\x00\x00\x00\x00\x00\x00\x03")
     c = zlib.compressobj(6, zlib.DEFLATED, -15)
     for i in range(0, len(data), every):
-        out += c.compress(data[i:i + every])
+        out += c.compress(data[i : i + every])
         out += c.flush(zlib.Z_SYNC_FLUSH)
     out += c.flush(zlib.Z_FINISH)
     out += struct.pack("<II", zlib.crc32(data), len(data) & 0xFFFFFFFF)
@@ -65,7 +65,7 @@ def partition(total=96, block_size=4096, seed=1):
     for b in used:
         # compressible but not trivial
         word = rnd.randbytes(64) if hasattr(rnd, "randbytes") else bytes(rnd.getrandbits(8) for _ in range(64))
-        blocks[b * block_size:(b + 1) * block_size] = word * (block_size // 64)
+        blocks[b * block_size : (b + 1) * block_size] = word * (block_size // 64)
     return bytes(blocks), used
 
 
@@ -84,7 +84,7 @@ def make_root(root, slice_size=20000):
         parts[f"sda{n}"] = (blocks, used)
         gz = pigz_like(partclone_image(blocks, used, fs=fs.upper()))
         for i in range(0, len(gz), slice_size):
-            files[f"{img}/sda{n}.{fs}-ptcl-img.gz.a{chr(ord('a') + i // slice_size)}"] = gz[i:i + slice_size]
+            files[f"{img}/sda{n}.{fs}-ptcl-img.gz.a{chr(ord('a') + i // slice_size)}"] = gz[i : i + slice_size]
     md5 = "".join(f"{hashlib.md5(v).hexdigest()}  {k.rsplit('/', 1)[1]}\n" for k, v in sorted(files.items()))
     files[f"{img}/MD5SUM"] = md5.encode()
 
@@ -132,7 +132,7 @@ class FakeFtp:
         for rel, data in self.files.items():
             if not rel.startswith(prefix):
                 continue
-            rest = rel[len(prefix):]
+            rest = rel[len(prefix) :]
             if "/" in rest:
                 names[rest.split("/", 1)[0] + "/"] = "-"
             else:
@@ -143,7 +143,7 @@ class FakeFtp:
         from labdoo_rtk.server.content import FTP_BASE
         import urllib.parse
 
-        rel = urllib.parse.unquote(url[len(FTP_BASE):])
+        rel = urllib.parse.unquote(url[len(FTP_BASE) :])
         self.requests.append(rel)
         if rel.endswith("/") or rel == "":
             rows = "".join(
@@ -188,24 +188,28 @@ def make_manual(root, slice_size=20000):
     files[f"{mbr}/clonezilla-img"] = b"saved by Clonezilla\n"
     files[f"{mbr}/disk"] = b"sda\n"
     files[f"{mbr}/parts"] = b"sda1\n"
-    files[f"{mbr}/sda-pt.sf"] = (b"label: dos\nlabel-id: 0x4818625f\ndevice: /dev/sda\nunit: sectors\n\n"
-                                 b"/dev/sda1 : start=        2048, size=    81920000, type=83, bootable\n"
-                                 b"/dev/sda2 : start=    81922048, size=     2000000, type=82\n")
+    files[f"{mbr}/sda-pt.sf"] = (
+        b"label: dos\nlabel-id: 0x4818625f\ndevice: /dev/sda\nunit: sectors\n\n"
+        b"/dev/sda1 : start=        2048, size=    81920000, type=83, bootable\n"
+        b"/dev/sda2 : start=    81922048, size=     2000000, type=82\n"
+    )
     files[f"{mbr}/sda-mbr"] = b"BOOT" * 110 + b"\x00" * 6 + b"P" * 64 + b"\x55\xaa"
     files[f"{mbr}/sda-hidden-data-after-mbr"] = bytes(range(256)) * 8  # 4 sectors
     files[f"{mbr}/swappt-sda2.info"] = b'UUID="11111111-2222-3333-4444-555555555555"\nLABEL="swap"\n'
     blocks, used = partition(64, seed=5)
     gz = pigz_like(partclone_image(blocks, used, fs="EXTFS"))
     for i in range(0, len(gz), slice_size):
-        files[f"{mbr}/sda1.ext4-ptcl-img.gz.a{chr(ord('a') + i // slice_size)}"] = gz[i:i + slice_size]
+        files[f"{mbr}/sda1.ext4-ptcl-img.gz.a{chr(ord('a') + i // slice_size)}"] = gz[i : i + slice_size]
 
     hyb = f"GENERIC_images/{HYBRID_IMAGE}"
     files[f"{hyb}/clonezilla-img"] = b"saved by Clonezilla\n"
     files[f"{hyb}/disk"] = b"sda\n"
     files[f"{hyb}/parts"] = b"sda1 sda2\n"
-    files[f"{hyb}/sda-pt.sf"] = (b"label: gpt\nunit: sectors\n\n"
-                                 b"/dev/sda1 : start=        2048, size=        2048, type=21686148-6449-6E6F-744E-656564454649\n"
-                                 b"/dev/sda2 : start=        4096, size=     1050624, type=C12A7328-F81F-11D2-BA4B-00A0C93EC93B\n")
+    files[f"{hyb}/sda-pt.sf"] = (
+        b"label: gpt\nunit: sectors\n\n"
+        b"/dev/sda1 : start=        2048, size=        2048, type=21686148-6449-6E6F-744E-656564454649\n"
+        b"/dev/sda2 : start=        4096, size=     1050624, type=C12A7328-F81F-11D2-BA4B-00A0C93EC93B\n"
+    )
     raw = random.Random(7).getrandbits(8 * 70000).to_bytes(70000, "little")
     files[f"{hyb}/sda1.dd-ptcl-img.gz.aa"] = pigz_like(raw)
     b2, u2 = partition(32, seed=6)

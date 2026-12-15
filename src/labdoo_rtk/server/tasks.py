@@ -168,8 +168,7 @@ class TaskQueue:
 
     def waiting_for_run(self, serial):
         """Queued tasks wait for "Run tasks" (setting "Start tasks immediately" off)."""
-        return (not self.autostart() and not (self.db.get(serial) or {}).get("tasks_go")
-                and bool(self.queued(serial)))
+        return not self.autostart() and not (self.db.get(serial) or {}).get("tasks_go") and bool(self.queued(serial))
 
     def monitor(self):
         """Rows for the Tasks Monitor: laptops with open tasks, or with tasks
@@ -179,10 +178,15 @@ class TaskQueue:
             tasks = self.db.tasks(serial)
             if not tasks:
                 continue
-            rows.append({"serial": serial, "current": self.current(serial),
-                         "queued": sum(t["state"] == QUEUED for t in tasks),
-                         "open": any(t["state"] in OPEN for t in tasks),
-                         "last": tasks[-1]})
+            rows.append(
+                {
+                    "serial": serial,
+                    "current": self.current(serial),
+                    "queued": sum(t["state"] == QUEUED for t in tasks),
+                    "open": any(t["state"] in OPEN for t in tasks),
+                    "last": tasks[-1],
+                }
+            )
         return rows
 
     # ------------------------------------------------------------ the user's changes
@@ -346,7 +350,7 @@ class TaskQueue:
             self._changed(t["serial"])
 
     def run_tasks(self, serial):
-        """"Run tasks": start the planned tasks (setting "Start tasks immediately" off)."""
+        """ "Run tasks": start the planned tasks (setting "Start tasks immediately" off)."""
         with self.lock:
             self.db.set_tasks_go(serial, True)
             self._changed(serial)
@@ -405,8 +409,16 @@ class TaskQueue:
                 params["resume_of"] = nxt["job"]  # a paused task goes on
             # recorded before it is sent: the laptop may start it at once
             cid = uuid.uuid4().hex[:12]
-            self.db.update_task(nxt["id"], state=RUNNING, started=nxt["started"] or time.time(), finished=None,
-                                job=cid, run=self.runs.get(serial), error=None, request=None)
+            self.db.update_task(
+                nxt["id"],
+                state=RUNNING,
+                started=nxt["started"] or time.time(),
+                finished=None,
+                job=cid,
+                run=self.runs.get(serial),
+                error=None,
+                request=None,
+            )
             if self.backend.send_command(serial, J.ACTION[nxt["kind"]], command_id=cid, **params) is None:
                 # offline now; it starts when the laptop is back
                 self.db.update_task(nxt["id"], state=QUEUED, started=nxt["started"], job=nxt["job"], run=nxt["run"])
@@ -564,8 +576,16 @@ class TaskQueue:
                 t = self.db.task(paused["id"])
             else:
                 # started on the laptop (console): a task for the list
-                self.db.add_task(serial, job["kind"], job.get("params") or {}, state=RUNNING, origin=job["origin"],
-                                 job=job["id"], run=run, log=f"{_stamp()} started on the laptop\n")
+                self.db.add_task(
+                    serial,
+                    job["kind"],
+                    job.get("params") or {},
+                    state=RUNNING,
+                    origin=job["origin"],
+                    job=job["id"],
+                    run=run,
+                    log=f"{_stamp()} started on the laptop\n",
+                )
                 t = self._task_of(serial, job["id"], run)
             self.seen.add(serial)
             self._changed(serial)

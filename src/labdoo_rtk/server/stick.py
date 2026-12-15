@@ -169,7 +169,10 @@ def _usb_disks():
         ]
         try:
             out = subprocess.run(
-                cmd, capture_output=True, text=True, timeout=20,
+                cmd,
+                capture_output=True,
+                text=True,
+                timeout=20,
                 creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
             ).stdout
             data = json.loads(out) if out.strip() else []
@@ -177,7 +180,12 @@ def _usb_disks():
                 data = [data]
             for d in data:
                 size = (d.get("Size") or 0) / 1e9
-                disks.append((rf"\\.\PhysicalDrive{d['Number']}", f"disk {d['Number']} {d.get('FriendlyName') or ''} {size:.0f} GB"))
+                disks.append(
+                    (
+                        rf"\\.\PhysicalDrive{d['Number']}",
+                        f"disk {d['Number']} {d.get('FriendlyName') or ''} {size:.0f} GB",
+                    )
+                )
         except Exception as exc:
             log.debug("Get-Disk failed: %s", exc)
     elif IS_MAC:
@@ -188,12 +196,16 @@ def _usb_disks():
         try:
             out = subprocess.run(
                 ["lsblk", "-J", "-b", "-d", "-o", "NAME,TRAN,MODEL,SIZE,TYPE"],
-                capture_output=True, text=True, timeout=10,
+                capture_output=True,
+                text=True,
+                timeout=10,
             ).stdout
             for d in json.loads(out).get("blockdevices", []):
                 if d.get("type") == "disk" and d.get("tran") == "usb":
                     size = int(d.get("size") or 0) / 1e9
-                    disks.append((f"/dev/{d['name']}", f"/dev/{d['name']} {(d.get('model') or '').strip()} {size:.0f} GB"))
+                    disks.append(
+                        (f"/dev/{d['name']}", f"/dev/{d['name']} {(d.get('model') or '').strip()} {size:.0f} GB")
+                    )
         except Exception as exc:
             log.debug("lsblk failed: %s", exc)
     return disks

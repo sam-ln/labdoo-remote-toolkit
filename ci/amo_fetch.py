@@ -33,10 +33,10 @@ def _b64(data):
 def token():
     now = int(time.time())
     head = _b64(json.dumps({"alg": "HS256", "typ": "JWT"}).encode())
-    body = _b64(json.dumps({"iss": os.environ["AMO_JWT_ISSUER"], "jti": uuid.uuid4().hex,
-                            "iat": now, "exp": now + 60}).encode())
-    sig = hmac.new(os.environ["AMO_JWT_SECRET"].encode(), f"{head}.{body}".encode(),
-                   hashlib.sha256).digest()
+    body = _b64(
+        json.dumps({"iss": os.environ["AMO_JWT_ISSUER"], "jti": uuid.uuid4().hex, "iat": now, "exp": now + 60}).encode()
+    )
+    sig = hmac.new(os.environ["AMO_JWT_SECRET"].encode(), f"{head}.{body}".encode(), hashlib.sha256).digest()
     return f"{head}.{body}.{_b64(sig)}"
 
 

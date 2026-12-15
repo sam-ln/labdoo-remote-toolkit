@@ -6,11 +6,14 @@ import pytest
 
 from labdoo_rtk.client import console, control
 
-DRIVES = {"disks": [
-    {"name": "sda", "size": "500 GB", "type": "HDD", "model": "WD", "target": True, "why": None},
-    {"name": "nvme0n1", "size": "256 GB", "type": "SSD", "model": None, "target": True, "why": None},
-    {"name": "sdb", "size": "16 GB", "type": "USB", "model": None, "target": False, "why": "boot drive"},
-], "refused": None}
+DRIVES = {
+    "disks": [
+        {"name": "sda", "size": "500 GB", "type": "HDD", "model": "WD", "target": True, "why": None},
+        {"name": "nvme0n1", "size": "256 GB", "type": "SSD", "model": None, "target": True, "why": None},
+        {"name": "sdb", "size": "16 GB", "type": "USB", "model": None, "target": False, "why": "boot drive"},
+    ],
+    "refused": None,
+}
 
 
 def test_parse_shred():
@@ -68,9 +71,14 @@ class Fake:
             if req["op"] == "media":
                 return {"type": "result", "media": MEDIA}
             if req["op"] == "scan_paths":
-                return {"type": "result", "media": "/m", "plan": {
-                    "image": {"name": "img"} if req["image"] else None,
-                    "content": {"list": "de_150", "langs": []} if req["package"] else None}}
+                return {
+                    "type": "result",
+                    "media": "/m",
+                    "plan": {
+                        "image": {"name": "img"} if req["image"] else None,
+                        "content": {"list": "de_150", "langs": []} if req["package"] else None,
+                    },
+                }
             if req["op"] == "drives":
                 return dict(DRIVES, type="result")
             if req["op"] == "status":
@@ -97,17 +105,34 @@ def test_shred_with_all_parameters_asks_nothing(monkeypatch):
     f = Fake(monkeypatch)
     f.run("shred sda zeros 1 stay-on")
     assert f.asked == []
-    assert f.runs() == [{"op": "run", "action": "shred", "params": {
-        "passes": 1, "pattern": "zeros", "shutdown": False, "secure_erase": False, "zero_pass": False, "disks": ["sda"]}}]
+    assert f.runs() == [
+        {
+            "op": "run",
+            "action": "shred",
+            "params": {
+                "passes": 1,
+                "pattern": "zeros",
+                "shutdown": False,
+                "secure_erase": False,
+                "zero_pass": False,
+                "disks": ["sda"],
+            },
+        }
+    ]
     assert "shred: done" in f.said
 
 
 def test_shred_asks_missing_parts_with_defaults(monkeypatch):
     f = Fake(monkeypatch, answers=["", "", "", "", "", "yes"])  # all defaults, then confirm
     f.run("wipe")
-    assert f.asked == ["Which drives? ", "Random data or zeros? ", "How many passes? ",
-                       "Also use the SSD's built-in erase? ", "Shut down when done? ",
-                       "Wipe sda, nvme0n1 with 3x random data? Everything on the drives is lost. "]
+    assert f.asked == [
+        "Which drives? ",
+        "Random data or zeros? ",
+        "How many passes? ",
+        "Also use the SSD's built-in erase? ",
+        "Shut down when done? ",
+        "Wipe sda, nvme0n1 with 3x random data? Everything on the drives is lost. ",
+    ]
     params = f.runs()[0]["params"]
     assert params == {"passes": 3, "pattern": "random", "shutdown": False, "secure_erase": False, "zero_pass": False}
     assert any("sdb 16 GB" in s and "boot drive" in s for s in f.said)
@@ -124,8 +149,14 @@ def test_shred_rejects_wrong_drive(monkeypatch):
     f = Fake(monkeypatch, answers=["sdb", "sda", "z", "2", "yes", "y"])
     f.run("shred")
     assert any("not a drive to wipe: sdb" in s for s in f.said)
-    assert f.runs()[0]["params"] | {} == {"passes": 2, "pattern": "zeros", "shutdown": True, "secure_erase": False,
-                                          "zero_pass": False, "disks": ["sda"]}
+    assert f.runs()[0]["params"] | {} == {
+        "passes": 2,
+        "pattern": "zeros",
+        "shutdown": True,
+        "secure_erase": False,
+        "zero_pass": False,
+        "disks": ["sda"],
+    }
 
 
 def test_stop_power_connect_open(monkeypatch):
@@ -182,23 +213,41 @@ def test_other_programs_run_with_output(monkeypatch):
     assert any("unknown command no-such-program-xyz" in s for s in f.said)
 
 
-MEDIA = [{"root": "/m/labdoo", "disk": "sdb", "device": "/dev/sdb1", "label": "LABDOO", "fstype": "exfat",
-          "images": [{"name": "ubuntu-labdoo", "path": "GENERIC_images/ubuntu-labdoo"}],
-          "lists": [{"list": "de_150", "langs": [{"lang": "de", "items": []}], "missing": []},
-                    {"list": "en_150", "langs": [{"lang": "en", "items": []}], "missing": []}]}]
-INSTALL_DRIVES = {"disks": [
-    {"name": "sda", "size": "500 GB", "type": "HDD", "transport": "sata", "target": True, "why": None},
-    {"name": "sdb", "size": "1 TB", "type": "HDD", "transport": "usb", "target": False, "why": "USB drive"},
-    {"name": "sdc", "size": "16 GB", "type": "USB", "transport": "usb", "target": False, "why": "boot drive"}]}
+MEDIA = [
+    {
+        "root": "/m/labdoo",
+        "disk": "sdb",
+        "device": "/dev/sdb1",
+        "label": "LABDOO",
+        "fstype": "exfat",
+        "images": [{"name": "ubuntu-labdoo", "path": "GENERIC_images/ubuntu-labdoo"}],
+        "lists": [
+            {"list": "de_150", "langs": [{"lang": "de", "items": []}], "missing": []},
+            {"list": "en_150", "langs": [{"lang": "en", "items": []}], "missing": []},
+        ],
+    }
+]
+INSTALL_DRIVES = {
+    "disks": [
+        {"name": "sda", "size": "500 GB", "type": "HDD", "transport": "sata", "target": True, "why": None},
+        {"name": "sdb", "size": "1 TB", "type": "HDD", "transport": "usb", "target": False, "why": "USB drive"},
+        {"name": "sdc", "size": "16 GB", "type": "USB", "transport": "usb", "target": False, "why": "boot drive"},
+    ]
+}
 
 
 def test_install_from_the_drive_interactive(monkeypatch):
     f = Fake(monkeypatch, answers=["", "2", "", "labdoo-000067212", "", "yes"])
     monkeypatch.setitem(DRIVES, "disks", INSTALL_DRIVES["disks"])
     f.run("install")
-    assert f.asked == ["Image (number, or none)? ", "Language package (number, or none)? ", "Install on which disk? ",
-                       "Hostname: ", "Shut down when done? ",
-                       "Install ubuntu-labdoo and en_150 on sda? Everything on sda is lost. "]
+    assert f.asked == [
+        "Image (number, or none)? ",
+        "Language package (number, or none)? ",
+        "Install on which disk? ",
+        "Hostname: ",
+        "Shut down when done? ",
+        "Install ubuntu-labdoo and en_150 on sda? Everything on sda is lost. ",
+    ]
     p = f.runs()[0]["params"]
     assert p["disk"] == "sda" and p["media"] == "/m/labdoo" and p["source"] == "drive"  # not sdb: the content is there
     assert p["plan"]["image"]["name"] == "ubuntu-labdoo" and p["plan"]["content"]["list"] == "en_150"
@@ -227,8 +276,12 @@ def test_install_content_only_asks_rest(monkeypatch, tmp_path):
     f = Fake(monkeypatch, answers=["", "", "", "yes"])
     monkeypatch.setitem(DRIVES, "disks", INSTALL_DRIVES["disks"])
     f.run(f"install {lst}")
-    assert f.asked == ["Image folder: ", "Install on which disk? ", "Shut down when done? ",
-                       "Install de_150 into the system on sda? "]  # no hostname without an image
+    assert f.asked == [
+        "Image folder: ",
+        "Install on which disk? ",
+        "Shut down when done? ",
+        "Install de_150 into the system on sda? ",
+    ]  # no hostname without an image
     assert f.runs()[0]["params"]["plan"]["image"] is None
 
 
@@ -254,18 +307,39 @@ def test_help_and_unknown(monkeypatch):
 def test_status_bar():
     assert console.status_bar(None) == "Client service not running"
     assert console.status_bar({"configured": False, "jobs": []}) == "Local only - not set up for a server"
-    bar = console.status_bar({"configured": True, "connected": True, "server": "10.0.0.5:47810",
-                              "jobs": ["tests", "wipe"],
-                              "activity": {"tests": {"stage": "stress_test", "detail": "30/60s"},
-                                           "wipe": {"stage": "shredding", "progress": 0.5, "eta": None}}})
+    bar = console.status_bar(
+        {
+            "configured": True,
+            "connected": True,
+            "server": "10.0.0.5:47810",
+            "jobs": ["tests", "wipe"],
+            "activity": {
+                "tests": {"stage": "stress_test", "detail": "30/60s"},
+                "wipe": {"stage": "shredding", "progress": 0.5, "eta": None},
+            },
+        }
+    )
     assert bar == "Server 10.0.0.5:47810 - connected   testing: stress test 30/60s   wiping 50 %"
-    assert console.status_bar({"jobs": ["install"], "activity": {"install": {"progress": 0.19}}}).endswith("installing 19 %")
+    assert console.status_bar({"jobs": ["install"], "activity": {"install": {"progress": 0.19}}}).endswith(
+        "installing 19 %"
+    )
 
 
 def test_status_lines():
-    lines = console.status_lines({"connected": False, "server": "10.0.0.5:47810", "serial": "S", "version": "1",
-                                  "addresses": {"wlan0": ["10.0.0.7"]}, "jobs": ["tests", "wipe"],
-                                  "activity": {"wipe": {"progress": 0.5, "eta": 3600}}, "stage": "wiping: sda 50%", "tested": False, "wiped": None})
+    lines = console.status_lines(
+        {
+            "connected": False,
+            "server": "10.0.0.5:47810",
+            "serial": "S",
+            "version": "1",
+            "addresses": {"wlan0": ["10.0.0.7"]},
+            "jobs": ["tests", "wipe"],
+            "activity": {"wipe": {"progress": 0.5, "eta": 3600}},
+            "stage": "wiping: sda 50%",
+            "tested": False,
+            "wiped": None,
+        }
+    )
     assert lines[0] == "server     Server - not connected, trying 10.0.0.5:47810"
     assert lines[3].startswith("running    testing, wiping") and "left" in lines[3]
 
@@ -299,11 +373,30 @@ def test_control_socket_with_the_client(tmp_path, monkeypatch):
     client = main.Client(config.load(str(tmp_path / "none.ini")))
     path = str(tmp_path / "c.sock")
     monkeypatch.setattr(control, "SOCKETS", (path,))
-    monkeypatch.setattr(main.storage, "list_disks", lambda ex: [
-        {"name": "sda", "size": "1 GB", "type": "HDD", "model": None, "transport": "sata", "is_boot_device": False,
-         "shred_target": True},
-        {"name": "sdb", "size": "8 GB", "type": "HDD", "model": None, "transport": "usb", "is_boot_device": True,
-         "shred_target": False}])
+    monkeypatch.setattr(
+        main.storage,
+        "list_disks",
+        lambda ex: [
+            {
+                "name": "sda",
+                "size": "1 GB",
+                "type": "HDD",
+                "model": None,
+                "transport": "sata",
+                "is_boot_device": False,
+                "shred_target": True,
+            },
+            {
+                "name": "sdb",
+                "size": "8 GB",
+                "type": "HDD",
+                "model": None,
+                "transport": "usb",
+                "is_boot_device": True,
+                "shred_target": False,
+            },
+        ],
+    )
     monkeypatch.setattr(shred, "plan", lambda ex: [{"name": "sda"}])
 
     async def go():
@@ -315,7 +408,9 @@ def test_control_socket_with_the_client(tmp_path, monkeypatch):
             assert st["serial"] == "SER" and st["connected"] is False and st["jobs"] == []
             drives = await console.request({"op": "drives"})
             assert [(d["name"], d["target"], d["why"]) for d in drives["disks"]] == [
-                ("sda", True, None), ("sdb", False, "boot drive")]
+                ("sda", True, None),
+                ("sdb", False, "boot drive"),
+            ]
             done = await console.request({"op": "run", "action": "stop_tests"})
             assert done["type"] == "cmd_done" and done["error"] == "no tests running"
             done = await console.request({"op": "run", "action": "shred", "params": {"disks": ["sdc"]}})

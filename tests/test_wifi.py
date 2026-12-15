@@ -54,7 +54,15 @@ def _setup(monkeypatch, tmp_path, run):
     monkeypatch.setattr(wifi, "which", lambda n: "/usr/bin/" + n)
     monkeypatch.setattr(wifi, "wireless_interfaces", lambda: ["wlan0"])
     monkeypatch.setattr(wifi, "interface_info", lambda i: {"driver": "iwlwifi", "mac": "00:11:22:33:44:aa"})
-    monkeypatch.setattr(wifi, "read_file", lambda p, d=None: "00:11:22:33:44:aa" if p.endswith("/address") else (open(p).read().strip() if p.startswith(str(tmp_path)) and __import__("os").path.exists(p) else d))
+    monkeypatch.setattr(
+        wifi,
+        "read_file",
+        lambda p, d=None: (
+            "00:11:22:33:44:aa"
+            if p.endswith("/address")
+            else (open(p).read().strip() if p.startswith(str(tmp_path)) and __import__("os").path.exists(p) else d)
+        ),
+    )
     monkeypatch.setattr(wifi, "rfkill_state", lambda: {"soft": False, "hard": False})
     monkeypatch.setattr(wifi, "current_ssid", lambda i: None)
     monkeypatch.setattr(wifi, "ipv4_address", lambda i: None)
@@ -133,7 +141,11 @@ def test_broadcom_wl_loaded_when_no_interface(monkeypatch, tmp_path, caplog):
 
     def fake_run(cmd, timeout=30, **kw):
         if cmd[:2] == ["lspci", "-nn"]:
-            return 0, "02:00.0 Network controller [0280]: Broadcom Inc. and subsidiaries BCM43142 802.11b/g/n [14e4:4365] (rev 01)\n", ""
+            return (
+                0,
+                "02:00.0 Network controller [0280]: Broadcom Inc. and subsidiaries BCM43142 802.11b/g/n [14e4:4365] (rev 01)\n",
+                "",
+            )
         if cmd == ["modprobe", "wl"]:
             ifaces.append("wlan0")
             return 0, "", ""

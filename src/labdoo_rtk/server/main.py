@@ -48,7 +48,6 @@ def set_accent(app):
     app.setPalette(pal)
 
 
-
 def set_aside(path):
     """Rename a damaged database (and its WAL files) so a new one can start."""
     stamp = time.strftime("%Y%m%d-%H%M%S")
@@ -67,16 +66,25 @@ def open_database(path):
         return Database(path)
     except sqlite3.OperationalError as exc:
         if "locked" in str(exc):
-            QMessageBox.critical(None, title, _("The database {path} is in use by another program. Is the server already running?", path=path))
+            QMessageBox.critical(
+                None,
+                title,
+                _("The database {path} is in use by another program. Is the server already running?", path=path),
+            )
             return None
         error = exc
     except sqlite3.DatabaseError as exc:
         error = exc
     logging.error("cannot open %s: %s", path, error)
     answer = QMessageBox.question(
-        None, title,
-        _("The database {path} cannot be opened ({error}). Keep it under another name and start with an empty list?",
-          path=path, error=error))
+        None,
+        title,
+        _(
+            "The database {path} cannot be opened ({error}). Keep it under another name and start with an empty list?",
+            path=path,
+            error=error,
+        ),
+    )
     if answer != QMessageBox.Yes:
         return None
     try:
@@ -152,7 +160,8 @@ def main(argv=None):
 
     store = Store(cfg.content_dir, notify=lambda kind, info: bridge.notify("content_" + kind, "", info))
     store.must_exist = os.path.normcase(os.path.abspath(cfg.content_dir)) != os.path.normcase(
-        os.path.abspath(config.default_content_dir(cfg.path)))
+        os.path.abspath(config.default_content_dir(cfg.path))
+    )
     content_server = ContentServer(lambda: store.root, cfg.token, cfg.bind, cfg.content_port)
     content_server.start()
 

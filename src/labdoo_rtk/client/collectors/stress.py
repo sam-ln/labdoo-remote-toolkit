@@ -178,7 +178,9 @@ def run_stress(seconds=60, critical_temp=STOP_TEMP, progress=None, mem_mb=32, st
     if throttle_events:
         warnings.append(f"{throttle_events} thermal throttle events")
     if max_temp is not None and max_temp >= LIMIT_TEMP:
-        warnings.append(f"high temperature {max_temp:.0f} C (limit {LIMIT_TEMP:.0f} C, tolerated up to {STOP_TEMP:.0f} C)")
+        warnings.append(
+            f"high temperature {max_temp:.0f} C (limit {LIMIT_TEMP:.0f} C, tolerated up to {STOP_TEMP:.0f} C)"
+        )
     elif max_temp is not None and max_temp > WARN_TEMP:
         warnings.append(f"high temperature {max_temp:.0f} C (over {WARN_TEMP:.0f} C)")
     if not temps:

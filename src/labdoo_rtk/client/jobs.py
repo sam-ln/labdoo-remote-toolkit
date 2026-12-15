@@ -47,9 +47,19 @@ class Jobs:
             blocking = self._blocking(kind)
             if blocking is not None:
                 raise Busy(_busy_text(blocking), dict(blocking))
-            job = {"id": str(job_id), "kind": kind, "origin": origin, "state": J.RUNNING, "error": None,
-                   "detail": detail, "started": time.time(), "finished": None, "params": params,
-                   "checkpoint": None, "resume_of": resume_of}
+            job = {
+                "id": str(job_id),
+                "kind": kind,
+                "origin": origin,
+                "state": J.RUNNING,
+                "error": None,
+                "detail": detail,
+                "started": time.time(),
+                "finished": None,
+                "params": params,
+                "checkpoint": None,
+                "resume_of": resume_of,
+            }
             self.running[job["id"]] = job
             copy = dict(job)
         self.report(copy)
@@ -128,8 +138,12 @@ class Jobs:
             return [dict(j) for j in self.finished] + [dict(j) for j in self.running.values()]
 
 
-BUSY_TEXT = {J.WIPE: "a wipe is already running", J.INSTALL: "an installation is already running",
-             J.TESTS: "the tests are already running", J.INFO: "the information is being read"}
+BUSY_TEXT = {
+    J.WIPE: "a wipe is already running",
+    J.INSTALL: "an installation is already running",
+    J.TESTS: "the tests are already running",
+    J.INFO: "the information is being read",
+}
 
 
 def _busy_text(job):

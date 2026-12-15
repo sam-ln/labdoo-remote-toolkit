@@ -80,7 +80,12 @@ def row(label, value, children=None, warning=None):
     yellow warning sign (Labdoo minimum requirements)."""
     kids = _pairs(children)
     warnings = [w for w in (warning if isinstance(warning, (list, tuple)) else [warning]) if w]
-    return {"label": label, "value": None if value in (None, "") else str(value), "children": kids, "warnings": warnings}
+    return {
+        "label": label,
+        "value": None if value in (None, "") else str(value),
+        "children": kids,
+        "warnings": warnings,
+    }
 
 
 # ---------------------------------------------------------------- Labdoo minimum requirements
@@ -89,7 +94,7 @@ def row(label, value, children=None, warning=None):
 # 64-bit and more than one core (the Labdoo system is 64-bit only).
 
 MIN_RAM_MB = 2800  # 3 GB, with what the firmware reserves
-MIN_DISK_BYTES = 120 * 10 ** 9
+MIN_DISK_BYTES = 120 * 10**9
 MAX_AGE_YEARS = 12
 
 
@@ -147,7 +152,10 @@ def year_row(r, warning=None):
         value,
         [
             (_("Based on"), _(BASIS_TEXT[basis]) if basis in BASIS_TEXT else None),
-            (_("Display panel made"), _join(sources.get("panel_edid"), _("week {n}", n=week) if week else None, sep=", ")),
+            (
+                _("Display panel made"),
+                _join(sources.get("panel_edid"), _("week {n}", n=week) if week else None, sep=", "),
+            ),
             (_("Battery made"), sources.get("battery")),
             (_("CPU launched"), sources.get("cpu")),
             (_("BIOS date"), sources.get("bios_date")),
@@ -359,8 +367,14 @@ def _drives_test(dev, online):
             (_("{n} power-on hours", n=n), cur.get("power_on_hours")),
             (_("{n} power cycles", n=n), cur.get("power_cycles")),
             (_("{n} temperature", n=n), _v(cur.get("temperature_c"), " °C")),
-            (_("{n} reallocated sectors", n=n), _before_after(s.get("reallocated_sectors"), after.get("reallocated_sectors"), known)),
-            (_("{n} pending sectors", n=n), _before_after(s.get("pending_sectors"), after.get("pending_sectors"), known)),
+            (
+                _("{n} reallocated sectors", n=n),
+                _before_after(s.get("reallocated_sectors"), after.get("reallocated_sectors"), known),
+            ),
+            (
+                _("{n} pending sectors", n=n),
+                _before_after(s.get("pending_sectors"), after.get("pending_sectors"), known),
+            ),
             (_("{n} uncorrectable", n=n), cur.get("offline_uncorrectable") or cur.get("reported_uncorrectable")),
             (_("{n} media errors", n=n), cur.get("media_errors")),
             (_("{n} error log", n=n), cur.get("error_log_count")),
@@ -474,13 +488,21 @@ def _battery_test(dev, online):
             (p + _("Cycles"), b.get("cycle_count")),
             (
                 p + _("Charge on AC"),
-                _("{delta} % in {minutes} min", delta=f"{trend['delta_percent']:+}", minutes=f"{trend.get('minutes') or 0:g}")
+                _(
+                    "{delta} % in {minutes} min",
+                    delta=f"{trend['delta_percent']:+}",
+                    minutes=f"{trend.get('minutes') or 0:g}",
+                )
                 if isinstance(trend.get("delta_percent"), (int, float))
                 else None,
             ),
             (
                 p + _("Charge on battery"),
-                _("{delta} % in {minutes} min", delta=f"{dtrend['delta_percent']:+}", minutes=f"{dtrend.get('minutes') or 0:g}")
+                _(
+                    "{delta} % in {minutes} min",
+                    delta=f"{dtrend['delta_percent']:+}",
+                    minutes=f"{dtrend.get('minutes') or 0:g}",
+                )
                 if isinstance(dtrend.get("delta_percent"), (int, float))
                 else None,
             ),
@@ -510,7 +532,9 @@ def _wifi_test(dev, online):
     if w.get("working") is None and not w.get("error"):
         return _test("wifi", "Wi-Fi", NA, _("not checked on this system"), details)
     state = PASS if w.get("working") else FAIL
-    return _test("wifi", "Wi-Fi", state, w.get("detail") or (_("works") if state == PASS else _("not working")), details)
+    return _test(
+        "wifi", "Wi-Fi", state, w.get("detail") or (_("works") if state == PASS else _("not working")), details
+    )
 
 
 def _bluetooth_test(dev, online):
@@ -579,7 +603,11 @@ def _stress_test(dev, online):
     if isinstance(peak, (int, float)):
         if peak > STRESS_STOP_C + STRESS_TOLERANCE_C and state != FAIL:
             state = FAIL
-            summary = _("{t} °C under load: the cooling needs cleaning or new thermal paste (limit {limit} °C)", t=f"{peak:g}", limit=f"{STRESS_STOP_C:g}")
+            summary = _(
+                "{t} °C under load: the cooling needs cleaning or new thermal paste (limit {limit} °C)",
+                t=f"{peak:g}",
+                limit=f"{STRESS_STOP_C:g}",
+            )
         elif peak >= STRESS_STOP_C and state != FAIL:
             state = WARN
             summary = _(
@@ -639,7 +667,7 @@ def test_counts(results):
 
 
 def wipe_text(shred, upper=False):
-    """"wiped", "wipe paused", "wipe cancelled" or "wipe failed" for a shred record."""
+    """ "wiped", "wipe paused", "wipe cancelled" or "wipe failed" for a shred record."""
     if shred.get("ok"):
         return _("wiped")
     if shred.get("paused"):
@@ -783,7 +811,7 @@ def status(dev, online, progress=None, eta=None, wipe=True, install=None, tasks=
 
 
 def installed_text(dev):
-    """"Linux Mint 22.3 MATE (EN_DE_250)": what the installer put on the
+    """ "Linux Mint 22.3 MATE (EN_DE_250)": what the installer put on the
     laptop, for the details and the extension's operating system field."""
     inst = dev.get("installed") or {}
     name = inst.get("os") or inst.get("image")
@@ -832,8 +860,11 @@ def install_step_text(info):
     step = (info or {}).get("step") or ""
     m = re.match(r"^(writing|checking) (\S+)$", step)
     if m:
-        return (_("Writing partition {part}", part=m.group(2)) if m.group(1) == "writing"
-                else _("Checking partition {part}", part=m.group(2)))
+        return (
+            _("Writing partition {part}", part=m.group(2))
+            if m.group(1) == "writing"
+            else _("Checking partition {part}", part=m.group(2))
+        )
     return {
         "partition table": _("Creating the partition table"),
         "resize": _("Resizing the partitions"),
@@ -866,13 +897,14 @@ def labdoo_values(dev):
         "labdoo_id": labdoo.short_id(lid) if lid else _("untagged"),
         "tagged": bool(lid),
         # untagged sorts after the highest ID
-        "labdoo_id_sort": int(lid) if lid else 10 ** labdoo.ID_DIGITS,
+        "labdoo_id_sort": int(lid) if lid else 10**labdoo.ID_DIGITS,
         "labdoo_status": dev.get("labdoo_status") or "",
         "connected": bool(dev.get("last_seen") or dev.get("report")),
     }
 
 
-@_safe(lambda dev, online, progress=None, eta=None: {
+@_safe(
+    lambda dev, online, progress=None, eta=None: {
         "online": online,
         "serial": dev["serial"],
         "model": "",
@@ -882,7 +914,8 @@ def labdoo_values(dev):
         "shredding": False,
         "progress": None,
         "added": dev.get("first_seen") or 0,
-    })
+    }
+)
 def summary(dev, online, progress=None, eta=None, install=None, tasks=None):
     """Values for the device list. tasks: {"queued": n, "review": n} of its task list."""
     shred = (dev.get("report") or {}).get("shred")
@@ -1002,7 +1035,11 @@ def info_sections(dev, online, progress=None, labdoo_on=False):
         row(
             "CPU",
             cpu_txt,
-            [(_("Full name"), cpu.get("model")), (_("Threads"), cpu.get("threads")), ("64-bit", _yn(cpu.get("flags_64bit")))],
+            [
+                (_("Full name"), cpu.get("model")),
+                (_("Threads"), cpu.get("threads")),
+                ("64-bit", _yn(cpu.get("flags_64bit"))),
+            ],
             warn.get("cpu"),
         ),
         row(
@@ -1011,7 +1048,12 @@ def info_sections(dev, online, progress=None, labdoo_on=False):
             [
                 (
                     _("Module {n}", n=i + 1),
-                    _join(_v(m.get("size_mb"), " MB"), m.get("type"), m.get("speed"), f"({m['slot']})" if m.get("slot") else None),
+                    _join(
+                        _v(m.get("size_mb"), " MB"),
+                        m.get("type"),
+                        m.get("speed"),
+                        f"({m['slot']})" if m.get("slot") else None,
+                    ),
                 )
                 for i, m in enumerate(mem.get("modules") or [])
             ],
@@ -1057,7 +1099,13 @@ def info_sections(dev, online, progress=None, labdoo_on=False):
             row(
                 _("Storage"),
                 st.get("internal_total") or (_("none") if st.get("disks") is not None else None),
-                [(d.get("name") or _("disk"), _join(d.get("size"), d.get("type"), f"({d['model']})" if d.get("model") else None)) for d in internal_disks(r)],
+                [
+                    (
+                        d.get("name") or _("disk"),
+                        _join(d.get("size"), d.get("type"), f"({d['model']})" if d.get("model") else None),
+                    )
+                    for d in internal_disks(r)
+                ],
                 warn.get("storage"),
             )
         )
@@ -1074,7 +1122,7 @@ def info_sections(dev, online, progress=None, labdoo_on=False):
                     row(_("Labdoo ID"), lid or _("untagged")),
                     row(_("Labdoo status"), labdoo_status_text(code) if code else None),
                 ],
-            )
+            ),
         )
 
     shred = r.get("shred")
@@ -1085,10 +1133,29 @@ def info_sections(dev, online, progress=None, labdoo_on=False):
                 [
                     row(
                         _("Result"),
-                        _join("OK" if shred.get("ok") else (_("PAUSED") if shred.get("paused") else _("CANCELLED")) if shred.get("stopped") else _("FAILED"), shred.get("finished_at"), sep=", "),
+                        _join(
+                            "OK"
+                            if shred.get("ok")
+                            else (_("PAUSED") if shred.get("paused") else _("CANCELLED"))
+                            if shred.get("stopped")
+                            else _("FAILED"),
+                            shred.get("finished_at"),
+                            sep=", ",
+                        ),
                         [(_("Method"), shred.get("method"))]
                         + [
-                            (d.get("disk") or _("disk"), _join("OK" if d.get("ok") else (_("paused") if shred.get("paused") else _("cancelled")) if d.get("stopped") else _("FAILED"), d.get("method"), sep=" - "))
+                            (
+                                d.get("disk") or _("disk"),
+                                _join(
+                                    "OK"
+                                    if d.get("ok")
+                                    else (_("paused") if shred.get("paused") else _("cancelled"))
+                                    if d.get("stopped")
+                                    else _("FAILED"),
+                                    d.get("method"),
+                                    sep=" - ",
+                                ),
+                            )
                             for d in shred.get("disks") or []
                         ],
                     )
@@ -1103,21 +1170,28 @@ def info_sections(dev, online, progress=None, labdoo_on=False):
             row(
                 _("Installed"),
                 installed_text(dev),
-                [(_("Image"), inst.get("image")), (_("Language packages"), ", ".join(inst.get("content") or []) or None),
-                 (_("Finished"), inst.get("finished_at"))],
+                [
+                    (_("Image"), inst.get("image")),
+                    (_("Language packages"), ", ".join(inst.get("content") or []) or None),
+                    (_("Finished"), inst.get("finished_at")),
+                ],
             )
         )
     st = install_interrupted(dev)
     if st and not (online and dev.get("stage") == "installing"):
         plan = st.get("plan") or {}
-        what = " + ".join(x for x in ((plan.get("image") or {}).get("name"), (plan.get("content") or {}).get("list")) if x)
+        what = " + ".join(
+            x for x in ((plan.get("image") or {}).get("name"), (plan.get("content") or {}).get("list")) if x
+        )
         rows.append(
             row(
                 _("Interrupted"),
                 _("{what} - can be resumed", what=what),
-                [(_("Reason"), st.get("error") or _("connection lost")),
-                 (_("Done"), ", ".join(st.get("done") or []) or None),
-                 (_("Disk"), (st.get("disk") or {}).get("name"))],
+                [
+                    (_("Reason"), st.get("error") or _("connection lost")),
+                    (_("Done"), ", ".join(st.get("done") or []) or None),
+                    (_("Disk"), (st.get("disk") or {}).get("name")),
+                ],
             )
         )
     if rows:
@@ -1126,7 +1200,15 @@ def info_sections(dev, online, progress=None, labdoo_on=False):
     return [(title, [x for x in rows if x["value"] is not None]) for title, rows in out]
 
 
-STATE_MARK = {PASS: "OK", FAIL: "FAILED", WARN: "WARNING", RUNNING: "running", MISSING: "not run", NA: "n/a", UNVERIFIED: "unverified"}
+STATE_MARK = {
+    PASS: "OK",
+    FAIL: "FAILED",
+    WARN: "WARNING",
+    RUNNING: "running",
+    MISSING: "not run",
+    NA: "n/a",
+    UNVERIFIED: "unverified",
+}
 
 
 @_safe(lambda dev, *a, **k: f"{dev['serial']}: {_(UNREADABLE)}")
@@ -1205,7 +1287,11 @@ def csv_row(dev, marker_names=None):
 
     def t(key):
         x = results[key]
-        return f"{_(STATE_MARK[x['state']])}: {x['summary']}" if x["state"] in (FAIL, WARN, UNVERIFIED) else _(STATE_MARK[x["state"]])
+        return (
+            f"{_(STATE_MARK[x['state']])}: {x['summary']}"
+            if x["state"] in (FAIL, WARN, UNVERIFIED)
+            else _(STATE_MARK[x["state"]])
+        )
 
     return {
         "serial": dev["serial"],
@@ -1229,8 +1315,22 @@ def csv_row(dev, marker_names=None):
         "wifi": t("wifi"),
         "bluetooth": t("bluetooth"),
         "stress": t("stress"),
-        "speakers": {"ok": "OK", "fail": _("FAILED")}.get(((dev.get("manual") or {}).get("speakers") or {}).get("result"), ""),
-        "wiped": (("OK" if shred.get("ok") else (_("PAUSED") if shred.get("paused") else _("CANCELLED")) if shred.get("stopped") else _("FAILED")) + " " + (shred.get("finished_at") or "")) if shred else None,
+        "speakers": {"ok": "OK", "fail": _("FAILED")}.get(
+            ((dev.get("manual") or {}).get("speakers") or {}).get("result"), ""
+        ),
+        "wiped": (
+            (
+                "OK"
+                if shred.get("ok")
+                else (_("PAUSED") if shred.get("paused") else _("CANCELLED"))
+                if shred.get("stopped")
+                else _("FAILED")
+            )
+            + " "
+            + (shred.get("finished_at") or "")
+        )
+        if shred
+        else None,
         "date_added": fmt_time(dev.get("first_seen")),
         "labdoo_id": dev.get("labdoo_id") or "",
         "labdoo_status": dev.get("labdoo_status") or "",

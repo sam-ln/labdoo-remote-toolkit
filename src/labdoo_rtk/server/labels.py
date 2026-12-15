@@ -88,6 +88,7 @@ def sheet_html(labels, logo=True):
 
 def _drawn(e):
     """A table like the page's, from the parsed texts (when the page's HTML is missing)."""
+
     def esc(text):
         return html.escape(text)
 
@@ -99,9 +100,14 @@ def _drawn(e):
             f"<td width='100'><img src='qr-{esc(e['id'])}.png' width='60' height='60'></td>"
         )
     battery = "<br>".join(esc(x) for x in e.get("battery") or [])
-    cells.append(f"<td width='150'><p><strong style='font-family: monospace; font-size: 11px;'>Battery<br>watt-hours:<br>{battery}</strong></p></td>")
-    note = (f"<tr><td colspan='2'><strong style='color: red; font-family: monospace; font-size: 10px;'>{esc(e['note'])}</strong></td></tr>"
-            if e.get("note") else "")
+    cells.append(
+        f"<td width='150'><p><strong style='font-family: monospace; font-size: 11px;'>Battery<br>watt-hours:<br>{battery}</strong></p></td>"
+    )
+    note = (
+        f"<tr><td colspan='2'><strong style='color: red; font-family: monospace; font-size: 10px;'>{esc(e['note'])}</strong></td></tr>"
+        if e.get("note")
+        else ""
+    )
     return f"<table border='0' cellpadding='1' cellspacing='1' width='{PAGE_WIDTH}'><tr>{''.join(cells)}</tr>{note}</table>"
 
 

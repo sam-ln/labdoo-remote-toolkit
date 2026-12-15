@@ -116,7 +116,9 @@ def _linux_labels(dev):
             try:
                 label = subprocess.run(
                     ["blkid", "-p", "-s", "LABEL", "-o", "value", "/dev/" + c["name"]],
-                    capture_output=True, text=True, timeout=10,
+                    capture_output=True,
+                    text=True,
+                    timeout=10,
                 ).stdout.strip()
             except (OSError, subprocess.TimeoutExpired):
                 label = None
@@ -135,7 +137,9 @@ def has_ventoy(disk):
             return is_ventoy(out.split())
         if IS_MAC:
             return any(d.ventoy for d in usb_disks() if d.path == disk.path)
-        out = subprocess.run(["lsblk", "-J", "-o", "NAME,LABEL", disk.path], capture_output=True, text=True, timeout=10).stdout
+        out = subprocess.run(
+            ["lsblk", "-J", "-o", "NAME,LABEL", disk.path], capture_output=True, text=True, timeout=10
+        ).stdout
         return any(is_ventoy(_linux_labels(d)) for d in json.loads(out).get("blockdevices", []))
     except Exception as exc:
         log.warning("checking for Ventoy failed: %s", exc)
@@ -177,7 +181,9 @@ def usb_disks():
         elif sys.platform.startswith("linux"):
             out = subprocess.run(
                 ["lsblk", "-J", "-b", "-o", "NAME,TRAN,MODEL,VENDOR,SIZE,TYPE,MOUNTPOINT,LABEL"],
-                capture_output=True, text=True, timeout=10,
+                capture_output=True,
+                text=True,
+                timeout=10,
             ).stdout
             for d in json.loads(out).get("blockdevices", []):
                 if d.get("type") != "disk" or d.get("tran") != "usb":
@@ -447,7 +453,9 @@ def iso_cache_dir():
     """Where downloaded ISOs are kept: the app data folder; under sudo the
     one of the user, so the ISO is not downloaded again for root."""
     sudo = _sudo_user()
-    portable = getattr(sys, "frozen", False) and os.path.isfile(os.path.join(os.path.dirname(sys.executable), config.CONFIG_NAME))
+    portable = getattr(sys, "frozen", False) and os.path.isfile(
+        os.path.join(os.path.dirname(sys.executable), config.CONFIG_NAME)
+    )
     if sudo and not portable:
         home, uid, gid = sudo
         d = os.path.join(home, ".config", "labdoo-rtk", "images")
@@ -515,7 +523,13 @@ def _prune(keep):
     d = os.path.dirname(keep)
     for name in os.listdir(d):
         path = os.path.join(d, name)
-        base = name[:-len(".sha256")] if name.endswith(".sha256") else name[:-len(".part")] if name.endswith(".part") else name
+        base = (
+            name[: -len(".sha256")]
+            if name.endswith(".sha256")
+            else name[: -len(".part")]
+            if name.endswith(".part")
+            else name
+        )
         if re.match(r"^Labtix_.+_labdoo-rtk-.+\.iso$", base, re.I) and base != os.path.basename(keep):
             _remove(path)
 
@@ -639,7 +653,9 @@ def eject(disk):
         rc, out, err = ps(_EJECT_PS.replace("NUMBER", str(int(disk.number))), 60)
         result = (out or "").strip().splitlines()[-1:] or [err.strip()]
         if result[0] != "ok":
-            raise FlashError(f"Windows did not eject the stick: {result[0] or 'unknown error'}. Close programs and windows that use it and try again.")
+            raise FlashError(
+                f"Windows did not eject the stick: {result[0] or 'unknown error'}. Close programs and windows that use it and try again."
+            )
         return
     if IS_MAC:
         if not _diskutil("eject", "/dev/" + mac_whole_disk(disk.path)):
@@ -678,7 +694,9 @@ def _open_disk(disk, mode):
     try:
         return open_device(disk.path, mode)
     except PermissionError as exc:
-        raise FlashError("no permission to write the stick: " + ("run as administrator" if IS_WINDOWS else "run as root")) from exc
+        raise FlashError(
+            "no permission to write the stick: " + ("run as administrator" if IS_WINDOWS else "run as root")
+        ) from exc
 
 
 def write_image(iso, disk, progress=None, cancel=None, verify=True, prepare=True):
@@ -783,9 +801,19 @@ def fetch_ventoy(progress=None, cancel=None, get_json=_get_json, on_bytes=None):
     if not sha:
         sums = next((a for a in rel.get("assets") or [] if a.get("name") == "sha256.txt"), None)
         if sums:
-            with urllib.request.urlopen(_request(sums["browser_download_url"], "application/octet-stream"), timeout=30) as r:
+            with urllib.request.urlopen(
+                _request(sums["browser_download_url"], "application/octet-stream"), timeout=30
+            ) as r:
                 sha = parse_sha256_list(r.read().decode("utf-8", "replace")).get(asset["name"])
-    archive = download(asset["browser_download_url"], os.path.join(base, asset["name"]), asset.get("size"), sha, progress, cancel, on_bytes)
+    archive = download(
+        asset["browser_download_url"],
+        os.path.join(base, asset["name"]),
+        asset.get("size"),
+        sha,
+        progress,
+        cancel,
+        on_bytes,
+    )
     unpack(archive, base)
     exe = "Ventoy2Disk.exe" if IS_WINDOWS else "Ventoy2Disk.sh"
     found = glob.glob(os.path.join(base, "ventoy-*", exe))
@@ -944,7 +972,11 @@ def labtix_isos(root, depth=3):
     for dirpath, dirs, files in os.walk(root):
         rel = os.path.relpath(dirpath, root)
         level = 0 if rel == "." else rel.count(os.sep) + 1
-        dirs[:] = [] if level >= depth else [d for d in dirs if not d.startswith((".", "$")) and d.lower() != "system volume information"]
+        dirs[:] = (
+            []
+            if level >= depth
+            else [d for d in dirs if not d.startswith((".", "$")) and d.lower() != "system volume information"]
+        )
         for f in files:
             if f.lower().endswith(".iso") and "labdoo-rtk" in f.lower():
                 found.append(os.path.normpath(os.path.join(rel, f)))
@@ -1009,8 +1041,11 @@ def ventoy_autoboot(root, name, timeout=VENTOY_TIMEOUT):
         if not isinstance(data, dict):
             log.warning("ventoy.json not changed: not a JSON object")
             return False
-    want = {"VTOY_DEFAULT_IMAGE": "/" + name.replace(os.sep, "/").lstrip("/"),
-            "VTOY_MENU_TIMEOUT": str(timeout), "VTOY_SECONDARY_TIMEOUT": str(timeout)}
+    want = {
+        "VTOY_DEFAULT_IMAGE": "/" + name.replace(os.sep, "/").lstrip("/"),
+        "VTOY_MENU_TIMEOUT": str(timeout),
+        "VTOY_SECONDARY_TIMEOUT": str(timeout),
+    }
     old = data.get("control") if isinstance(data.get("control"), list) else []
     control = [c for c in old if not (isinstance(c, dict) and set(c) & set(want))]
     data["control"] = control + [{k: v} for k, v in want.items()]
@@ -1021,8 +1056,9 @@ def ventoy_autoboot(root, name, timeout=VENTOY_TIMEOUT):
     return True
 
 
-def ventoy_flash(tool, iso, disk, progress=None, cancel=None, usb_check=True, keep_mounted=not IS_WINDOWS, install=True,
-                 replace=None):
+def ventoy_flash(
+    tool, iso, disk, progress=None, cancel=None, usb_check=True, keep_mounted=not IS_WINDOWS, install=True, replace=None
+):
     """Install Ventoy (unless install is False: it is there already and
     the other ISOs stay), then copy the ISO onto it. replace: True deletes
     the Labtix RTK ISOs already on it, False keeps them (a new name is

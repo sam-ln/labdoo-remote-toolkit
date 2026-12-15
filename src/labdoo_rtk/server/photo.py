@@ -116,11 +116,18 @@ class PhotoServer:
     def urls(self):
         """Addresses of the page, the best first (the network with the default route)."""
         addrs = self.addresses if self.addresses is not None else discovery.local_ipv4_addresses()
-        return [f"http://{a}:{self.port}/{self.token}/" for a in addrs] or [f"http://127.0.0.1:{self.port}/{self.token}/"]
+        return [f"http://{a}:{self.port}/{self.token}/" for a in addrs] or [
+            f"http://127.0.0.1:{self.port}/{self.token}/"
+        ]
 
     def info(self):
         with self.lock:
-            return {"target": dict(self.target), "target_id": self.target_id, "count": self.count, "result": self.result}
+            return {
+                "target": dict(self.target),
+                "target_id": self.target_id,
+                "count": self.count,
+                "result": self.result,
+            }
 
     def _watch_idle(self):
         while not self._stop.wait(self.check_seconds):
@@ -142,10 +149,17 @@ class PhotoServer:
         with self.lock:
             state = self.target.get("state") or "ready"
             if state != "ready":
-                key = "No form open on the computer." if state == "no_form" else "The form on the computer has a picture already."
+                key = (
+                    "No form open on the computer."
+                    if state == "no_form"
+                    else "The form on the computer has a picture already."
+                )
                 return 409, {"ok": False, "error": _(key)}
             if target_id is not None and target_id != self.target_id:
-                return 409, {"ok": False, "error": _("The laptop on the computer has changed. Check the name above and try again.")}
+                return 409, {
+                    "ok": False,
+                    "error": _("The laptop on the computer has changed. Check the name above and try again."),
+                }
             self.count += 1
             self.result = None
             target = dict(self.target)

@@ -13,8 +13,14 @@ class LaptopJobs:
 
     def start_job(self, serial, kind, job_id=None):
         jid = job_id or f"{serial}-{kind}"
-        self._jobs().setdefault(serial, {})[jid] = {"id": jid, "kind": kind, "state": J.RUNNING, "origin": "server",
-                                                    "error": None, "detail": None}
+        self._jobs().setdefault(serial, {})[jid] = {
+            "id": jid,
+            "kind": kind,
+            "state": J.RUNNING,
+            "origin": "server",
+            "error": None,
+            "detail": None,
+        }
         return jid
 
     def end_job(self, serial, kind):

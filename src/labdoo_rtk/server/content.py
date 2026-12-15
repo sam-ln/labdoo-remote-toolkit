@@ -45,20 +45,57 @@ TOKEN_HEADER = "X-Labdoo-Token"
 FAT_TYPES = ("vfat", "fat", "fat12", "fat16", "fat32", "msdos")
 
 LANG_NAMES = {
-    "AR": "Arabic", "BS": "Bosnian", "CAT": "Catalan", "DE": "German", "EN": "English", "ES": "Spanish",
-    "FA": "Persian", "FR": "French", "HI": "Hindi", "ID": "Indonesian", "IT": "Italian", "NE": "Nepali",
-    "PT": "Portuguese", "RO": "Romanian", "RU": "Russian", "SQ": "Albanian", "SW": "Swahili", "TR": "Turkish",
-    "UK": "Ukrainian", "ZH": "Chinese",
+    "AR": "Arabic",
+    "BS": "Bosnian",
+    "CAT": "Catalan",
+    "DE": "German",
+    "EN": "English",
+    "ES": "Spanish",
+    "FA": "Persian",
+    "FR": "French",
+    "HI": "Hindi",
+    "ID": "Indonesian",
+    "IT": "Italian",
+    "NE": "Nepali",
+    "PT": "Portuguese",
+    "RO": "Romanian",
+    "RU": "Russian",
+    "SQ": "Albanian",
+    "SW": "Swahili",
+    "TR": "Turkish",
+    "UK": "Ukrainian",
+    "ZH": "Chinese",
 }
 NICE = {
-    "afristory": "African Storybook", "algebra2go": "Algebra2go", "binofino": "Bino and Fino", "bookdash": "Book Dash",
-    "catdogbooks": "Cat and Dog Books", "ck12": "CK-12", "coreknowledge": "Core Knowledge", "gcf2015": "GCFLearnFree",
-    "iicba": "IICBA", "openstax": "OpenStax", "rachel": "RACHEL", "rachelcourses": "RACHEL courses",
-    "saylor": "Saylor Academy", "siyavula": "Siyavula", "wassce": "WASSCE", "wikipedia_for_schools": "Wikipedia for Schools",
-    "askubuntu.com": "Ask Ubuntu", "ifixit": "iFixit", "phet": "PhET", "wikipedia for schools": "Wikipedia for Schools",
-    "wiktionary simple": "Simple Wiktionary", "wikipedia simple": "Simple Wikipedia", "wikipedia top": "Wikipedia (top articles)",
-    "gutenberg": "Project Gutenberg", "klexikon": "Klexikon", "ubuntuusers": "ubuntuusers", "oer4schools": "OER4Schools",
-    "kaos": "KAOS", "refugeeguide": "Refugee Guide",
+    "afristory": "African Storybook",
+    "algebra2go": "Algebra2go",
+    "binofino": "Bino and Fino",
+    "bookdash": "Book Dash",
+    "catdogbooks": "Cat and Dog Books",
+    "ck12": "CK-12",
+    "coreknowledge": "Core Knowledge",
+    "gcf2015": "GCFLearnFree",
+    "iicba": "IICBA",
+    "openstax": "OpenStax",
+    "rachel": "RACHEL",
+    "rachelcourses": "RACHEL courses",
+    "saylor": "Saylor Academy",
+    "siyavula": "Siyavula",
+    "wassce": "WASSCE",
+    "wikipedia_for_schools": "Wikipedia for Schools",
+    "askubuntu.com": "Ask Ubuntu",
+    "ifixit": "iFixit",
+    "phet": "PhET",
+    "wikipedia for schools": "Wikipedia for Schools",
+    "wiktionary simple": "Simple Wiktionary",
+    "wikipedia simple": "Simple Wikipedia",
+    "wikipedia top": "Wikipedia (top articles)",
+    "gutenberg": "Project Gutenberg",
+    "klexikon": "Klexikon",
+    "ubuntuusers": "ubuntuusers",
+    "oer4schools": "OER4Schools",
+    "kaos": "KAOS",
+    "refugeeguide": "Refugee Guide",
 }
 
 
@@ -67,6 +104,7 @@ NICE = {
 
 def zim_ok(path, stop=None):
     """True/False: the Kiwix file matches the MD5 it carries. None: no ZIM."""
+
     def check():
         if stop is not None and stop.is_set():
             raise Cancelled()
@@ -299,8 +337,12 @@ class Store:
 
     def _check_root(self):
         if self.missing():
-            raise RuntimeError(_("The content folder {path} was not found. Connect its drive or choose another folder.",
-                                 path=self.root))
+            raise RuntimeError(
+                _(
+                    "The content folder {path} was not found. Connect its drive or choose another folder.",
+                    path=self.root,
+                )
+            )
 
     def _write_json(self, name, data):
         self._check_root()
@@ -353,7 +395,9 @@ class Store:
         GENERIC_images and Clonezilla images put anywhere in the folder by
         hand (GENERIC_images first when a name is twice)."""
         out = {}
-        for rel in sorted(layout.find_images(self.root), key=lambda r: (not r.startswith(layout.IMAGES_DIR + "/"), r.count("/"), r)):
+        for rel in sorted(
+            layout.find_images(self.root), key=lambda r: (not r.startswith(layout.IMAGES_DIR + "/"), r.count("/"), r)
+        ):
             out.setdefault(rel.rsplit("/", 1)[-1], rel)
         return out
 
@@ -378,8 +422,17 @@ class Store:
             if problem and not unusable:
                 continue
             parts = (info.get("parts") or {}) if downloaded else ({} if problem else self._manual_parts(rel, files))
-            out.append({"name": name, "path": rel, "size": sum(files.values()), "plan": plan, "parts": parts,
-                        "manual": not downloaded, "problem": problem})
+            out.append(
+                {
+                    "name": name,
+                    "path": rel,
+                    "size": sum(files.values()),
+                    "plan": plan,
+                    "parts": parts,
+                    "manual": not downloaded,
+                    "problem": problem,
+                }
+            )
         return out
 
     def _manual_parts(self, rel, files):
@@ -393,8 +446,14 @@ class Store:
         return parts
 
     def _wiki_kiwix(self):
-        wikis = {lang: self.local_files(f"{layout.WIKIS_DIR}/{lang}", manual=True) for lang in self._subdirs(layout.WIKIS_DIR)}
-        kiwix = {lang: self.local_files(f"{layout.KIWIX_DIR}/{lang}", manual=True) for lang in self._subdirs(layout.KIWIX_DIR)}
+        wikis = {
+            lang: self.local_files(f"{layout.WIKIS_DIR}/{lang}", manual=True)
+            for lang in self._subdirs(layout.WIKIS_DIR)
+        }
+        kiwix = {
+            lang: self.local_files(f"{layout.KIWIX_DIR}/{lang}", manual=True)
+            for lang in self._subdirs(layout.KIWIX_DIR)
+        }
         return wikis, kiwix
 
     def local_lists(self):
@@ -415,12 +474,18 @@ class Store:
             langs, missing = layout.resolve_list(parsed, wikis, kiwix)
             name = layout.list_name(fname)
             manual = f"{layout.LISTS_DIR}/{fname}" not in self.manifest["files"]
-            out.append({
-                "name": name, "parsed": parsed, "langs": langs, "missing": missing,
-                "size": sum(i["size"] for lang in langs for i in lang["items"]),
-                "complete": not missing and (manual or self.manifest.get("lists", {}).get(name, {}).get("complete", False)),
-                "manual": manual,
-            })
+            out.append(
+                {
+                    "name": name,
+                    "parsed": parsed,
+                    "langs": langs,
+                    "missing": missing,
+                    "size": sum(i["size"] for lang in langs for i in lang["items"]),
+                    "complete": not missing
+                    and (manual or self.manifest.get("lists", {}).get(name, {}).get("complete", False)),
+                    "manual": manual,
+                }
+            )
         return out
 
     def plan(self, image=None, lst=None):
@@ -452,7 +517,9 @@ class Store:
         def index(rel):
             if stop is not None and stop.is_set():
                 raise Cancelled()
-            return parse_index(self.get(FTP_BASE + urllib.parse.quote(rel.rstrip("/") + "/")).decode("utf-8", "replace"))
+            return parse_index(
+                self.get(FTP_BASE + urllib.parse.quote(rel.rstrip("/") + "/")).decode("utf-8", "replace")
+            )
 
         cat = {"fetched": time.time(), "images": {}, "lists": {}, "wikis": {}, "kiwix": {}}
         for name, is_dir, _size, _date in index(layout.IMAGES_DIR):
@@ -469,7 +536,12 @@ class Store:
             w = list(ex.map(lambda lang: index(f"{layout.WIKIS_DIR}/{lang}"), langs_w))
             k = list(ex.map(lambda lang: index(f"{layout.KIWIX_DIR}/{lang}"), langs_k))
         for (n, s, d), text in zip(lists, texts):
-            cat["lists"][layout.list_name(n)] = {"file": n, "size": s, "mtime": d, "text": text.decode("utf-8", "replace")}
+            cat["lists"][layout.list_name(n)] = {
+                "file": n,
+                "size": s,
+                "mtime": d,
+                "text": text.decode("utf-8", "replace"),
+            }
         for lang, rows in zip(langs_w, w):
             cat["wikis"][lang] = {n: {"size": s, "mtime": d} for n, isd, s, d in rows if not isd}
         for lang, rows in zip(langs_k, k):
@@ -506,7 +578,7 @@ class Store:
         return [(f"{img['path']}/{n}", v["size"], v["mtime"]) for n, v in sorted(img["files"].items())]
 
     def _state(self, files):
-        """"missing", "partial", "update" or "complete" for a set of remote files."""
+        """ "missing", "partial", "update" or "complete" for a set of remote files."""
         have = 0
         update = False
         for rel, _size, mtime in files:
@@ -531,8 +603,11 @@ class Store:
         stem = layout.version_stem(name)
         if stem == name:
             return []
-        return [f"{folder}/{n}" for n in self.local_files(folder, verified=False)
-                if n != name and layout.version_stem(n) == stem]
+        return [
+            f"{folder}/{n}"
+            for n in self.local_files(folder, verified=False)
+            if n != name and layout.version_stem(n) == stem
+        ]
 
     def overview(self):
         """Rows for the content manager: images and language packages, from
@@ -558,8 +633,17 @@ class Store:
                 text += "\n" + _("Added by hand: {path}", path=loc["path"])
             if loc.get("problem"):
                 text += "\n" + _("Cannot be installed: {reason}", reason=_(PROBLEM_TEXT[loc["problem"]]))
-            images.append({"kind": "image", "name": name, "state": state, "size": size, "description": text,
-                           "remote": bool(files), "problem": loc.get("problem")})
+            images.append(
+                {
+                    "kind": "image",
+                    "name": name,
+                    "state": state,
+                    "size": size,
+                    "description": text,
+                    "remote": bool(files),
+                    "problem": loc.get("problem"),
+                }
+            )
         local_l = {x["name"]: x for x in self.local_lists()}
         remote_l = {n for n, e in cat.get("lists", {}).items() if layout.parse_list(e.get("text") or "")["langs"]}
         for name in sorted(remote_l | set(local_l)):
@@ -571,7 +655,9 @@ class Store:
                 parsed = loc["parsed"]
                 size = loc["size"]
                 missing = loc["missing"]
-                description = list_description(parsed) + "\n" + _("Added by hand: {path}", path=f"{layout.LISTS_DIR}/{name}.txt")
+                description = (
+                    list_description(parsed) + "\n" + _("Added by hand: {path}", path=f"{layout.LISTS_DIR}/{name}.txt")
+                )
             elif files:
                 state = self._state(files)
                 parsed = layout.parse_list(cat["lists"][name]["text"])
@@ -581,9 +667,19 @@ class Store:
                 parsed = local_l[name]["parsed"]
                 size = local_l[name]["size"]
                 missing = local_l[name]["missing"]
-            lists.append({"kind": "list", "name": name, "state": state, "size": size, "languages": list_languages(parsed),
-                          "description": description or list_description(parsed), "missing": missing,
-                          "min_gb": layout.min_disk_gb(name), "remote": bool(files)})
+            lists.append(
+                {
+                    "kind": "list",
+                    "name": name,
+                    "state": state,
+                    "size": size,
+                    "languages": list_languages(parsed),
+                    "description": description or list_description(parsed),
+                    "missing": missing,
+                    "min_gb": layout.min_disk_gb(name),
+                    "remote": bool(files),
+                }
+            )
         # downloads that are running or waiting show as such
         active = self.jobs.activity()
         for r in images + lists:
@@ -610,26 +706,43 @@ class Store:
         job.total = sum(s for _r, s, _m in need) or 1
         free = shutil.disk_usage(self._existing_parent(self.root)).free
         if job.total > free:
-            raise RuntimeError(_("Not enough space in {path}: {need} needed, {free} free", path=self.root,
-                                 need=human(job.total), free=human(free)))
+            raise RuntimeError(
+                _(
+                    "Not enough space in {path}: {need} needed, {free} free",
+                    path=self.root,
+                    need=human(job.total),
+                    free=human(free),
+                )
+            )
         sums = {}
         if kind == "image":
             md5rel = next((r for r, _s, _m in files if r.endswith("/MD5SUM")), None)
             if md5rel:
-                sums = clonezilla.parse_md5sum(self.get(FTP_BASE + urllib.parse.quote(md5rel)).decode("utf-8", "replace"))
+                sums = clonezilla.parse_md5sum(
+                    self.get(FTP_BASE + urllib.parse.quote(md5rel)).decode("utf-8", "replace")
+                )
         for rel, size, mtime in need:
             self._fetch(job, rel, size)
             self._verify(job, rel, sums.get(rel.rsplit("/", 1)[1]))
             with self.lock:
-                self.manifest["files"][rel] = {"size": os.path.getsize(self.path(rel)), "mtime": mtime, "verified": True}
+                self.manifest["files"][rel] = {
+                    "size": os.path.getsize(self.path(rel)),
+                    "mtime": mtime,
+                    "verified": True,
+                }
                 self.save()
         with self.lock:
             if kind == "image":
                 job.step(_("Reading the image's partitions"))
-                self.manifest["images"][name] = {"complete": True, "parts": self._image_parts(f"{layout.IMAGES_DIR}/{name}")}
+                self.manifest["images"][name] = {
+                    "complete": True,
+                    "parts": self._image_parts(f"{layout.IMAGES_DIR}/{name}"),
+                }
                 # files of an older version that are no longer in the image
                 keep = {r for r, _s, _m in files}
-                for rel in [r for r in self.manifest["files"] if r.startswith(f"{layout.IMAGES_DIR}/{name}/") and r not in keep]:
+                for rel in [
+                    r for r in self.manifest["files"] if r.startswith(f"{layout.IMAGES_DIR}/{name}/") and r not in keep
+                ]:
                     self._remove_file(rel)
             else:
                 self.manifest.setdefault("lists", {})[name] = {"complete": True}
@@ -644,7 +757,9 @@ class Store:
     def _have(self, f):
         rel, _size, mtime = f
         rec = self.manifest["files"].get(rel)
-        return bool(rec and rec.get("verified") and os.path.exists(self.path(rel)) and (not mtime or rec.get("mtime") == mtime))
+        return bool(
+            rec and rec.get("verified") and os.path.exists(self.path(rel)) and (not mtime or rec.get("mtime") == mtime)
+        )
 
     @staticmethod
     def _existing_parent(path):
@@ -691,13 +806,18 @@ class Store:
             except (OSError, ValueError) as exc:
                 if isinstance(exc, OSError) and exc.errno in (errno.ENOSPC, errno.EDQUOT, errno.EROFS, errno.EACCES):
                     # retrying does not help: the folder is full or not writable
-                    raise RuntimeError(_("{name}: cannot write to the content folder ({error})",
-                                         name=rel.rsplit("/", 1)[-1], error=exc.strerror or exc)) from None
+                    raise RuntimeError(
+                        _(
+                            "{name}: cannot write to the content folder ({error})",
+                            name=rel.rsplit("/", 1)[-1],
+                            error=exc.strerror or exc,
+                        )
+                    ) from None
                 failures += 1
                 if failures > 5:
                     raise RuntimeError(f"{rel}: {exc}") from None
                 log.warning("download of %s interrupted: %s", rel, exc)
-            if job.stop.wait(min(60, 2 ** failures)):
+            if job.stop.wait(min(60, 2**failures)):
                 raise Cancelled()
         os.replace(part, dest)
         job.progress(base_done + os.path.getsize(dest))
@@ -732,7 +852,12 @@ class Store:
                         out[part] = {"fs": "dd", "data_bytes": struct.unpack("<I", f.read(4))[0]}
                     continue
                 h = clonezilla.Header(read_head(paths))
-                out[part] = {"fs": p["fs"], "data_bytes": h.data_bytes, "block_size": h.block_size, "device_size": h.device_size}
+                out[part] = {
+                    "fs": p["fs"],
+                    "data_bytes": h.data_bytes,
+                    "block_size": h.block_size,
+                    "device_size": h.device_size,
+                }
             except (OSError, clonezilla.ImageError) as exc:
                 log.warning("%s %s: %s", rel, part, exc)
         return out
@@ -752,7 +877,13 @@ class Store:
                 lists = {x["name"]: x for x in self.local_lists()}
                 entry = lists.get(name)
                 if entry:
-                    used = {i["path"] for other, x in lists.items() if other != name for lang in x["langs"] for i in lang["items"]}
+                    used = {
+                        i["path"]
+                        for other, x in lists.items()
+                        if other != name
+                        for lang in x["langs"]
+                        for i in lang["items"]
+                    }
                     for lang in entry["langs"]:
                         for i in lang["items"]:
                             if i["path"] not in used:
@@ -770,7 +901,10 @@ class Store:
         self.manifest["files"].pop(rel, None)
 
     def check_updates(self):
-        self.jobs.add(_("Check for updates"), lambda job: (job.step(_("Reading the list of the Labdoo FTP server")), self.refresh_catalog(job.stop)))
+        self.jobs.add(
+            _("Check for updates"),
+            lambda job: (job.step(_("Reading the list of the Labdoo FTP server")), self.refresh_catalog(job.stop)),
+        )
 
     def update_all(self):
         """Download the new versions of everything that has one."""
@@ -815,13 +949,25 @@ class Store:
             if on_done:
                 on_done(new_root)
 
-        self.jobs.add(_("Move the content folder") if mode == "move" else _("Copy the content folder") if mode == "copy" else _("Change the content folder"), run)
+        self.jobs.add(
+            _("Move the content folder")
+            if mode == "move"
+            else _("Copy the content folder")
+            if mode == "copy"
+            else _("Change the content folder"),
+            run,
+        )
 
     def write_to_drive(self, target, images, lists):
         """Copy images and language packages to a folder on a drive, in the
         layout the Labtix installer reads."""
         if is_fat(target):
-            raise ValueError(_("{path} is on a FAT drive, which cannot hold files over 4 GB. Use a drive with NTFS, exFAT or ext4.", path=target))
+            raise ValueError(
+                _(
+                    "{path} is on a FAT drive, which cannot hold files over 4 GB. Use a drive with NTFS, exFAT or ext4.",
+                    path=target,
+                )
+            )
         # (source, destination): images go to GENERIC_images, where the installers look
         pairs = {}
         local = {i["name"]: i for i in self.local_images()}
@@ -848,7 +994,14 @@ class Store:
                     need += size
             free = shutil.disk_usage(target).free
             if need > free:
-                raise RuntimeError(_("Not enough space in {path}: {need} needed, {free} free", path=target, need=human(need), free=human(free)))
+                raise RuntimeError(
+                    _(
+                        "Not enough space in {path}: {need} needed, {free} free",
+                        path=target,
+                        need=human(need),
+                        free=human(free),
+                    )
+                )
             job.total = need or 1
             for rel in rels:
                 dst = os.path.join(target, *rel.split("/"))
@@ -1130,4 +1283,3 @@ class ContentServer:
         if self.httpd:
             self.httpd.shutdown()
             self.httpd.server_close()
-

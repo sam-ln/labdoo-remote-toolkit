@@ -20,8 +20,17 @@ PROBE = {
     "link": {"kind": "wifi", "band": "5"},
     "ram_free": 3 * 1024**3,
     "uefi": True,
-    "disks": [{"name": "sda", "size_bytes": 500 * 10**9, "size": "500 GB", "type": "SSD", "model": "X", "is_boot_device": False},
-              {"name": "sdb", "size_bytes": 16 * 10**9, "size": "16 GB", "type": "USB", "is_boot_device": True}],
+    "disks": [
+        {
+            "name": "sda",
+            "size_bytes": 500 * 10**9,
+            "size": "500 GB",
+            "type": "SSD",
+            "model": "X",
+            "is_boot_device": False,
+        },
+        {"name": "sdb", "size_bytes": 16 * 10**9, "size": "16 GB", "type": "USB", "is_boot_device": True},
+    ],
 }
 
 
@@ -87,19 +96,45 @@ def make_dialog(store, probe_result=PROBE, installed=None):
             result["media"] = media_result()
         cb(result, None)
 
-    targets = [{"serial": "S1", "model": "T450", "labdoo_id": "000067212", "ip": "127.0.0.1",
-                "report": copy.deepcopy(SAMPLE), "installed": installed}]
+    targets = [
+        {
+            "serial": "S1",
+            "model": "T450",
+            "labdoo_id": "000067212",
+            "ip": "127.0.0.1",
+            "report": copy.deepcopy(SAMPLE),
+            "installed": installed,
+        }
+    ]
     dlg = contentgui.InstallDialog(None, store, Cfg(), targets, probe, lambda: None)
     process()
     return dlg, calls
 
 
 def media_result():
-    return [{"root": "/tmp/labdoo-rtk-media/sdc1/labdoo", "device": "/dev/sdc1", "label": "LABDOO", "fstype": "exfat",
-             "usb_mbit": 480, "rotational": True,
-             "images": [{"name": IMAGE, "path": f"GENERIC_images/{IMAGE}", "meta": ["disk"],
-                         "parts": [{"part": "sda1", "fs": "vfat", "slices": [{"name": "sda1.vfat-ptcl-img.gz.aa", "size": 10**9}]}]}],
-             "lists": [{"list": "EN_1", "langs": [{"lang": "EN", "homepages": "", "items": []}], "missing": [], "info": ""}]}]
+    return [
+        {
+            "root": "/tmp/labdoo-rtk-media/sdc1/labdoo",
+            "device": "/dev/sdc1",
+            "label": "LABDOO",
+            "fstype": "exfat",
+            "usb_mbit": 480,
+            "rotational": True,
+            "images": [
+                {
+                    "name": IMAGE,
+                    "path": f"GENERIC_images/{IMAGE}",
+                    "meta": ["disk"],
+                    "parts": [
+                        {"part": "sda1", "fs": "vfat", "slices": [{"name": "sda1.vfat-ptcl-img.gz.aa", "size": 10**9}]}
+                    ],
+                }
+            ],
+            "lists": [
+                {"list": "EN_1", "langs": [{"lang": "EN", "homepages": "", "items": []}], "missing": [], "info": ""}
+            ],
+        }
+    ]
 
 
 def test_install_dialog_plan_estimate_and_confirm(app, store):
@@ -159,8 +194,18 @@ class Backend(LaptopJobs):
         self.start_job("BUSY", "install")
         self.progress = {"BUSY": 0.4}
         self.eta = {"BUSY": 300}
-        self.install = {"BUSY": {"step": "writing sda2", "item": "sda2.ext4-ptcl-img.gz.ab", "fragment": 3, "fragments": 9,
-                                 "fragments_left": 7, "bytes_done": 3 * 10**9, "bytes_total": 9 * 10**9, "rate": 11.5e6}}
+        self.install = {
+            "BUSY": {
+                "step": "writing sda2",
+                "item": "sda2.ext4-ptcl-img.gz.ab",
+                "fragment": 3,
+                "fragments": 9,
+                "fragments_left": 7,
+                "bytes_done": 3 * 10**9,
+                "bytes_total": 9 * 10**9,
+                "rate": 11.5e6,
+            }
+        }
         self.stages = {"BUSY": "installing", "IDLE": "done"}
         self.sent = []
 
@@ -253,19 +298,43 @@ def test_content_events_show_progress_and_notify(win, monkeypatch):
     notes = []
     monkeypatch.setattr(w, "_notify", lambda title, text: notes.append(text))
     w.on_event("content_queued", "", {"title": "Download EN_1"})
-    w.on_event("content_finished", "", {"title": "Download EN_1", "error": None, "last": True,
-                                        "downloads": [{"title": "Download EN_1", "error": None}]})
+    w.on_event(
+        "content_finished",
+        "",
+        {
+            "title": "Download EN_1",
+            "error": None,
+            "last": True,
+            "downloads": [{"title": "Download EN_1", "error": None}],
+        },
+    )
     assert "Finished: Download EN_1" in w.statusBar().currentMessage()
     assert not w.content_label.isVisible()
     assert notes == ["All downloads are finished."]
     # a list update alone: no notification
     w.on_event("content_finished", "", {"title": "Check for updates", "error": None, "last": True, "downloads": []})
     # stopped: none either
-    w.on_event("content_finished", "", {"title": "Download X", "error": "Stopped", "last": True,
-                                        "downloads": [{"title": "Download X", "error": "Stopped"}]})
+    w.on_event(
+        "content_finished",
+        "",
+        {
+            "title": "Download X",
+            "error": "Stopped",
+            "last": True,
+            "downloads": [{"title": "Download X", "error": "Stopped"}],
+        },
+    )
     assert len(notes) == 1
-    w.on_event("content_finished", "", {"title": "Download X", "error": "404", "last": True,
-                                        "downloads": [{"title": "Download EN_1", "error": None}, {"title": "Download X", "error": "404"}]})
+    w.on_event(
+        "content_finished",
+        "",
+        {
+            "title": "Download X",
+            "error": "404",
+            "last": True,
+            "downloads": [{"title": "Download EN_1", "error": None}, {"title": "Download X", "error": "404"}],
+        },
+    )
     assert notes[-1].startswith("1 of 2 downloads failed")
 
 
@@ -283,7 +352,10 @@ def test_jobs_report_downloads_on_the_last_job():
         time.sleep(0.01)
     done = [info for kind, info in events if kind == "finished"]
     assert [d["downloads"] for d in done[:2]] == [[], []]
-    assert done[2]["last"] and done[2]["downloads"] == [{"title": "Download A", "error": None}, {"title": "Download B", "error": "bad"}]
+    assert done[2]["last"] and done[2]["downloads"] == [
+        {"title": "Download A", "error": None},
+        {"title": "Download B", "error": "bad"},
+    ]
 
 
 def test_manual_images_in_manager_and_install_dialog(app, store):
@@ -395,8 +467,10 @@ def test_install_dialog_greys_out_downloads(app, store):
 def test_wifi_detected_by_adapter_type(monkeypatch):
     from labdoo_rtk.server import estimate
 
-    text = ("Hardware Port: Ethernet\nDevice: en0\nEthernet Address: aa\n\n"
-            "Hardware Port: Wi-Fi\nDevice: en1\nEthernet Address: bb\n")
+    text = (
+        "Hardware Port: Ethernet\nDevice: en0\nEthernet Address: aa\n\n"
+        "Hardware Port: Wi-Fi\nDevice: en1\nEthernet Address: bb\n"
+    )
     assert estimate.mac_hardware_ports(text) == {"en0": "other", "en1": "wifi"}
     import psutil
     from types import SimpleNamespace

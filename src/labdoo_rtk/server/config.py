@@ -51,7 +51,11 @@ class ServerConfig:
 def default_content_dir(cfg_path=None):
     """Where the educational content goes unless the user chose a place:
     next to a portable server, else in the home folder."""
-    if cfg_path and getattr(sys, "frozen", False) and os.path.dirname(os.path.abspath(cfg_path)) == os.path.dirname(sys.executable):
+    if (
+        cfg_path
+        and getattr(sys, "frozen", False)
+        and os.path.dirname(os.path.abspath(cfg_path)) == os.path.dirname(sys.executable)
+    ):
         return os.path.join(os.path.dirname(sys.executable), "Labdoo content")
     return os.path.join(os.path.expanduser("~"), "Labdoo content")
 

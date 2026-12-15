@@ -80,13 +80,20 @@ def _usb_bluetooth():
     """USB Bluetooth interfaces as "vendor:product (driver)", with or without driver."""
     found = []
     for intf in sorted(glob.glob("/sys/bus/usb/devices/*:*")):
-        cls = (read_file(os.path.join(intf, "bInterfaceClass")), read_file(os.path.join(intf, "bInterfaceSubClass")),
-               read_file(os.path.join(intf, "bInterfaceProtocol")))
+        cls = (
+            read_file(os.path.join(intf, "bInterfaceClass")),
+            read_file(os.path.join(intf, "bInterfaceSubClass")),
+            read_file(os.path.join(intf, "bInterfaceProtocol")),
+        )
         if cls != ("e0", "01", "01"):
             continue
         dev = os.path.join(os.path.dirname(intf), os.path.basename(intf).split(":")[0])
         ids = f"{read_file(os.path.join(dev, 'idVendor'))}:{read_file(os.path.join(dev, 'idProduct'))}"
-        drv = os.path.basename(os.path.realpath(os.path.join(intf, "driver"))) if os.path.exists(os.path.join(intf, "driver")) else None
+        drv = (
+            os.path.basename(os.path.realpath(os.path.join(intf, "driver")))
+            if os.path.exists(os.path.join(intf, "driver"))
+            else None
+        )
         entry = f"{ids} ({drv or 'no driver'})"
         if entry not in found:
             found.append(entry)
@@ -101,7 +108,8 @@ def _kernel_bt_errors():
     lines = [
         ln.split("] ", 1)[-1].strip()
         for ln in out.splitlines()
-        if re.search(r"bluetooth|btusb|ath3k|hci\d", ln, re.I) and re.search(r"fail|error|not found|timeout|unable", ln, re.I)
+        if re.search(r"bluetooth|btusb|ath3k|hci\d", ln, re.I)
+        and re.search(r"fail|error|not found|timeout|unable", ln, re.I)
     ]
     return lines[-5:]
 
@@ -177,4 +185,3 @@ def check_bluetooth(scan_seconds=8):
     else:
         res["detail"] = "powered, no devices seen (none nearby or scan unavailable)"
     return res
-

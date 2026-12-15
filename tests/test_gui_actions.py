@@ -430,8 +430,9 @@ def test_tasks_tab(win, monkeypatch):
     w.tasks.add("IDLE", "wipe", {"passes": 2})  # a second wipe is fine
     w.tasks.add("IDLE", "install", {"plan": {}})
     w.show_detail("IDLE")
-    assert tab_rows(tab.active) == [("Wipe drives - 1x random data", "Running 0 %")] or \
-        tab_rows(tab.active)[0][1].startswith("Running")
+    assert tab_rows(tab.active) == [("Wipe drives - 1x random data", "Running 0 %")] or tab_rows(tab.active)[0][
+        1
+    ].startswith("Running")
     assert [r[1] for r in tab_rows(tab.scheduled)] == ["Planned", "Planned"]
     assert tab.previous.isHidden() and tab.shutdown.isChecked() and tab.shutdown.isEnabled()
     assert tabs.tabText(tabs.indexOf(tab)) == "Tasks (3)"
@@ -453,8 +454,11 @@ def test_tasks_tab(win, monkeypatch):
     assert w.backend.sent[-1][:2] == ("IDLE", "pause") and w.backend.sent[-1][2]["job"] == job
     w.show_detail("IDLE")
     assert tab_rows(tab.active)[0][1] == "Pausing…" and not tab.btn_pause.isEnabled()
-    w.tasks.event("job", "IDLE", {"job": {"id": job, "kind": "wipe", "state": "paused", "origin": "server",
-                                          "checkpoint": {"disks": {}}}})
+    w.tasks.event(
+        "job",
+        "IDLE",
+        {"job": {"id": job, "kind": "wipe", "state": "paused", "origin": "server", "checkpoint": {"disks": {}}}},
+    )
     w.show_detail("IDLE")
     assert tab_rows(tab.active)[0][1] == "Paused" and tab.btn_resume.isVisibleTo(tab)
     assert "is paused" in tab.notice.text()
@@ -465,8 +469,19 @@ def test_tasks_tab(win, monkeypatch):
     # it fails: the list waits, the tab says so
     job = w.db.task(tid)["job"]
     w.tasks.event("output", "IDLE", {"id": job, "text": "sda: write error\n"})
-    w.tasks.event("job", "IDLE", {"job": {"id": job, "kind": "wipe", "state": "failed", "origin": "server",
-                                          "error": "one or more drives failed"}})
+    w.tasks.event(
+        "job",
+        "IDLE",
+        {
+            "job": {
+                "id": job,
+                "kind": "wipe",
+                "state": "failed",
+                "origin": "server",
+                "error": "one or more drives failed",
+            }
+        },
+    )
     w.show_detail("IDLE")
     assert "failed" in tab.notice.text() and "sda: write error" in tab.log.toPlainText()
     assert tabs.tabText(tabs.indexOf(tab)).endswith("!")
@@ -495,7 +510,9 @@ def test_tasks_tab(win, monkeypatch):
     cur = w.tasks.current("IDLE")
     tab.selected_id = cur["id"]
     tab.btn_cancel.click()  # an installation: no question
-    w.tasks.event("job", "IDLE", {"job": {"id": cur["job"], "kind": "install", "state": "cancelled", "origin": "server"}})
+    w.tasks.event(
+        "job", "IDLE", {"job": {"id": cur["job"], "kind": "install", "state": "cancelled", "origin": "server"}}
+    )
     assert not w.db.get("IDLE")["tasks_shutdown"]
     w.show_detail("IDLE")
     assert not tab.shutdown.isEnabled() and not tab.shutdown.isChecked()

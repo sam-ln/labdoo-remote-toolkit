@@ -221,7 +221,13 @@ def check_icon(size=12):
     pen.setCapStyle(Qt.RoundCap)
     pen.setJoinStyle(Qt.RoundJoin)
     p.setPen(pen)
-    p.drawPolyline([QPoint(int(size * 0.15), int(size * 0.55)), QPoint(int(size * 0.42), int(size * 0.8)), QPoint(int(size * 0.88), int(size * 0.22))])
+    p.drawPolyline(
+        [
+            QPoint(int(size * 0.15), int(size * 0.55)),
+            QPoint(int(size * 0.42), int(size * 0.8)),
+            QPoint(int(size * 0.88), int(size * 0.22)),
+        ]
+    )
     p.end()
     return QIcon(pm)
 
@@ -389,7 +395,9 @@ class MarkerField(QFrame):
         super().__init__()
         self.setObjectName("marker_field")
         self.setFrameShape(QFrame.StyledPanel)
-        self.setStyleSheet("QFrame#marker_field { background: palette(base); border: 1px solid palette(mid); border-radius: 3px; }")
+        self.setStyleSheet(
+            "QFrame#marker_field { background: palette(base); border: 1px solid palette(mid); border-radius: 3px; }"
+        )
         self.setCursor(Qt.IBeamCursor)
         self.flow = FlowLayout(self, margin=6, spacing=6)
         # as high as the rows of chips need, never squeezed by the notes below
@@ -576,7 +584,9 @@ class MarkersDialog(QDialog):
         self.setWindowTitle(_("Manage markers"))
         self.resize(420, 360)
         lay = QVBoxLayout(self)
-        hint = QLabel(_("Your own markers for laptops, e.g. what is still missing. They are only stored on this computer."))
+        hint = QLabel(
+            _("Your own markers for laptops, e.g. what is still missing. They are only stored on this computer.")
+        )
         hint.setWordWrap(True)
         lay.addWidget(hint)
         self.list = QListWidget()
@@ -646,7 +656,10 @@ class MarkersDialog(QDialog):
         text = _("Delete the marker “{name}”?", name=m["name"])
         if n:
             text += "\n\n" + _("It is removed from {n} laptop(s).", n=n)
-        if QMessageBox.question(self, _("Delete marker"), text, QMessageBox.Yes | QMessageBox.No, QMessageBox.No) != QMessageBox.Yes:
+        if (
+            QMessageBox.question(self, _("Delete marker"), text, QMessageBox.Yes | QMessageBox.No, QMessageBox.No)
+            != QMessageBox.Yes
+        ):
             return
         self.db.delete_marker(m["id"])
         self.refresh()
@@ -688,7 +701,10 @@ class DeviceModel(QAbstractTableModel):
         self.rows = []
         for d in self.db.all():
             s = present.summary(
-                d, d["serial"] in online, self.backend.progress.get(d["serial"]), getattr(self.backend, "eta", {}).get(d["serial"]),
+                d,
+                d["serial"] in online,
+                self.backend.progress.get(d["serial"]),
+                getattr(self.backend, "eta", {}).get(d["serial"]),
                 install=getattr(self.backend, "install", {}).get(d["serial"]),
                 tasks=overview.get(d["serial"]),
             )
@@ -809,7 +825,9 @@ def about_text(cfg):
         _("Config: {path}", path=cfg.path),
         _("Database: {path}", path=cfg.db_path),
         "",
-        _("Labtix by Labdoo volunteers (installers by thomsen, sanitize scripts by Javier Prieto Sabugo), based on antiX Linux by anticapitalista and the antiX team."),
+        _(
+            "Labtix by Labdoo volunteers (installers by thomsen, sanitize scripts by Javier Prieto Sabugo), based on antiX Linux by anticapitalista and the antiX team."
+        ),
         _("Icon based on the Labdoo logo, © Labdoo.org, CC BY-SA 3.0 (globe removed, redrawn)."),
         "",
         _("Uses:"),
@@ -899,7 +917,9 @@ class WipeDelegate(QStyledItemDelegate):
             f.setBold(True)
             f.setPointSizeF(f.pointSizeF() * 1.3)
             painter.setFont(f)
-            painter.drawText(r.adjusted(6, 0, 0, 0), Qt.AlignVCenter | Qt.AlignLeft, "✔" if row["wiped"] == "ok" else "✘")
+            painter.drawText(
+                r.adjusted(6, 0, 0, 0), Qt.AlignVCenter | Qt.AlignLeft, "✔" if row["wiped"] == "ok" else "✘"
+            )
         painter.restore()
 
 
@@ -912,7 +932,9 @@ class ValueLine(QWidget):
     copied = Signal(str)
     clicked = Signal()
 
-    def __init__(self, label, value, indent=0, mark=None, mark_color=None, bold=False, value_color=None, value_bold=False):
+    def __init__(
+        self, label, value, indent=0, mark=None, mark_color=None, bold=False, value_color=None, value_bold=False
+    ):
         super().__init__()
         self.value = value
         lay = QHBoxLayout(self)
@@ -1112,7 +1134,9 @@ class DetailPanel(QWidget):
         # the user's own markers, between the information and the notes
         nl.addWidget(QLabel(_("Markers")))
         self.marker_field = MarkerField()
-        self.marker_field.setToolTip(_("Type to add a marker, or a new name to create one. Edit all markers under File → Manage markers…"))
+        self.marker_field.setToolTip(
+            _("Type to add a marker, or a new name to create one. Edit all markers under File → Manage markers…")
+        )
         self.marker_field.changed.connect(lambda ids: self.dev and self.markers_set.emit(self.dev["serial"], ids))
         self.marker_field.create.connect(lambda name: self.dev and self.new_marker.emit(self.dev["serial"], name))
         nl.addWidget(self.marker_field)
@@ -1187,7 +1211,9 @@ class DetailPanel(QWidget):
         lay = QHBoxLayout(w)
         lay.setContentsMargins(22, 0, 4, 4)
         self.btn_play_sound = QPushButton(_("Play sound"))
-        self.btn_play_sound.setToolTip(_("Plays a short sound at 35 % volume, first on the left, then on the right speaker"))
+        self.btn_play_sound.setToolTip(
+            _("Plays a short sound at 35 % volume, first on the left, then on the right speaker")
+        )
         self.btn_play_sound.setEnabled(online)
         self.btn_play_sound.clicked.connect(lambda: self.play_sound.emit(serial))
         self.btn_audible = QPushButton(_("Audible"))
@@ -1391,7 +1417,10 @@ class DetailPanel(QWidget):
             self.wipe_label.setText(
                 " - ".join(
                     x
-                    for x in (dev.get("stage_detail"), _("{t} left", t=left) if left else _("about to estimate the time left"))
+                    for x in (
+                        dev.get("stage_detail"),
+                        _("{t} left", t=left) if left else _("about to estimate the time left"),
+                    )
                     if x
                 )
             )
@@ -1418,15 +1447,31 @@ class DetailPanel(QWidget):
         lines.append(" - ".join(x for x in (step, info.get("item")) if x))
         checking = info.get("phase") == "check"
         if info.get("fragment") and info.get("fragments") and not checking and not finished:
-            lines.append(_("Fragment {n} of {total} - {left} to go", n=info["fragment"], total=info["fragments"],
-                           left=info.get("fragments_left", 0)))
+            lines.append(
+                _(
+                    "Fragment {n} of {total} - {left} to go",
+                    n=info["fragment"],
+                    total=info["fragments"],
+                    left=info.get("fragments_left", 0),
+                )
+            )
         bits = []
         if checking and info.get("read_total"):
-            bits.append(_("{done} of {total} read back", done=fmt.fmt_bytes(info.get("read") or 0),
-                          total=fmt.fmt_bytes(info["read_total"])))
+            bits.append(
+                _(
+                    "{done} of {total} read back",
+                    done=fmt.fmt_bytes(info.get("read") or 0),
+                    total=fmt.fmt_bytes(info["read_total"]),
+                )
+            )
         elif info.get("bytes_total"):
-            bits.append(_("{done} of {total} transferred", done=fmt.fmt_bytes(min(info.get("bytes_done") or 0, info["bytes_total"])),
-                          total=fmt.fmt_bytes(info["bytes_total"])))
+            bits.append(
+                _(
+                    "{done} of {total} transferred",
+                    done=fmt.fmt_bytes(min(info.get("bytes_done") or 0, info["bytes_total"])),
+                    total=fmt.fmt_bytes(info["bytes_total"]),
+                )
+            )
         if info.get("rate") and not finished:
             bits.append(f"{info['rate'] / 1e6:.1f} MB/s")
         if not finished:
@@ -1443,7 +1488,9 @@ class DetailPanel(QWidget):
                 self.log.appendPlainText(c["output"].rstrip("\n"))
             if c["status"] != "sent":
                 self.log.appendPlainText(
-                    f"-- {c['status']}" + (f" rc={c['rc']}" if c.get("rc") is not None else "") + (f" {c['error']}" if c.get("error") else "")
+                    f"-- {c['status']}"
+                    + (f" rc={c['rc']}" if c.get("rc") is not None else "")
+                    + (f" {c['error']}" if c.get("error") else "")
                 )
 
     def append_header(self, c):
@@ -1472,17 +1519,33 @@ def task_title(t):
         text = _("Wipe drives") + (" - " + describe_shred(p) if p.get("passes") else "")
     else:
         plan = p.get("plan") or (t.get("checkpoint") or {}).get("plan") or {}
-        what = " + ".join(x for x in ((plan.get("image") or {}).get("name"), (plan.get("content") or {}).get("list")) if x)
+        what = " + ".join(
+            x for x in ((plan.get("image") or {}).get("name"), (plan.get("content") or {}).get("list")) if x
+        )
         text = _("Install") + (f" - {what}" if what else "")
     if t.get("origin") == "laptop":
         text += " " + _("(started on the laptop)")
     return text
 
 
-TASK_STATE = {"queued": "Planned", "running": "Running", "lost": "Connection lost", "paused": "Paused", "done": "Done",
-              "failed": "Failed", "cancelled": "Cancelled"}
-TASK_COLOR = {"running": BLUE, "lost": ORANGE, "paused": ORANGE, "done": GREEN, "failed": RED, "cancelled": GREY,
-              "queued": GREY}
+TASK_STATE = {
+    "queued": "Planned",
+    "running": "Running",
+    "lost": "Connection lost",
+    "paused": "Paused",
+    "done": "Done",
+    "failed": "Failed",
+    "cancelled": "Cancelled",
+}
+TASK_COLOR = {
+    "running": BLUE,
+    "lost": ORANGE,
+    "paused": ORANGE,
+    "done": GREEN,
+    "failed": RED,
+    "cancelled": GREY,
+    "queued": GREY,
+}
 
 
 def task_state_text(t, progress=None):
@@ -1522,8 +1585,12 @@ class TaskTable(QTableWidget):
     def fill(self, tasks, when, progress=None):
         self.setRowCount(len(tasks))
         for i, t in enumerate(tasks):
-            items = [QTableWidgetItem(task_title(t)), QTableWidgetItem(task_state_text(t, progress)),
-                     QTableWidgetItem(_time_text(t.get(when))), QTableWidgetItem(_tasks.duration(t))]
+            items = [
+                QTableWidgetItem(task_title(t)),
+                QTableWidgetItem(task_state_text(t, progress)),
+                QTableWidgetItem(_time_text(t.get(when))),
+                QTableWidgetItem(_tasks.duration(t)),
+            ]
             items[0].setToolTip(task_title(t))
             if t.get("error"):
                 items[1].setToolTip(t["error"])
@@ -1603,7 +1670,7 @@ class TasksTab(QWidget):
         self.btn_unschedule.setToolTip(_("Removes the task from the list"))
         self.btn_clear_scheduled = button(_("Clear scheduled"), on_list("clear_scheduled"), row)
         self.btn_run = button(_("Run tasks"), on_list("run_tasks"), row)
-        self.btn_run.setToolTip(_("Starts the scheduled tasks (setting \"Start tasks immediately\" is off)"))
+        self.btn_run.setToolTip(_('Starts the scheduled tasks (setting "Start tasks immediately" is off)'))
         row.addStretch(1)
         lay.addLayout(row)
 
@@ -1623,7 +1690,9 @@ class TasksTab(QWidget):
 
         self.shutdown = QCheckBox(_("Shut down when all tasks are done"))
         self.shutdown.setToolTip(_("Switches the laptop off after the last task has finished without errors"))
-        self.shutdown.toggled.connect(lambda on: self.serial and not self._filling and self.shutdown_set.emit(self.serial, on))
+        self.shutdown.toggled.connect(
+            lambda on: self.serial and not self._filling and self.shutdown_set.emit(self.serial, on)
+        )
         lay.addWidget(self.shutdown)
         lay.addWidget(QLabel(_("Messages of the selected task")))
         self.log = QPlainTextEdit()
@@ -1653,8 +1722,9 @@ class TasksTab(QWidget):
         self.serial = serial
         self.tasks = list(tasks or [])
         self.online = online
-        active = [t for t in self.tasks if t["state"] in _tasks.ACTIVE
-                  or (t["state"] == "failed" and not t.get("reviewed"))]
+        active = [
+            t for t in self.tasks if t["state"] in _tasks.ACTIVE or (t["state"] == "failed" and not t.get("reviewed"))
+        ]
         scheduled = [t for t in self.tasks if t["state"] == "queued"]
         previous = [t for t in self.tasks if t not in active and t not in scheduled]
         open_ = [t for t in self.tasks if t["state"] in _tasks.OPEN]
@@ -1677,7 +1747,10 @@ class TasksTab(QWidget):
                     table.clearSelection()
         finally:
             self._filling = False
-        for title, table, items in ((self.active_title, self.active, active), (self.scheduled_title, self.scheduled, scheduled)):
+        for title, table, items in (
+            (self.active_title, self.active, active),
+            (self.scheduled_title, self.scheduled, scheduled),
+        ):
             title.setVisible(bool(items))
             table.setVisible(bool(items))
         self.previous_title.setVisible(bool(previous))
@@ -1693,18 +1766,25 @@ class TasksTab(QWidget):
         t = active[0] if active else None
         text = ""
         if t is not None and t["state"] == "failed":
-            text = _("\"{task}\" failed. Check its messages below, then continue with the next tasks, "
-                     "retry it or remove it.", task=task_title(t))
+            text = _(
+                '"{task}" failed. Check its messages below, then continue with the next tasks, retry it or remove it.',
+                task=task_title(t),
+            )
             if scheduled:
                 text += " " + _("{n} scheduled task(s) wait.", n=len(scheduled))
         elif t is not None and t["state"] == "lost":
-            text = _("The connection was lost while \"{task}\" ran. When the laptop connects again, "
-                     "it says how the task went.", task=task_title(t))
+            text = _(
+                'The connection was lost while "{task}" ran. When the laptop connects again, '
+                "it says how the task went.",
+                task=task_title(t),
+            )
         elif t is not None and t["state"] == "paused":
-            text = _("\"{task}\" is paused. Resume goes on from where it stopped; the scheduled tasks wait.",
-                     task=task_title(t))
+            text = _(
+                '"{task}" is paused. Resume goes on from where it stopped; the scheduled tasks wait.',
+                task=task_title(t),
+            )
         elif scheduled and waiting:
-            text = _("The scheduled tasks wait for \"Run tasks\".")
+            text = _('The scheduled tasks wait for "Run tasks".')
         self.notice.setText(text)
         self.notice.setVisible(bool(text))
 
@@ -1873,7 +1953,9 @@ class Job(QObject):
 
     def run(self):
         try:
-            result = self.fn(lambda phase, f: self.progressed.emit(phase, -1.0 if f is None else float(f)), lambda: self.cancelled)
+            result = self.fn(
+                lambda phase, f: self.progressed.emit(phase, -1.0 if f is None else float(f)), lambda: self.cancelled
+            )
             self.finished_with.emit(result, "")
         except flash.Cancelled:
             self.finished_with.emit(None, _("Cancelled."))
@@ -1937,12 +2019,15 @@ class PickList(QWidget):
         self.btn_newer.setToolTip(_("Selects this dootronic and all with a higher Labdoo ID"))
         self.btn_older.setToolTip(_("Selects this dootronic and all with a lower Labdoo ID"))
         self.buttons = (self.btn_all, self.btn_none, self.btn_newer, self.btn_older)
-        for b, fn in zip(self.buttons, (
-            self.table.selectAll,
-            self.table.clearSelection,
-            lambda: self.select_from(newer=True),
-            lambda: self.select_from(newer=False),
-        )):
+        for b, fn in zip(
+            self.buttons,
+            (
+                self.table.selectAll,
+                self.table.clearSelection,
+                lambda: self.select_from(newer=True),
+                lambda: self.select_from(newer=False),
+            ),
+        ):
             b.setAutoDefault(False)
             b.clicked.connect(fn)
             sel.addWidget(b)
@@ -2038,7 +2123,9 @@ class LabdooImportDialog(QDialog):
         # ---- by Labdoo IDs
         ids = QWidget()
         il = QVBoxLayout(ids)
-        il.addWidget(QLabel(_("One or more Labdoo IDs, separated by spaces, commas or new lines. Leading zeros are optional.")))
+        il.addWidget(
+            QLabel(_("One or more Labdoo IDs, separated by spaces, commas or new lines. Leading zeros are optional."))
+        )
         self.ids = QPlainTextEdit()
         self.ids.setPlaceholderText("67212, 67213\n000067220")
         self.ids.textChanged.connect(self._update_buttons)
@@ -2157,8 +2244,11 @@ class LabdooImportDialog(QDialog):
         uid = self.user.text().strip()
         if not uid or self.job is not None:
             return
-        self._run(lambda progress, cancel: labdoo.fetch_user(uid), lambda r, e: self._user_loaded(uid, r, e),
-                  _("Loading the dootronics of user {id} from labdoo.org …", id=uid))
+        self._run(
+            lambda progress, cancel: labdoo.fetch_user(uid),
+            lambda r, e: self._user_loaded(uid, r, e),
+            _("Loading the dootronics of user {id} from labdoo.org …", id=uid),
+        )
 
     def _user_loaded(self, uid, entries, error):
         if error:
@@ -2176,7 +2266,9 @@ class LabdooImportDialog(QDialog):
         for e in entries:
             known = e["id"] in ids or any(labdoo.same_serial(s, e.get("serial") or "") for s in serials)
             values = (e.get("status") or "", e.get("model") or "", e.get("serial") or "", e.get("created") or "")
-            rows.append((e, values, _("Already in the list; importing updates its Labdoo ID and status") if known else None))
+            rows.append(
+                (e, values, _("Already in the list; importing updates its Labdoo ID and status") if known else None)
+            )
         self.pick.set_rows(rows)
         if entries:
             self.status.setStyleSheet("")
@@ -2331,14 +2423,21 @@ class PrintLabelsDialog(QDialog):
         info.setWordWrap(True)
         lay.addWidget(info)
         self.pick = PickList(self.COLS, (90, 110, 260, 170))
-        self.pick.set_rows([
-            (
-                {"id": d["labdoo_id"], "serial": d["serial"]},
-                (d.get("labdoo_status") or "", present.model(d), d["serial"], present.fmt_time(d.get("first_seen")) or ""),
-                None,
-            )
-            for d in tagged
-        ])
+        self.pick.set_rows(
+            [
+                (
+                    {"id": d["labdoo_id"], "serial": d["serial"]},
+                    (
+                        d.get("labdoo_status") or "",
+                        present.model(d),
+                        d["serial"],
+                        present.fmt_time(d.get("first_seen")) or "",
+                    ),
+                    None,
+                )
+                for d in tagged
+            ]
+        )
         pre = set(preselect)
         sel = QItemSelection()
         for r in range(self.pick.table.rowCount()):
@@ -2487,11 +2586,7 @@ class UsbDialog(QDialog):
         defaults = server_config.load_client_defaults(cfg)
         lay = QVBoxLayout(self)
         if first_start:
-            lay.addWidget(
-                QLabel(
-                    _("New access token created. Prepare a stick so the laptops can connect.")
-                )
-            )
+            lay.addWidget(QLabel(_("New access token created. Prepare a stick so the laptops can connect.")))
 
         # ---- step 1
         s1 = QGroupBox(_("1. Flash image"))
@@ -2850,12 +2945,17 @@ class UsbDialog(QDialog):
         ventoy = self.m_ventoy.isChecked()
         add_only = ventoy and disk.ventoy  # keep Ventoy and the ISOs on it
         if ventoy and not add_only and stick.IS_MAC:
-            self._message(_("Ventoy cannot be installed on macOS. Write the image directly, or use a stick that has Ventoy already."), error=True)
+            self._message(
+                _(
+                    "Ventoy cannot be installed on macOS. Write the image directly, or use a stick that has Ventoy already."
+                ),
+                error=True,
+            )
             return
         # macOS asks for the password itself when the stick is opened
         if not stick.is_admin() and not stick.IS_MAC:
             self._message(
-                _("Needs administrator rights. Use \"Restart as administrator\".")
+                _('Needs administrator rights. Use "Restart as administrator".')
                 if stick.IS_WINDOWS
                 else _("Needs root. Start the server with sudo."),
                 error=True,
@@ -2863,6 +2963,7 @@ class UsbDialog(QDialog):
             self.btn_admin.setVisible(stick.IS_WINDOWS)
             return
         if add_only:
+
             def done(found, error):
                 if error:
                     self._message(_("Flashing failed: {error}", error=error), error=True)
@@ -2871,8 +2972,9 @@ class UsbDialog(QDialog):
                     if ok:
                         self._start_flash(disk, iso, ventoy, add_only, replace)
 
-            self._run(lambda progress, cancel: flash.ventoy_labtix_isos(disk), done,
-                      _("Reading {disk}", disk=disk.describe()))
+            self._run(
+                lambda progress, cancel: flash.ventoy_labtix_isos(disk), done, _("Reading {disk}", disk=disk.describe())
+            )
             return
         else:
             text = _("Erase this device?\n\n    {disk}\n\nAll data on it is lost.", disk=disk.describe())
@@ -2880,21 +2982,26 @@ class UsbDialog(QDialog):
                 text += _("\n\nThis includes Ventoy and its ISOs.")
             if disk.looks_like_hdd:
                 text += _("\n\nLarger than 256 GB: is this really not an external hard disk?")
-            box = QMessageBox(QMessageBox.Warning, _("Erase USB stick"), text, QMessageBox.Yes | QMessageBox.Cancel, self)
+            box = QMessageBox(
+                QMessageBox.Warning, _("Erase USB stick"), text, QMessageBox.Yes | QMessageBox.Cancel, self
+            )
             box.button(QMessageBox.Yes).setText(_("Erase and flash"))
             box.setDefaultButton(QMessageBox.Cancel)
             if box.exec() != QMessageBox.Yes:
                 return
         if ventoy and not add_only and not flash.ventoy_cached():
-            if QMessageBox.question(
-                self,
-                _("Download Ventoy"),
-                _(
-                    "Download Ventoy from github.com/ventoy/Ventoy (about 20 MB)?\nIt is kept in {path}",
-                    path=os.path.join(server_config.config_dir(), "ventoy"),
-                ),
-                QMessageBox.Ok | QMessageBox.Cancel,
-            ) != QMessageBox.Ok:
+            if (
+                QMessageBox.question(
+                    self,
+                    _("Download Ventoy"),
+                    _(
+                        "Download Ventoy from github.com/ventoy/Ventoy (about 20 MB)?\nIt is kept in {path}",
+                        path=os.path.join(server_config.config_dir(), "ventoy"),
+                    ),
+                    QMessageBox.Ok | QMessageBox.Cancel,
+                )
+                != QMessageBox.Ok
+            ):
                 return
         self._start_flash(disk, iso, ventoy, add_only)
 
@@ -2946,14 +3053,18 @@ class UsbDialog(QDialog):
             path = iso
             if path is None:
                 path = flash.download_release_iso(
-                    lambda f: progress(_("downloading image"), f), cancel,
-                    on_bytes=fetching(progress, _("downloading image")))
+                    lambda f: progress(_("downloading image"), f),
+                    cancel,
+                    on_bytes=fetching(progress, _("downloading image")),
+                )
             if add_only:
                 return flash.ventoy_flash(None, path, disk, progress, cancel, install=False, replace=replace)
             if ventoy:
                 tool = flash.ventoy_cached() or flash.fetch_ventoy(
-                    lambda f: progress(_("downloading Ventoy"), f), cancel,
-                    on_bytes=fetching(progress, _("downloading Ventoy")))
+                    lambda f: progress(_("downloading Ventoy"), f),
+                    cancel,
+                    on_bytes=fetching(progress, _("downloading Ventoy")),
+                )
                 return flash.ventoy_flash(tool, path, disk, progress, cancel)
             flash.write_image(path, disk, progress, cancel)
             return None
@@ -3096,7 +3207,9 @@ class UsbDialog(QDialog):
         text = self._ini_text()
         if text is None:
             return
-        path, _filter = QFileDialog.getSaveFileName(self, _("Save client config"), "labdoo-client.ini", "Config (*.ini)")
+        path, _filter = QFileDialog.getSaveFileName(
+            self, _("Save client config"), "labdoo-client.ini", "Config (*.ini)"
+        )
         if not path:
             return
         try:
@@ -3189,7 +3302,7 @@ class IntroDialog(QDialog):
             3,
             _("Import laptop information to Labdoo.org"),
             _(
-                "Install the Firefox extension. Then open <a href=\"{url}\">Create Dootronic</a> on platform.labdoo.org, "
+                'Install the Firefox extension. Then open <a href="{url}">Create Dootronic</a> on platform.labdoo.org, '
                 "click the orange laptop symbol in the Firefox toolbar and pick the laptop. The form is filled in; "
                 "add a photo, check the values and save.",
                 url=DOOTRONIC_URL,
@@ -3287,7 +3400,9 @@ class TasksMonitor(QDialog):
         self.btn_run = button(_("Run tasks"), lambda: self._list("run_tasks"))
         row.addStretch(1)
         self.btn_cancel_all = button(_("Cancel all tasks"), self.cancel_all)
-        self.btn_cancel_all.setStyleSheet("QPushButton { color: #c62828; } QPushButton:disabled { color: palette(mid); }")
+        self.btn_cancel_all.setStyleSheet(
+            "QPushButton { color: #c62828; } QPushButton:disabled { color: palette(mid); }"
+        )
         lay.addLayout(row)
         close = QDialogButtonBox(QDialogButtonBox.Close)
         close.button(QDialogButtonBox.Close).setText(_("Close"))
@@ -3317,15 +3432,19 @@ class TasksMonitor(QDialog):
                 active = f"{task_title(t)}: {task_state_text(t, progress)}"
                 color = TASK_COLOR.get(t["state"], GREY)
             elif r["queued"]:
-                active = _("Waiting for \"Run tasks\"") if tasks.waiting_for_run(serial) else _("Waiting")
+                active = _('Waiting for "Run tasks"') if tasks.waiting_for_run(serial) else _("Waiting")
                 color = GREY
             else:
                 last = r["last"]
-                active = _("All tasks ended - last: {task}: {state}", task=task_title(last), state=task_state_text(last))
+                active = _(
+                    "All tasks ended - last: {task}: {state}", task=task_title(last), state=task_state_text(last)
+                )
                 color = GREY
-            items = [QTableWidgetItem(self.main.laptop_label(serial) + ("" if online else " - " + _("offline"))),
-                     QTableWidgetItem(active),
-                     QTableWidgetItem(_("+{n} more tasks scheduled", n=r["queued"]) if r["queued"] else "")]
+            items = [
+                QTableWidgetItem(self.main.laptop_label(serial) + ("" if online else " - " + _("offline"))),
+                QTableWidgetItem(active),
+                QTableWidgetItem(_("+{n} more tasks scheduled", n=r["queued"]) if r["queued"] else ""),
+            ]
             items[1].setForeground(QBrush(color))
             items[1].setToolTip(active)
             for c, it in enumerate(items):
@@ -3373,10 +3492,13 @@ class TasksMonitor(QDialog):
         serials = [r["serial"] for r in self.rows if r["open"]]
         if not serials:
             return
-        box = QMessageBox(QMessageBox.Warning, _("Cancel all tasks"),
-                          _("Cancel all tasks of {n} laptop(s)? Running wipes leave the drives partly wiped.",
-                            n=len(serials)),
-                          QMessageBox.Yes | QMessageBox.No, self)
+        box = QMessageBox(
+            QMessageBox.Warning,
+            _("Cancel all tasks"),
+            _("Cancel all tasks of {n} laptop(s)? Running wipes leave the drives partly wiped.", n=len(serials)),
+            QMessageBox.Yes | QMessageBox.No,
+            self,
+        )
         box.button(QMessageBox.Yes).setText(_("Cancel all tasks"))
         box.button(QMessageBox.No).setText(_("Keep them"))
         box.setDefaultButton(QMessageBox.No)
@@ -3456,7 +3578,9 @@ class MainWindow(QMainWindow):
         self.marker_filter.setSizeAdjustPolicy(QComboBox.AdjustToContents)
         # as wide as its longest entry, never cut off by the buttons next to it
         self.marker_filter.setSizePolicy(QSizePolicy.Fixed, QSizePolicy.Fixed)
-        self.marker_filter.currentIndexChanged.connect(lambda _i: self.proxy.set_marker(self.marker_filter.currentData()))
+        self.marker_filter.currentIndexChanged.connect(
+            lambda _i: self.proxy.set_marker(self.marker_filter.currentData())
+        )
 
         left = QWidget()
         ll = QVBoxLayout(left)
@@ -3465,7 +3589,9 @@ class MainWindow(QMainWindow):
         top.addWidget(self.filter, 1)
         top.addWidget(self.marker_filter)
         self.btn_labdoo_update = QPushButton(_("Update Labdoo data"))
-        self.btn_labdoo_update.setToolTip(_("Load the list of dootronics from labdoo.org and fill in the IDs by serial number"))
+        self.btn_labdoo_update.setToolTip(
+            _("Load the list of dootronics from labdoo.org and fill in the IDs by serial number")
+        )
         self.btn_labdoo_update.clicked.connect(self.update_labdoo)
         self.btn_labdoo_import = QPushButton(_("Import from Labdoo…"))
         self.btn_labdoo_import.setToolTip(_("Add a laptop from labdoo.org by its Labdoo ID"))
@@ -3484,7 +3610,9 @@ class MainWindow(QMainWindow):
 
         actions = QHBoxLayout()
         self.btn_shred = QPushButton(_("Wipe drives…"))
-        self.btn_shred.setStyleSheet("QPushButton { color: #c62828; font-weight: bold; } QPushButton:disabled { color: palette(mid); }")
+        self.btn_shred.setStyleSheet(
+            "QPushButton { color: #c62828; font-weight: bold; } QPushButton:disabled { color: palette(mid); }"
+        )
         self.btn_install = QPushButton(_("Install content…"))
         self.btn_install.setToolTip(_("Install Educational Content: the Labdoo system and a language package"))
         # the selected laptops' current task (wipe or installation)
@@ -3493,7 +3621,9 @@ class MainWindow(QMainWindow):
         self.btn_resume = QPushButton(_("Resume"))
         self.btn_cancel_task = QPushButton(_("Cancel task"))
         self.btn_cancel_task.setToolTip(_("Ends the current task; the next scheduled one starts"))
-        self.btn_cancel_task.setStyleSheet("QPushButton { color: #c62828; } QPushButton:disabled { color: palette(mid); }")
+        self.btn_cancel_task.setStyleSheet(
+            "QPushButton { color: #c62828; } QPushButton:disabled { color: palette(mid); }"
+        )
         for b in (self.btn_pause, self.btn_resume, self.btn_cancel_task):
             b.setVisible(False)
         self.btn_cmd = QPushButton(_("Run command…"))
@@ -3505,8 +3635,18 @@ class MainWindow(QMainWindow):
         self.btn_shutdown = QPushButton(_("Shut down"))
         self.btn_delete = QPushButton(_("Delete record"))
         self.btn_delete.setToolTip(_("Removes the selected laptops from the list (Del key)"))
-        for b in (self.btn_shred, self.btn_install, self.btn_pause, self.btn_resume, self.btn_cancel_task, self.btn_cmd,
-                  self.btn_recheck, self.btn_stop_tests, self.btn_reboot, self.btn_shutdown):
+        for b in (
+            self.btn_shred,
+            self.btn_install,
+            self.btn_pause,
+            self.btn_resume,
+            self.btn_cancel_task,
+            self.btn_cmd,
+            self.btn_recheck,
+            self.btn_stop_tests,
+            self.btn_reboot,
+            self.btn_shutdown,
+        ):
             actions.addWidget(b)
         actions.addStretch(1)
         actions.addWidget(self.btn_delete)
@@ -3666,12 +3806,12 @@ class MainWindow(QMainWindow):
         self.act_labdoo_online.toggled.connect(self.set_labdoo_online)
         st.addAction(self.act_labdoo_online)
         self.act_auto_test = QAction(_("Automatically test untested laptops"), self, checkable=True)
-        self.act_auto_test.setToolTip(_("Off: laptops only send their information; \"Re-run checks\" tests them."))
+        self.act_auto_test.setToolTip(_('Off: laptops only send their information; "Re-run checks" tests them.'))
         self.act_auto_test.setChecked(bool(getattr(self.cfg, "auto_test", True)))
         self.act_auto_test.toggled.connect(self.set_auto_test)
         st.addAction(self.act_auto_test)
         self.act_start_tasks = QAction(_("Start tasks immediately"), self, checkable=True)
-        self.act_start_tasks.setToolTip(_("Off: added tasks wait until you click \"Run tasks\"."))
+        self.act_start_tasks.setToolTip(_('Off: added tasks wait until you click "Run tasks".'))
         self.act_start_tasks.setChecked(bool(getattr(self.cfg, "start_tasks", True)))
         self.act_start_tasks.toggled.connect(self.set_start_tasks)
         st.addAction(self.act_start_tasks)
@@ -3726,13 +3866,19 @@ class MainWindow(QMainWindow):
         answer = QMessageBox.question(
             self,
             _("Check for updates"),
-            _("Version {new} is available (you have {old}). Open the download page on GitHub?", new=tag.lstrip("v"), old=__version__),
+            _(
+                "Version {new} is available (you have {old}). Open the download page on GitHub?",
+                new=tag.lstrip("v"),
+                old=__version__,
+            ),
         )
         if answer == QMessageBox.Yes:
             QDesktopServices.openUrl(QUrl(url))
 
     def show_intro(self):
-        dlg = IntroDialog(self, lambda: self.generate_client_config(first_start=self.cfg.token_generated), self.get_extension)
+        dlg = IntroDialog(
+            self, lambda: self.generate_client_config(first_start=self.cfg.token_generated), self.get_extension
+        )
         dlg.dont_show.setChecked(not getattr(self.cfg, "show_intro", True))
         dlg.exec()
         show = not dlg.dont_show.isChecked()
@@ -3767,7 +3913,9 @@ class MainWindow(QMainWindow):
         """Open the Firefox extension of this server's release in Firefox,
         which then offers to install it."""
         if self._open_in_firefox(extension_url()):
-            self.statusBar().showMessage(_("Opened the extension download in Firefox. Open the file there to install it."), 10000)
+            self.statusBar().showMessage(
+                _("Opened the extension download in Firefox. Open the file there to install it."), 10000
+            )
         else:
             self.statusBar().showMessage(_("Download the extension and open it in Firefox to install it."), 10000)
 
@@ -3780,7 +3928,10 @@ class MainWindow(QMainWindow):
             log.warning("could not store the fill request: %s", exc)
         self._open_in_firefox(DOOTRONIC_URL)
         self.statusBar().showMessage(
-            _("Opened Create Dootronic. With the Firefox extension the form is filled in with {serial}, also after logging in.", serial=serial),
+            _(
+                "Opened Create Dootronic. With the Firefox extension the form is filled in with {serial}, also after logging in.",
+                serial=serial,
+            ),
             15000,
         )
 
@@ -3856,7 +4007,11 @@ class MainWindow(QMainWindow):
         from PySide6.QtPrintSupport import QPrintDialog, QPrinter
 
         printer = QPrinter(QPrinter.HighResolution)
-        printer.setPageLayout(QPageLayout(QPageSize(QPageSize.A4), QPageLayout.Portrait, QMarginsF(10, 10, 10, 10), QPageLayout.Millimeter))
+        printer.setPageLayout(
+            QPageLayout(
+                QPageSize(QPageSize.A4), QPageLayout.Portrait, QMarginsF(10, 10, 10, 10), QPageLayout.Millimeter
+            )
+        )
         if choice == "pdf":
             name = "labdoo-labels.pdf" if len(labels) > 1 else f"labdoo-labels-{labels[0]['id']}.pdf"
             path, _filter = QFileDialog.getSaveFileName(self, _("Save as PDF…"), name, "PDF (*.pdf)")
@@ -3869,11 +4024,17 @@ class MainWindow(QMainWindow):
         elif QPrintDialog(printer, self).exec() != QDialog.Accepted:
             return
         if not print_label_document(label_document(labels, logo), printer):
-            QMessageBox.warning(self, _("Print labels"), _("Could not write {path}", path=path) if choice == "pdf"
-                                else _("Could not start printing."))
+            QMessageBox.warning(
+                self,
+                _("Print labels"),
+                _("Could not write {path}", path=path) if choice == "pdf" else _("Could not start printing."),
+            )
             return
-        msg = _("Saved the labels of {n} laptop(s) to {path}", n=len(labels), path=path) if choice == "pdf" else _(
-            "Sent the labels of {n} laptop(s) to the printer", n=len(labels))
+        msg = (
+            _("Saved the labels of {n} laptop(s) to {path}", n=len(labels), path=path)
+            if choice == "pdf"
+            else _("Sent the labels of {n} laptop(s) to the printer", n=len(labels))
+        )
         if len(labels) < wanted:
             msg += " " + _("{n} not found on labdoo.org.", n=wanted - len(labels))
         self.statusBar().showMessage(msg, 15000)
@@ -3937,7 +4098,11 @@ class MainWindow(QMainWindow):
         self.reload()
         if quiet:
             self.statusBar().showMessage(
-                _("Labdoo data updated: {n} Labdoo ID(s) found, {m} status(es) updated.", n=len(done["ids"]), m=done["statuses"]),
+                _(
+                    "Labdoo data updated: {n} Labdoo ID(s) found, {m} status(es) updated.",
+                    n=len(done["ids"]),
+                    m=done["statuses"],
+                ),
                 15000,
             )
             return
@@ -3947,7 +4112,9 @@ class MainWindow(QMainWindow):
         ]
         if done["several"]:
             lines.append("")
-            lines.append(_("Several dootronics have the same serial number. Use \"Import from Labdoo…\" with the right ID:"))
+            lines.append(
+                _('Several dootronics have the same serial number. Use "Import from Labdoo…" with the right ID:')
+            )
             for serial, ids in done["several"]:
                 lines.append(f"{serial}: " + ", ".join(labdoo.short_id(i) for i in ids))
         QMessageBox.information(self, _("Update Labdoo data"), "\n".join(lines))
@@ -4056,7 +4223,12 @@ class MainWindow(QMainWindow):
         """Subtle hint when a client is newer than this server."""
         if versions.compare(client_version, __version__) == 1:
             self.version_label.setText(
-                _("⚠ {serial} runs client {client}, server {server} is outdated", serial=serial, client=client_version, server=__version__)
+                _(
+                    "⚠ {serial} runs client {client}, server {server} is outdated",
+                    serial=serial,
+                    client=client_version,
+                    server=__version__,
+                )
             )
             self.version_label.setToolTip(_("Download the matching server from the releases page."))
             self.version_label.show()
@@ -4076,7 +4248,7 @@ class MainWindow(QMainWindow):
                 self.detail.log.ensureCursorVisible()
             return
         if kind.startswith("content_"):
-            self._content_event(kind[len("content_"):], payload or {})
+            self._content_event(kind[len("content_") :], payload or {})
             return
         if kind == "command_done" and (payload or {}).get("id") in self.waiters:
             self.waiters.pop(payload["id"])(payload.get("result"), payload.get("error"))
@@ -4123,10 +4295,14 @@ class MainWindow(QMainWindow):
         """The Tasks tab of the laptop in the details."""
         dev = self.db.get(serial) if serial else None
         tasks = self.tasks.tasks(serial) if dev else []
-        self.detail.tasks_tab.show_tasks(serial if dev else None, tasks, bool((dev or {}).get("tasks_shutdown")),
-                                         bool(dev) and self.backend.is_online(serial),
-                                         progress=self.backend.progress.get(serial) if dev else None,
-                                         waiting=bool(dev) and self.tasks.waiting_for_run(serial))
+        self.detail.tasks_tab.show_tasks(
+            serial if dev else None,
+            tasks,
+            bool((dev or {}).get("tasks_shutdown")),
+            bool(dev) and self.backend.is_online(serial),
+            progress=self.backend.progress.get(serial) if dev else None,
+            waiting=bool(dev) and self.tasks.waiting_for_run(serial),
+        )
         open_ = sum(1 for t in tasks if t["state"] in _tasks.OPEN)
         review = any(t["state"] == "failed" and not t.get("reviewed") for t in tasks)
         tabs = self.detail.tabs
@@ -4167,7 +4343,10 @@ class MainWindow(QMainWindow):
             return
         self.show_tasks(serial)
         self.detail.show_device(
-            dev, self.backend.is_online(serial), self.backend.progress.get(serial), getattr(self.backend, "eta", {}).get(serial),
+            dev,
+            self.backend.is_online(serial),
+            self.backend.progress.get(serial),
+            getattr(self.backend, "eta", {}).get(serial),
             install=getattr(self.backend, "install", {}).get(serial),
         )
         if not keep_log:
@@ -4285,7 +4464,9 @@ class MainWindow(QMainWindow):
             dev = self.db.get(serials[0]) or {}
             menu.addSeparator()
             if dev.get("labdoo_id"):
-                menu.addAction(_("View on Labdoo website"), lambda: QDesktopServices.openUrl(QUrl(labdoo.url(dev["labdoo_id"]))))
+                menu.addAction(
+                    _("View on Labdoo website"), lambda: QDesktopServices.openUrl(QUrl(labdoo.url(dev["labdoo_id"])))
+                )
             else:
                 menu.addAction(_("Tag on labdoo.org"), lambda: self.tag_on_labdoo(serials[0]))
         menu.addSeparator()
@@ -4314,7 +4495,9 @@ class MainWindow(QMainWindow):
         sel = self.selected_serials()
         online = [s for s in sel if self.backend.is_online(s)]
         if len(online) < len(sel):
-            self.statusBar().showMessage(_("{n} selected device(s) are offline and are skipped", n=len(sel) - len(online)), 5000)
+            self.statusBar().showMessage(
+                _("{n} selected device(s) are offline and are skipped", n=len(sel) - len(online)), 5000
+            )
         return online
 
     # ---------------------------------------------------------- actions
@@ -4348,7 +4531,9 @@ class MainWindow(QMainWindow):
             text = _("{n} of the {total} laptops are wiping or installing.", n=len(busy), total=len(serials))
         info = _("This stops the task. It shows as paused and can be resumed when the laptop is back.")
         box = QMessageBox(QMessageBox.Warning, label, text + "\n\n" + info, QMessageBox.Cancel, self)
-        anyway = box.addButton(_("Reboot anyway") if action == "reboot" else _("Shut down anyway"), QMessageBox.DestructiveRole)
+        anyway = box.addButton(
+            _("Reboot anyway") if action == "reboot" else _("Shut down anyway"), QMessageBox.DestructiveRole
+        )
         others = None
         if len(busy) < len(serials):
             others = box.addButton(_("Only the others"), QMessageBox.AcceptRole)
@@ -4392,8 +4577,13 @@ class MainWindow(QMainWindow):
             if self.tasks.planned(s, J.INSTALL) or self.backend.doing(s, J.INSTALL):
                 lines.append(_("{serial}: an installation is planned or running; a wipe after it erases it", serial=s))
             elif dev.get("installed"):
-                lines.append(_("{serial}: {system} is installed; the wipe erases it", serial=s,
-                               system=present.installed_text(dev) or _("a system")))
+                lines.append(
+                    _(
+                        "{serial}: {system} is installed; the wipe erases it",
+                        serial=s,
+                        system=present.installed_text(dev) or _("a system"),
+                    )
+                )
             elif self.tasks.planned(s, J.WIPE) or self.backend.doing(s, J.WIPE):
                 lines.append(_("{serial}: a wipe is already planned or running", serial=s))
             else:
@@ -4459,9 +4649,14 @@ class MainWindow(QMainWindow):
         box = QMessageBox(
             QMessageBox.Warning,
             _("Cancel task"),
-            _("Cancel the wipe on {n} laptop(s)?", n=len(wipes)) + "\n\n" + "\n".join(t["serial"] for t in wipes)
-            + "\n\n" + _("The drives are left partly wiped. A running built-in SSD erase finishes first. "
-                          "The next scheduled task starts."),
+            _("Cancel the wipe on {n} laptop(s)?", n=len(wipes))
+            + "\n\n"
+            + "\n".join(t["serial"] for t in wipes)
+            + "\n\n"
+            + _(
+                "The drives are left partly wiped. A running built-in SSD erase finishes first. "
+                "The next scheduled task starts."
+            ),
             QMessageBox.Yes | QMessageBox.No,
             self,
         )
@@ -4518,8 +4713,11 @@ class MainWindow(QMainWindow):
         if not failed:
             text = _("All downloads are finished.")
         else:
-            text = _("{n} of {total} downloads failed:", n=len(failed), total=len(downloads)) + "\n" + "\n".join(
-                _("{title}: {error}", title=d["title"], error=d["error"]) for d in failed)
+            text = (
+                _("{n} of {total} downloads failed:", n=len(failed), total=len(downloads))
+                + "\n"
+                + "\n".join(_("{title}: {error}", title=d["title"], error=d["error"]) for d in failed)
+            )
         self._notify(_("Educational content"), text)
 
     def _show_content_job(self):
@@ -4562,22 +4760,33 @@ class MainWindow(QMainWindow):
         serials = self._can_add(online, J.INSTALL)
         if len(serials) < len(online):
             self.statusBar().showMessage(
-                _("{n} laptop(s) skipped: an installation is already planned or running", n=len(online) - len(serials)), 8000)
+                _("{n} laptop(s) skipped: an installation is already planned or running", n=len(online) - len(serials)),
+                8000,
+            )
         if not serials:
             return
         targets = []
         for s in serials:
             dev = self.db.get(s) or {}
-            targets.append({
-                "serial": s,
-                "model": present.model(dev),
-                "labdoo_id": dev.get("labdoo_id"),
-                "ip": dev.get("ip"),
-                "report": dev.get("report"),
-                "installed": dev.get("installed"),
-            })
-        dlg = contentgui.InstallDialog(self, self.store, self.cfg, targets, self._probe, self.open_content_manager,
-                                       queued=self._would_wait(serials))
+            targets.append(
+                {
+                    "serial": s,
+                    "model": present.model(dev),
+                    "labdoo_id": dev.get("labdoo_id"),
+                    "ip": dev.get("ip"),
+                    "report": dev.get("report"),
+                    "installed": dev.get("installed"),
+                }
+            )
+        dlg = contentgui.InstallDialog(
+            self,
+            self.store,
+            self.cfg,
+            targets,
+            self._probe,
+            self.open_content_manager,
+            queued=self._would_wait(serials),
+        )
         if dlg.exec() != QDialog.Accepted:
             return
         try:
@@ -4633,9 +4842,13 @@ class MainWindow(QMainWindow):
             n = len(self.tasks.queued(serial))
             if not n:
                 return
-            box = QMessageBox(QMessageBox.Question, _("Clear scheduled"),
-                              _("Remove {n} scheduled task(s)? They will not run.", n=n),
-                              QMessageBox.Yes | QMessageBox.Cancel, self)
+            box = QMessageBox(
+                QMessageBox.Question,
+                _("Clear scheduled"),
+                _("Remove {n} scheduled task(s)? They will not run.", n=n),
+                QMessageBox.Yes | QMessageBox.Cancel,
+                self,
+            )
             box.button(QMessageBox.Yes).setText(_("Clear scheduled"))
             box.setDefaultButton(QMessageBox.Cancel)
             if box.exec() != QMessageBox.Yes:
@@ -4699,7 +4912,9 @@ class MainWindow(QMainWindow):
             return False
         if dont_ask.isChecked():
             self.set_confirm_delete(False)
-            self.statusBar().showMessage(_("You can turn the question back on in Settings → Ask before deleting records."), 10000)
+            self.statusBar().showMessage(
+                _("You can turn the question back on in Settings → Ask before deleting records."), 10000
+            )
         return True
 
     def play_sound(self, serial):
@@ -4816,7 +5031,9 @@ class MainWindow(QMainWindow):
             self,
             self.db,
             _("Export"),
-            _("Choose the laptops to export. CSV is for spreadsheets; JSON keeps everything and can be imported again."),
+            _(
+                "Choose the laptops to export. CSV is for spreadsheets; JSON keeps everything and can be imported again."
+            ),
             [(_("Export as CSV"), "csv"), (_("Export as JSON"), "json")],
             pre,
         )
@@ -4865,7 +5082,9 @@ class MainWindow(QMainWindow):
         try:
             data = transfer.read(path)
         except transfer.ImportError_:
-            QMessageBox.warning(self, _("Import"), _("{path} is not an export of the Labdoo Remote Toolkit.", path=path))
+            QMessageBox.warning(
+                self, _("Import"), _("{path} is not an export of the Labdoo Remote Toolkit.", path=path)
+            )
             return
         except (OSError, ValueError) as exc:
             QMessageBox.warning(self, _("Import"), _("Could not read {path}:", path=path) + f"\n{exc}")
@@ -4895,6 +5114,11 @@ class MainWindow(QMainWindow):
             return
         self.reload()
         self.statusBar().showMessage(
-            _("Imported: {added} added, {updated} updated, {skipped} skipped", added=added, updated=updated, skipped=skipped),
+            _(
+                "Imported: {added} added, {updated} updated, {skipped} skipped",
+                added=added,
+                updated=updated,
+                skipped=skipped,
+            ),
             10000,
         )

@@ -41,7 +41,8 @@ def test_present_info_and_tests():
     assert "Details" not in device and "IP address" not in device and device["Date added"]["value"]
     dev["ip"] = "10.0.0.5"
     status = lambda online: {  # noqa: E731
-        k: v for k, v, *_b in {r["label"]: r for r in present.info_sections(dev, online)[0][1]}["Status"]["children"]}
+        k: v for k, v, *_b in {r["label"]: r for r in present.info_sections(dev, online)[0][1]}["Status"]["children"]
+    }
     assert status(True)["IP address"] == "10.0.0.5"
     assert status(False) == {}
     hw = secs["Hardware"]
@@ -89,12 +90,22 @@ def test_present_dedicated_gpu_and_failures():
 
 
 def test_status_running_and_wiping():
-    dev = {"serial": "X", "report": {"system": {"model": "M"}}, "stage": "collecting", "stage_detail": "drives and SMART"}
+    dev = {
+        "serial": "X",
+        "report": {"system": {"model": "M"}},
+        "stage": "collecting",
+        "stage_detail": "drives and SMART",
+    }
     st = present.status(dev, True)
     assert st["state"] == present.RUNNING and st["text"].startswith("testing: drives and SMART")
     dev["stage"] = "shredding"
     st = present.status(dev, True, 0.42)
-    assert st["shredding"] and st["progress"] == 0.42 and st["text"].startswith("Wiping 42 % - ") and "passed" in st["text"]
+    assert (
+        st["shredding"]
+        and st["progress"] == 0.42
+        and st["text"].startswith("Wiping 42 % - ")
+        and "passed" in st["text"]
+    )
     assert present.status(dev, True, None)["text"].startswith("Wiping - ")
 
 
@@ -105,7 +116,6 @@ def test_present_empty_report():
     present.csv_row(dev)
     present.as_text(dev, False)
     assert present.problems(dev) == []
-
 
 
 def test_report_after_delete_recreates_device(tmp_path):
@@ -216,7 +226,7 @@ def test_requirement_warnings():
     assert present.requirement_warnings(r, now_year=2026) == {}
     r["memory"]["installed_mb"] = 2048
     r["cpu"].update(cores=1)
-    r["storage"]["internal_total_bytes"] = 80 * 10 ** 9
+    r["storage"]["internal_total_bytes"] = 80 * 10**9
     r["manufacture_year"] = {"sources": {"panel_edid": 2010}, "windows_license": "SLIC"}
     r["cpu"]["model"] = "Intel(R) Core(TM) i5 CPU M 520 @ 2.40GHz"
     w = present.requirement_warnings(r, now_year=2026)
@@ -304,7 +314,9 @@ def test_drive_selftest_and_wipe():
     assert t["state"] == present.RUNNING and det["nvme0n1 self-test"] == "running"
     t, det = _drives(r, online=False)
     assert t["state"] == present.PASS and det["nvme0n1 self-test"] == "not finished"
-    r["drive_selftest"] = {"disks": [{"disk": "nvme0n1", "serial": serial, "result": "failed", "text": "Completed: read failure"}]}
+    r["drive_selftest"] = {
+        "disks": [{"disk": "nvme0n1", "serial": serial, "result": "failed", "text": "Completed: read failure"}]
+    }
     t, det = _drives(r)
     assert t["state"] == present.FAIL and t["summary"] == "nvme0n1: self-test failed"
     assert det["nvme0n1 self-test"] == "failed (Completed: read failure)"
@@ -312,8 +324,14 @@ def test_drive_selftest_and_wipe():
     assert _drives(r)[0]["state"] == present.PASS
 
     # the wipe: slow, then I/O errors and new bad sectors
-    disk = {"disk": "nvme0n1", "serial": serial, "ok": True, "mb_per_s": 12.5, "io_errors": 0,
-            "smart_after": dict(r["storage"]["disks"][0]["smart"])}
+    disk = {
+        "disk": "nvme0n1",
+        "serial": serial,
+        "ok": True,
+        "mb_per_s": 12.5,
+        "io_errors": 0,
+        "smart_after": dict(r["storage"]["disks"][0]["smart"]),
+    }
     r["shred"] = {"ok": True, "disks": [disk]}
     t, det = _drives(r)
     assert t["state"] == present.WARN and t["summary"] == "nvme0n1: very slow: 12.5 MB/s while wiping"

@@ -32,7 +32,10 @@ def test_clean_dmi():
 
 
 def test_compose_model():
-    assert system.compose_model("LENOVO", "20HRS0XX00", "ThinkPad X1 Carbon 5th") == "Lenovo ThinkPad X1 Carbon 5th (20HRS0XX00)"
+    assert (
+        system.compose_model("LENOVO", "20HRS0XX00", "ThinkPad X1 Carbon 5th")
+        == "Lenovo ThinkPad X1 Carbon 5th (20HRS0XX00)"
+    )
     assert system.compose_model("Acer", "Aspire V5-571", "V1.12") == "Acer Aspire V5-571"
     assert system.compose_model("Hewlett-Packard", "HP EliteBook 8470p", "A1029D1102") == "HP EliteBook 8470p"
 
@@ -104,11 +107,23 @@ def test_ventoy_stick_is_boot_disk(monkeypatch):
     from labdoo_rtk.client.collectors import storage
 
     devices = [
-        {"name": "sda", "kname": "sda", "type": "disk", "tran": "sata", "children": [
-            {"name": "sda1", "kname": "sda1", "type": "part", "label": "Windows"}]},
-        {"name": "sdb", "kname": "sdb", "type": "disk", "tran": "usb", "children": [
-            {"name": "sdb1", "kname": "sdb1", "type": "part", "fstype": "exfat", "label": "Ventoy"},
-            {"name": "sdb2", "kname": "sdb2", "type": "part", "fstype": "vfat", "label": "VTOYEFI"}]},
+        {
+            "name": "sda",
+            "kname": "sda",
+            "type": "disk",
+            "tran": "sata",
+            "children": [{"name": "sda1", "kname": "sda1", "type": "part", "label": "Windows"}],
+        },
+        {
+            "name": "sdb",
+            "kname": "sdb",
+            "type": "disk",
+            "tran": "usb",
+            "children": [
+                {"name": "sdb1", "kname": "sdb1", "type": "part", "fstype": "exfat", "label": "Ventoy"},
+                {"name": "sdb2", "kname": "sdb2", "type": "part", "fstype": "vfat", "label": "VTOYEFI"},
+            ],
+        },
     ]
     monkeypatch.setattr(storage, "_mount_sources", lambda: {})
     assert storage.boot_disks(devices) == {"sdb"}
@@ -134,14 +149,19 @@ def test_smart_wear_and_error_log(monkeypatch):
     data = {
         "smart_status": {"passed": True},
         "power_on_time": {"hours": 5000},
-        "ata_smart_attributes": {"table": [
-            {"id": 5, "name": "Reallocated_Sector_Ct", "value": 100, "raw": {"value": 0}},
-            {"id": 10, "name": "Spin_Retry_Count", "value": 100, "raw": {"value": 2}},
-            {"id": 177, "name": "Wear_Leveling_Count", "value": 5, "raw": {"value": 3000}},
-        ]},
+        "ata_smart_attributes": {
+            "table": [
+                {"id": 5, "name": "Reallocated_Sector_Ct", "value": 100, "raw": {"value": 0}},
+                {"id": 10, "name": "Spin_Retry_Count", "value": 100, "raw": {"value": 2}},
+                {"id": 177, "name": "Wear_Leveling_Count", "value": 5, "raw": {"value": 3000}},
+            ]
+        },
         "ata_smart_error_log": {"summary": {"count": 14}},
-        "ata_device_statistics": {"pages": [{"number": 7, "table": [
-            {"offset": 8, "name": "Percentage Used Endurance Indicator", "value": 95}]}]},
+        "ata_device_statistics": {
+            "pages": [
+                {"number": 7, "table": [{"offset": 8, "name": "Percentage Used Endurance Indicator", "value": 95}]}
+            ]
+        },
     }
     calls = []
     monkeypatch.setattr(storage, "run", _fake_smartctl({"-H": (0, data)}, calls))
@@ -165,16 +185,38 @@ def test_selftest_start_and_wait(monkeypatch):
             return 0, _json.dumps({}), ""
         progress["n"] += 1
         if progress["n"] == 1:  # still running, 30 % left
-            return 0, _json.dumps({"ata_smart_data": {"self_test": {"status": {"value": 243, "remaining_percent": 30}}}}), ""
-        log = {"ata_smart_self_test_log": {"standard": {"table": [
-            {"type": {"value": 1}, "status": {"value": 0x73, "string": "Completed: read failure", "passed": False},
-             "lifetime_hours": 5001, "lba": 123456}]}}}
+            return (
+                0,
+                _json.dumps({"ata_smart_data": {"self_test": {"status": {"value": 243, "remaining_percent": 30}}}}),
+                "",
+            )
+        log = {
+            "ata_smart_self_test_log": {
+                "standard": {
+                    "table": [
+                        {
+                            "type": {"value": 1},
+                            "status": {"value": 0x73, "string": "Completed: read failure", "passed": False},
+                            "lifetime_hours": 5001,
+                            "lba": 123456,
+                        }
+                    ]
+                }
+            }
+        }
         return 4, _json.dumps(log), ""
 
     monkeypatch.setattr(storage, "run", run)
-    disks = [{"name": "sda", "path": "/dev/sda", "serial": "S1", "is_boot_device": False,
-              "smart": {"available": True, "power_on_hours": 5000}},
-             {"name": "sdb", "path": "/dev/sdb", "is_boot_device": True, "smart": {"available": True}}]
+    disks = [
+        {
+            "name": "sda",
+            "path": "/dev/sda",
+            "serial": "S1",
+            "is_boot_device": False,
+            "smart": {"available": True, "power_on_hours": 5000},
+        },
+        {"name": "sdb", "path": "/dev/sdb", "is_boot_device": True, "smart": {"available": True}},
+    ]
     targets = storage.selftest_targets({"disks": disks})
     assert [d["name"] for d in targets] == ["sda"]
     running = storage.start_selftests(targets)
@@ -182,11 +224,22 @@ def test_selftest_start_and_wait(monkeypatch):
     seen = []
     res = storage.wait_selftests(running, seen.append, sleep=lambda s: None)
     assert seen == [70]
-    assert res == [{"disk": "sda", "serial": "S1", "result": "failed", "text": "Completed: read failure",
-                    "first_error_lba": 123456}]
+    assert res == [
+        {
+            "disk": "sda",
+            "serial": "S1",
+            "result": "failed",
+            "text": "Completed: read failure",
+            "first_error_lba": 123456,
+        }
+    ]
     # a result from an earlier test is not taken for this one
-    assert storage._selftest_result({"ata_smart_self_test_log": {"standard": {"table": [
-        {"status": {"value": 0}, "lifetime_hours": 10}]}}}, 5000) is None
+    assert (
+        storage._selftest_result(
+            {"ata_smart_self_test_log": {"standard": {"table": [{"status": {"value": 0}, "lifetime_hours": 10}]}}}, 5000
+        )
+        is None
+    )
 
 
 def test_selftest_unsupported(monkeypatch):
@@ -194,23 +247,29 @@ def test_selftest_unsupported(monkeypatch):
 
     from labdoo_rtk.client.collectors import storage
 
-    monkeypatch.setattr(storage, "run", lambda cmd, **k: (4, _json.dumps(
-        {"smartctl": {"messages": [{"string": "Self-test not supported"}]}}), ""))
+    monkeypatch.setattr(
+        storage,
+        "run",
+        lambda cmd, **k: (4, _json.dumps({"smartctl": {"messages": [{"string": "Self-test not supported"}]}}), ""),
+    )
     running = storage.start_selftests([{"name": "nvme0n1", "path": "/dev/nvme0n1", "smart": {}}])
     assert storage.wait_selftests(running, sleep=lambda s: None) == [
-        {"disk": "nvme0n1", "result": "unsupported", "text": "Self-test not supported"}]
+        {"disk": "nvme0n1", "result": "unsupported", "text": "Self-test not supported"}
+    ]
 
 
 def test_kernel_io_errors(monkeypatch):
     from labdoo_rtk.client import shred
 
-    log = "\n".join([
-        "[  100.000000] blk_update_request: I/O error, dev sda, sector 1234 op 0x1:(WRITE)",
-        "[  250.100000] blk_update_request: I/O error, dev sda, sector 99 op 0x1:(WRITE)",
-        "[  251.000000] sd 0:0:0:0: [sda] tag#3 Sense Key : Medium Error [current]",
-        "[  252.000000] I/O error, dev sdaa, sector 5",
-        "[  253.000000] usb 1-1: new high-speed USB device",
-    ])
+    log = "\n".join(
+        [
+            "[  100.000000] blk_update_request: I/O error, dev sda, sector 1234 op 0x1:(WRITE)",
+            "[  250.100000] blk_update_request: I/O error, dev sda, sector 99 op 0x1:(WRITE)",
+            "[  251.000000] sd 0:0:0:0: [sda] tag#3 Sense Key : Medium Error [current]",
+            "[  252.000000] I/O error, dev sdaa, sector 5",
+            "[  253.000000] usb 1-1: new high-speed USB device",
+        ]
+    )
     monkeypatch.setattr(shred, "run", lambda *a, **k: (0, log, ""))
     lines = shred.kernel_io_errors("sda", 200.0)
     assert len(lines) == 2 and "sector 99" in lines[0]
@@ -247,8 +306,17 @@ def test_checks_skip_tests_when_tested_before(monkeypatch):
     started = []
     monkeypatch.setattr(storage, "start_selftests", lambda *a: started.append(1) or [])
     monkeypatch.setattr(checks.radio, "check_wifi", lambda *a: started.append("wifi"))
-    cfg = type("C", (), {"assumed_load_watts": 10, "shred_exclude_usb": True, "stress_seconds": 60,
-                         "critical_temp_c": 80, "bluetooth_scan_seconds": 1})()
+    cfg = type(
+        "C",
+        (),
+        {
+            "assumed_load_watts": 10,
+            "shred_exclude_usb": True,
+            "stress_seconds": 60,
+            "critical_temp_c": 80,
+            "bluetooth_scan_seconds": 1,
+        },
+    )()
     report, stages = {}, []
     checks.run_all(cfg, ("S", "dmi"), None, lambda s, d="": stages.append((s, d)), report.update, tests=False)
     assert not started and "stress" not in report and "checks_done" not in report
@@ -292,8 +360,17 @@ def test_checks_stop_from_the_server(monkeypatch):
     calls = []
     monkeypatch.setattr(storage, "_smartctl", lambda args, path, dtype=None: calls.append(args) or (0, {}, ""))
     monkeypatch.setattr(checks.radio, "check_wifi", lambda *a: stop.set() or {"working": True})
-    cfg = type("C", (), {"assumed_load_watts": 10, "shred_exclude_usb": True, "stress_seconds": 60,
-                         "critical_temp_c": 80, "bluetooth_scan_seconds": 1})()
+    cfg = type(
+        "C",
+        (),
+        {
+            "assumed_load_watts": 10,
+            "shred_exclude_usb": True,
+            "stress_seconds": 60,
+            "critical_temp_c": 80,
+            "bluetooth_scan_seconds": 1,
+        },
+    )()
     report, stages = {}, []
     checks.run_all(cfg, ("S", "dmi"), None, lambda s, d="": stages.append((s, d)), report.update, stop=stop)
     assert "checks_done" not in report and "stress" not in report

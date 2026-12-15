@@ -66,10 +66,23 @@ def test_new_ids_count_up():
 
 def test_valid_cleans_foreign_jobs():
     assert J.valid({"id": "a", "kind": "wipe", "state": "done", "origin": "x", "error": 3}) == {
-        "id": "a", "kind": "wipe", "state": "done", "origin": "laptop", "error": None, "detail": None,
-        "params": None, "checkpoint": None, "resume_of": None}
-    for bad in (None, [], {"id": "", "kind": "wipe", "state": "done"}, {"id": "a", "kind": "x", "state": "done"},
-                {"id": "a", "kind": "wipe", "state": "lost"}):
+        "id": "a",
+        "kind": "wipe",
+        "state": "done",
+        "origin": "laptop",
+        "error": None,
+        "detail": None,
+        "params": None,
+        "checkpoint": None,
+        "resume_of": None,
+    }
+    for bad in (
+        None,
+        [],
+        {"id": "", "kind": "wipe", "state": "done"},
+        {"id": "a", "kind": "x", "state": "done"},
+        {"id": "a", "kind": "wipe", "state": "lost"},
+    ):
         assert J.valid(bad) is None
 
 
@@ -101,7 +114,9 @@ def client(monkeypatch):
 
 
 def kinds_sent(c):
-    return [(t, f["job"]["state"]) if t == "job" else (t, f.get("error")) for t, f in c.sent if t in ("job", "cmd_done")]
+    return [
+        (t, f["job"]["state"]) if t == "job" else (t, f.get("error")) for t, f in c.sent if t in ("job", "cmd_done")
+    ]
 
 
 def test_wipe_reports_the_job_before_the_answer(monkeypatch):

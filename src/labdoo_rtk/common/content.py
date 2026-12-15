@@ -38,7 +38,16 @@ WIKIS_DIR = "wiki-archive/wikis"
 KIWIX_DIR = "wiki-archive/kiwix/wikis"
 
 # small files of an image directory, fetched before the partition data
-IMAGE_META = ("clonezilla-img", "disk", "parts", "MD5SUM", "efi-nvram.dat", "blkid.list", "dev-fs.list", "Info-img-id.txt")
+IMAGE_META = (
+    "clonezilla-img",
+    "disk",
+    "parts",
+    "MD5SUM",
+    "efi-nvram.dat",
+    "blkid.list",
+    "dev-fs.list",
+    "Info-img-id.txt",
+)
 
 
 def _block(lines, head):
@@ -101,7 +110,15 @@ def resolve_list(parsed, wiki_files, kiwix_files):
         have = wiki_files.get(lang) or {}
         for name in entry["wikis"]:
             if name in have:
-                items.append({"kind": "wiki", "lang": lang, "name": name, "path": f"{WIKIS_DIR}/{lang}/{name}", "size": have[name]})
+                items.append(
+                    {
+                        "kind": "wiki",
+                        "lang": lang,
+                        "name": name,
+                        "path": f"{WIKIS_DIR}/{lang}/{name}",
+                        "size": have[name],
+                    }
+                )
             else:
                 missing.append(f"{lang}/{name}")
         have = kiwix_files.get(lang) or {}
@@ -112,7 +129,15 @@ def resolve_list(parsed, wiki_files, kiwix_files):
             if not found:
                 missing.append(f"{lang}/{pattern}")
             for name in found and [newest(found)]:
-                items.append({"kind": "kiwix", "lang": lang, "name": name, "path": f"{KIWIX_DIR}/{lang}/{name}", "size": have[name]})
+                items.append(
+                    {
+                        "kind": "kiwix",
+                        "lang": lang,
+                        "name": name,
+                        "path": f"{KIWIX_DIR}/{lang}/{name}",
+                        "size": have[name],
+                    }
+                )
         langs.append({"lang": lang, "homepages": entry["homepages"], "items": items})
     return langs, missing
 
@@ -121,7 +146,7 @@ DATE_RE = re.compile(r"(?<!\d)(\d{4})-(\d\d)(?!\d)")
 
 
 def version_stem(name):
-    """"wikipedia_en_all_mini_2026-06.zim" -> "wikipedia_en_all_mini_*.zim";
+    """ "wikipedia_en_all_mini_2026-06.zim" -> "wikipedia_en_all_mini_*.zim";
     the name itself when it has no date."""
     return DATE_RE.sub("*", name)
 
@@ -216,7 +241,11 @@ def image_plan(path, files, boot=None):
         "name": posixpath.basename(path.rstrip("/")),
         "path": path,
         "boot": boot,
-        "meta": [n for n in sorted(names) if n not in {s for p in parts.values() for s in p["slices"]} and files[n] < 4 * 1024 * 1024],
+        "meta": [
+            n
+            for n in sorted(names)
+            if n not in {s for p in parts.values() for s in p["slices"]} and files[n] < 4 * 1024 * 1024
+        ],
         "parts": [
             {"part": part, "fs": p["fs"], "slices": [{"name": s, "size": files[s]} for s in p["slices"]]}
             for part, p in sorted(parts.items())

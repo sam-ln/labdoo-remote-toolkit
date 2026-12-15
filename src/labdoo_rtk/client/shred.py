@@ -79,10 +79,7 @@ def plan(exclude_usb=True):
         # the targets. Otherwise refuse rather than guess.
         unsafe = [d for d in targets if d["transport"] == "usb"]
         if not exclude_usb or unsafe:
-            raise ShredRefused(
-                "boot device could not be determined and USB drives are not "
-                "excluded, refusing to shred"
-            )
+            raise ShredRefused("boot device could not be determined and USB drives are not excluded, refusing to shred")
     if not targets:
         raise ShredRefused("no drives to shred")
     return targets
@@ -203,8 +200,8 @@ def shred_progress(line):
 SIZE_RE = re.compile(r"\.\.\.\s*(\d+(?:\.\d+)?)\s*([KMGTPE]i?B|B)/")
 UNITS = {"B": 1}
 for _i, _p in enumerate("KMGTPE", 1):
-    UNITS[f"{_p}iB"] = 1024 ** _i
-    UNITS[f"{_p}B"] = 1000 ** _i
+    UNITS[f"{_p}iB"] = 1024**_i
+    UNITS[f"{_p}B"] = 1000**_i
 MIB = 1024 * 1024
 
 
@@ -487,7 +484,12 @@ def wipe_disk(disk, o, emit, progress=lambda f: None, stop=None, resume=None, ch
                 say("built-in erase not possible, overwriting instead")
         if rc != 0 and not stopped():
             n = len(pass_list(o))
-            progress(min(1.0, (int(resume.get("pass") or 0) + (resume.get("offset") or 0) / (disk.get("size_bytes") or 1)) / n))
+            progress(
+                min(
+                    1.0,
+                    (int(resume.get("pass") or 0) + (resume.get("offset") or 0) / (disk.get("size_bytes") or 1)) / n,
+                )
+            )
             t0 = time.monotonic()
             done = {"pass": int(resume.get("pass") or 0), "offset": int(resume.get("offset") or 0)}
             before = dict(done)
@@ -526,9 +528,11 @@ def wipe_disk(disk, o, emit, progress=lambda f: None, stop=None, resume=None, ch
             result["io_error_lines"] = kernel[:5]
         # new bad sectors often show up only after everything was written once
         result["smart_after"] = storage.smart(disk["path"], disk["type"].startswith("NVMe"))
-        say(f"SMART after the wipe: {result['smart_after'].get('verdict')}"
+        say(
+            f"SMART after the wipe: {result['smart_after'].get('verdict')}"
             + (f", {result['io_errors']} I/O errors" if result["io_errors"] else "")
-            + (f", {speed} MB/s" if speed else ""))
+            + (f", {speed} MB/s" if speed else "")
+        )
     if rc == 0:
         progress(1.0)
     say("done: " + (method if rc == 0 else "stopped" if result["stopped"] else f"FAILED rc={rc}"))
@@ -537,9 +541,20 @@ def wipe_disk(disk, o, emit, progress=lambda f: None, stop=None, resume=None, ch
 
 def new_state(o, targets):
     """The state of a wipe that has not started yet."""
-    return {"options": dict(o), "disks": {d["name"]: {"serial": d.get("serial"), "size_bytes": d.get("size_bytes"),
-                                                      "pass": 0, "offset": 0, "done": False, "method": None}
-                                          for d in targets}}
+    return {
+        "options": dict(o),
+        "disks": {
+            d["name"]: {
+                "serial": d.get("serial"),
+                "size_bytes": d.get("size_bytes"),
+                "pass": 0,
+                "offset": 0,
+                "done": False,
+                "method": None,
+            }
+            for d in targets
+        },
+    }
 
 
 def resume_targets(state, exclude_usb=True):
@@ -550,7 +565,9 @@ def resume_targets(state, exclude_usb=True):
     targets = select(plan(exclude_usb), list(disks))
     for d in targets:
         was = disks[d["name"]]
-        if (was.get("serial") or None) != (d.get("serial") or None) or (was.get("size_bytes") or 0) != (d.get("size_bytes") or 0):
+        if (was.get("serial") or None) != (d.get("serial") or None) or (was.get("size_bytes") or 0) != (
+            d.get("size_bytes") or 0
+        ):
             raise ShredRefused(f"{d['name']} is not the drive of the paused wipe")
     return targets
 
@@ -619,8 +636,15 @@ def shred_all(exclude_usb, emit, o=None, on_progress=None, stop=None, only=None,
         return set_
 
     def one(d):
-        return wipe_disk(d, o, emit, progress_for(d["name"]), stop, resume=state["disks"][d["name"]] if resume else None,
-                         checkpoint=checkpoint_for(d["name"]))
+        return wipe_disk(
+            d,
+            o,
+            emit,
+            progress_for(d["name"]),
+            stop,
+            resume=state["disks"][d["name"]] if resume else None,
+            checkpoint=checkpoint_for(d["name"]),
+        )
 
     with concurrent.futures.ThreadPoolExecutor(max_workers=len(targets)) as ex:
         results = list(ex.map(one, targets))

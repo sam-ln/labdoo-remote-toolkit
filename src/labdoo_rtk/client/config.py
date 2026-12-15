@@ -196,7 +196,9 @@ def load(path=None):
         except ValueError:
             default = DEFAULTS[section][key]
             log.warning("invalid %s.%s = %r, using %s", section, key, sec.get(key), default)
-            return {"str": str, "int": int, "float": float, "bool": lambda v: v.lower() in ("1", "yes", "true", "on")}[kind](default)
+            return {"str": str, "int": int, "float": float, "bool": lambda v: v.lower() in ("1", "yes", "true", "on")}[
+                kind
+            ](default)
 
     return ClientConfig(
         host=get("server", "host"),

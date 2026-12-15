@@ -887,8 +887,14 @@ def test_random_walk_reaches_no_invalid_state(tmp_path, seed):
             return
         calls = [
             (0.22, lambda: q.add(s, rnd.choice(J.KINDS), {"shutdown": rnd.random() < 0.2})),
-            (0.15, lambda: laptop.end(rnd.choice(laptop.jobs.kinds()), rnd.choice((J.DONE, J.DONE, J.FAILED)), "x")
-             if laptop.jobs.kinds() else None),
+            (
+                0.15,
+                lambda: (
+                    laptop.end(rnd.choice(laptop.jobs.kinds()), rnd.choice((J.DONE, J.DONE, J.FAILED)), "x")
+                    if laptop.jobs.kinds()
+                    else None
+                ),
+            ),
             (0.04, lambda: laptop.console(rnd.choice(J.ALL_KINDS))),
             (0.04, lambda: laptop.checkpoint(J.WIPE, {"r": rnd.random()}) if laptop.jobs.of_kind(J.WIPE) else None),
             (0.06, lambda: q.pause(pick(tasks, ("running",)))),
@@ -902,8 +908,14 @@ def test_random_walk_reaches_no_invalid_state(tmp_path, seed):
             (0.05, lambda: q.proceed(q.needs_review(s)["id"]) if q.needs_review(s) else None),
             (0.04, lambda: q.retry(pick(tasks))),
             (0.04, lambda: q.run_tasks(s)),
-            (0.03, lambda: (lambda p: laptop.console(p["kind"], resume_of=p["id"]))(laptop.jobs.paused())
-             if laptop.jobs.paused() else None),
+            (
+                0.03,
+                lambda: (
+                    (lambda p: laptop.console(p["kind"], resume_of=p["id"]))(laptop.jobs.paused())
+                    if laptop.jobs.paused()
+                    else None
+                ),
+            ),
             (0.05, laptop.disconnect),
             (0.03, lambda: q.set_shutdown(s, rnd.random() < 0.5)),
             (0.03, laptop.restart),
@@ -989,7 +1001,14 @@ def test_real_server_and_client(tmp_path, monkeypatch):
     be = Backend(SCfg, db, lambda *a: None)
     be.start()
     cfg = config.load(str(tmp_path / "none.ini"))
-    cfg.host, cfg.port, cfg.token, cfg.discovery, cfg.wifi_ssid, cfg.retry_interval = "127.0.0.1", 47993, "tok", False, None, 0.2
+    cfg.host, cfg.port, cfg.token, cfg.discovery, cfg.wifi_ssid, cfg.retry_interval = (
+        "127.0.0.1",
+        47993,
+        "tok",
+        False,
+        None,
+        0.2,
+    )
     client = cmain.Client(cfg)
     client.serial = "E2E1"
     loop = asyncio.new_event_loop()

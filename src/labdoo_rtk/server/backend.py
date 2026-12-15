@@ -245,7 +245,11 @@ class Backend:
         t = msg["type"]
         if t == "stage":
             stage = msg.get("stage")
-            if self.stages.get(serial) in ("shredding", "installing") and stage in ("collecting", "stress_test", "done"):
+            if self.stages.get(serial) in ("shredding", "installing") and stage in (
+                "collecting",
+                "stress_test",
+                "done",
+            ):
                 # the checks still running next to a wipe or installation: that
                 # stays the stage, the check results show up in the tests anyway
                 log.debug("%s: %s during the wipe", serial, stage)
@@ -291,10 +295,22 @@ class Backend:
             self.notify("command_output", serial, {"id": msg.get("id"), "text": msg.get("text", "")})
         elif t == "cmd_done":
             self.db.finish_command(msg.get("id"), msg.get("rc"), msg.get("error"))
-            self.tasks.event("cmd_done", serial, {"id": msg.get("id"), "rc": msg.get("rc"), "error": msg.get("error"),
-                                                  "busy": bool(msg.get("busy"))})
-            self.notify("command_done", serial, {"id": msg.get("id"), "rc": msg.get("rc"), "error": msg.get("error"),
-                                                 "result": msg.get("result"), "busy": bool(msg.get("busy"))})
+            self.tasks.event(
+                "cmd_done",
+                serial,
+                {"id": msg.get("id"), "rc": msg.get("rc"), "error": msg.get("error"), "busy": bool(msg.get("busy"))},
+            )
+            self.notify(
+                "command_done",
+                serial,
+                {
+                    "id": msg.get("id"),
+                    "rc": msg.get("rc"),
+                    "error": msg.get("error"),
+                    "result": msg.get("result"),
+                    "busy": bool(msg.get("busy")),
+                },
+            )
         elif t == "checkpoint":
             # a wipe's or installation's last state: the task resumes from it
             state = msg.get("state")

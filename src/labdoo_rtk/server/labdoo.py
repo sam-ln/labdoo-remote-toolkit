@@ -94,7 +94,7 @@ def labels_urls(labdoo_ids, per_page=LABELS_PER_PAGE):
         if lid not in ids:
             ids.append(lid)
     return [
-        f"{BASE}/content/tag-one-dooject?" + "&".join(f"id={i}" for i in ids[n:n + per_page])
+        f"{BASE}/content/tag-one-dooject?" + "&".join(f"id={i}" for i in ids[n : n + per_page])
         for n in range(0, len(ids), per_page)
     ]
 
@@ -303,9 +303,7 @@ def cached_index():
 
 
 def _field(page, name):
-    m = re.search(
-        rf'field-name-field-{name}\b.*?<div class="field-item[^"]*">(.*?)</div>', page, re.S
-    )
+    m = re.search(rf'field-name-field-{name}\b.*?<div class="field-item[^"]*">(.*?)</div>', page, re.S)
     return html.unescape(re.sub(r"<[^>]+>", "", m.group(1))).strip() if m else ""
 
 

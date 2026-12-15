@@ -93,7 +93,7 @@ def _run_all(cfg, serial_info, wifi_iface, set_stage, send_report, tests, stop, 
     send_report({"storage": st})
 
     if not tests:
-        log.info("tested before: tests skipped (\"Re-run checks\" on the server runs them)")
+        log.info('tested before: tests skipped ("Re-run checks" on the server runs them)')
         set_stage("done", "information read, no tests")
         return
 

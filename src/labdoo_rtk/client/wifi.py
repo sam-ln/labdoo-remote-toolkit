@@ -99,8 +99,9 @@ def rfkill_unblock():
 
 def _wifi_pci_devices():
     rc, out, _ = run(["lspci", "-nn"])
-    return [ln.split(": ", 1)[-1] for ln in out.splitlines()
-            if re.search(r"network controller|wireless|802\.11", ln, re.I)]
+    return [
+        ln.split(": ", 1)[-1] for ln in out.splitlines() if re.search(r"network controller|wireless|802\.11", ln, re.I)
+    ]
 
 
 def build_wl():
@@ -109,7 +110,7 @@ def build_wl():
     srcs = sorted(glob.glob("/usr/src/broadcom-sta-*"))
     if not srcs or not which("dkms"):
         return False
-    ver = os.path.basename(srcs[-1])[len("broadcom-sta-"):]
+    ver = os.path.basename(srcs[-1])[len("broadcom-sta-") :]
     kernel = os.uname().release
     log.info("building the wl driver for kernel %s (takes a minute)", kernel)
     run(["dkms", "add", f"broadcom-sta/{ver}"], timeout=60)  # fails harmlessly when already added
@@ -154,7 +155,11 @@ def _log_missing_hardware():
     if nets:
         log.warning("Wi-Fi hardware present but no interface: %s", "; ".join(nets))
         rc, out, _ = run(["dmesg"])
-        fw = [ln for ln in out.splitlines() if re.search(r"firmware|iwlwifi|ath\d|brcm|rtl8|b43|\bwl\b|secure ?boot", ln, re.I)]
+        fw = [
+            ln
+            for ln in out.splitlines()
+            if re.search(r"firmware|iwlwifi|ath\d|brcm|rtl8|b43|\bwl\b|secure ?boot", ln, re.I)
+        ]
         for ln in fw[-8:]:
             log.warning("  dmesg: %s", ln.strip())
         log.warning("Likely a missing driver or firmware for this Wi-Fi chip.")
@@ -174,8 +179,13 @@ def wait_for_interfaces(timeout):
         ifaces = wireless_interfaces()
         if ifaces != last:
             if ifaces:
-                info_once(log, "Wi-Fi interfaces: %s", ", ".join(
-                    f"{i} (driver {interface_info(i)['driver']}, MAC {interface_info(i)['mac']})" for i in ifaces))
+                info_once(
+                    log,
+                    "Wi-Fi interfaces: %s",
+                    ", ".join(
+                        f"{i} (driver {interface_info(i)['driver']}, MAC {interface_info(i)['mac']})" for i in ifaces
+                    ),
+                )
             last, stable_since = ifaces, time.monotonic()
         if ifaces and time.monotonic() - stable_since >= 5:
             return ifaces
@@ -276,7 +286,7 @@ def service_interface(service):
     """Interface name of a connman wifi service (id contains the MAC)."""
     m = re.match(r"wifi_([0-9a-f]{12})_", service)
     if m:
-        mac = ":".join(m.group(1)[i:i + 2] for i in range(0, 12, 2))
+        mac = ":".join(m.group(1)[i : i + 2] for i in range(0, 12, 2))
         for iface in wireless_interfaces():
             if (read_file(f"/sys/class/net/{iface}/address") or "").lower() == mac:
                 return iface
@@ -359,7 +369,12 @@ def connect_service(service, ssid, timeout):
         props = service_properties(service)
         state, error = props.get("State"), props.get("Error")
         if (state, error) != last_state:
-            log.info("state of %r: %s%s", ssid, state, f" (error: {error} - {ERROR_HINTS.get(error, 'see connman')})" if error else "")
+            log.info(
+                "state of %r: %s%s",
+                ssid,
+                state,
+                f" (error: {error} - {ERROR_HINTS.get(error, 'see connman')})" if error else "",
+            )
             last_state = (state, error)
         addr = _short_ipv4(props.get("IPv4"))
         if state in ("ready", "online") and addr:
@@ -422,7 +437,9 @@ def ensure_connected(cfg):
         # 5. scan
         service = find_network(cfg.wifi_ssid, 90 if first else 30)
         if not service:
-            raise WifiError(f"network {cfg.wifi_ssid!r} not in range (check the name, 2.4/5 GHz support of this laptop)")
+            raise WifiError(
+                f"network {cfg.wifi_ssid!r} not in range (check the name, 2.4/5 GHz support of this laptop)"
+            )
         # 6. connect
         return connect_service(service, cfg.wifi_ssid, 60)
     except WifiError as exc:

@@ -351,14 +351,26 @@ ATA_SELFTEST = {
     8: "failed",  # handling damage
 }
 # NVMe self-test result codes
-NVME_SELFTEST = {0: "passed", 1: "aborted", 2: "aborted", 3: "aborted", 4: "aborted", 5: "failed", 6: "failed", 7: "failed", 8: "aborted", 9: "aborted"}
+NVME_SELFTEST = {
+    0: "passed",
+    1: "aborted",
+    2: "aborted",
+    3: "aborted",
+    4: "aborted",
+    5: "failed",
+    6: "failed",
+    7: "failed",
+    8: "aborted",
+    9: "aborted",
+}
 SELFTEST_TIMEOUT_MIN = 15
 
 
 def selftest_targets(storage_report):
     """Internal drives whose SMART can be read (the stick is skipped)."""
     return [
-        d for d in (storage_report or {}).get("disks") or []
+        d
+        for d in (storage_report or {}).get("disks") or []
         if not d.get("is_boot_device") and (d.get("smart") or {}).get("available")
     ]
 
@@ -417,8 +429,14 @@ def start_selftests(disks, say=lambda s: None):
         dtype = s.get("device_type")
         rc, data, raw = _smartctl(["-t", "short"], d["path"], dtype)
         msgs = " ".join(m.get("string", "") for m in ((data or {}).get("smartctl") or {}).get("messages") or [])
-        entry = {"disk": d["name"], "serial": d.get("serial"), "path": d["path"], "device_type": dtype,
-                 "start_hours": s.get("power_on_hours"), "started": time.monotonic()}
+        entry = {
+            "disk": d["name"],
+            "serial": d.get("serial"),
+            "path": d["path"],
+            "device_type": dtype,
+            "start_hours": s.get("power_on_hours"),
+            "started": time.monotonic(),
+        }
         if rc & 0b111 or "not supported" in msgs.lower():
             entry.update(result="unsupported", text=(msgs or raw or f"smartctl rc={rc}").strip()[:200])
             say(f"{d['name']}: self-test not possible ({entry['text']})")
@@ -436,8 +454,9 @@ def abort_selftests(running):
             e.update(result="aborted", text="stopped")
 
 
-def wait_selftests(running, progress=lambda pct: None, timeout_min=SELFTEST_TIMEOUT_MIN, poll_s=10, sleep=time.sleep,
-                   stop=None):
+def wait_selftests(
+    running, progress=lambda pct: None, timeout_min=SELFTEST_TIMEOUT_MIN, poll_s=10, sleep=time.sleep, stop=None
+):
     """Wait for the self-tests from start_selftests and return their results
     (list of dicts: disk, serial, result, text, first_error_lba)."""
     deadline = time.monotonic() + timeout_min * 60
