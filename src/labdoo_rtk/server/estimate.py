@@ -124,7 +124,7 @@ def estimate(plan, disk, report, source, server_link=None, client_link=None, med
     lines.append(
         _(
             "Transfer {size} at about {rate} MB/s; {what} sets the pace.",
-            size=human(compressed + content_bytes),
+            size=fmt.fmt_bytes(compressed + content_bytes),
             rate=f"{(compressed + content_bytes) / max(t_src, t_disk, t_cpu, 1e-9) / MB:.1f}",
             what=slowest[1],
         )
@@ -132,10 +132,6 @@ def estimate(plan, disk, report, source, server_link=None, client_link=None, med
     if source == "drive" and t_disk > t_src:
         lines.append(_("The laptop's disk is slower than the drive."))
     return {"seconds": t, "bottleneck": slowest[1], "lines": lines}
-
-
-def human(n):
-    return fmt.fmt_bytes(n)
 
 
 # ---------------------------------------------------------------- the server's own connection

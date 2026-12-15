@@ -764,11 +764,6 @@ QUICK_START_URL = "https://github.com/sam-ln/labdoo-remote-toolkit#quick-start"
 MANUAL_URL = "https://github.com/sam-ln/labdoo-remote-toolkit/blob/main/docs/MANUAL.md"
 
 
-def version_tuple(v):
-    """'v0.16.0' -> (0, 16, 0); unknown parts count as 0."""
-    return tuple(int(x) if x.isdigit() else 0 for x in re.split(r"[.\-+]", (v or "").lstrip("v"))[:3])
-
-
 # libraries and assets in the programs, with their licences (README "Credits" too)
 CREDITS = (
     ("Qt for Python (PySide6)", "The Qt Company", "LGPL-3.0"),
@@ -3817,7 +3812,7 @@ class MainWindow(QMainWindow):
             QMessageBox.warning(self, _("Check for updates"), _("Could not reach GitHub: {error}", error=error))
             return
         tag, url = latest
-        if version_tuple(tag) <= version_tuple(__version__):
+        if (versions.compare(tag, __version__) or 0) <= 0:
             QMessageBox.information(
                 self, _("Check for updates"), _("You have the latest version ({version}).", version=__version__)
             )

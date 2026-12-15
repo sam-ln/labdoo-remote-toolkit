@@ -11,6 +11,7 @@ QtWidgets = pytest.importorskip("PySide6.QtWidgets")
 from fakes import LaptopJobs, connect
 from sample_report import SAMPLE
 
+from labdoo_rtk.common import version as versions
 from labdoo_rtk.server import gui, i18n, present
 from labdoo_rtk.server.db import Database
 
@@ -256,11 +257,12 @@ def test_stage_details_translated():
         i18n.set_language("en")
 
 
-def test_version_tuple():
-    assert gui.version_tuple("v0.16.0") == (0, 16, 0)
-    assert gui.version_tuple("0.17.0-rc1") > gui.version_tuple("0.16.9")
-    assert gui.version_tuple("") == (0,)
-    assert gui.version_tuple("1.0") > gui.version_tuple("0.99.0")
+def test_update_check_versions():
+    assert versions.compare("v0.16.0", "0.16.0") == 0
+    assert versions.compare("0.16", "0.16.0") == 0
+    assert versions.compare("0.17.0-rc1", "0.16.9") == 1
+    assert versions.compare("", "0.16.0") is None
+    assert versions.compare("1.0", "0.99.0") == 1
 
 
 def test_marker_chips_spacing_and_height(app):

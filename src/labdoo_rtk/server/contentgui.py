@@ -219,7 +219,7 @@ class ContentManagerDialog(QDialog):
                     [
                         "  " + r["name"],
                         r.get("languages") or "",
-                        content.human(r["size"]) if r["size"] else "",
+                        fmt.fmt_bytes(r["size"]) if r["size"] else "",
                         _(STATE_TEXT.get(r["state"], r["state"])),
                     ]
                 )
@@ -248,7 +248,7 @@ class ContentManagerDialog(QDialog):
             free = shutil.disk_usage(self.store._existing_parent(self.store.root)).free
         except OSError:
             return ""
-        return "  " + _("({free} free)", free=content.human(free))
+        return "  " + _("({free} free)", free=fmt.fmt_bytes(free))
 
     def selected(self):
         return [it.data(0, Qt.UserRole) for it in self.tree.selectedItems() if it.data(0, Qt.UserRole)]
@@ -859,7 +859,7 @@ class InstallDialog(QDialog):
                     name
                     + _(
                         "Only {free} of RAM free; choose fragments of at most {most} MB.",
-                        free=content.human(free),
+                        free=fmt.fmt_bytes(free),
                         most=most,
                     )
                 )
@@ -869,7 +869,7 @@ class InstallDialog(QDialog):
                     name
                     + _(
                         "The disk has {size}; the language package needs at least {n} GB.",
-                        size=content.human(disk["size_bytes"]),
+                        size=fmt.fmt_bytes(disk["size_bytes"]),
                         n=gb,
                     )
                 )
@@ -902,7 +902,7 @@ class InstallDialog(QDialog):
         if plan and (plan.get("image") or plan.get("content")):
             size = layout.plan_bytes(plan)
             n = layout.plan_fragments(plan, frag)
-            lines.append(_("{size} in {n} fragments", size=content.human(size), n=n))
+            lines.append(_("{size} in {n} fragments", size=fmt.fmt_bytes(size), n=n))
         waiting = [t for t in self.targets if t["serial"] not in self.probes]
         if waiting:
             lines.append(_("Asking the laptops…"))

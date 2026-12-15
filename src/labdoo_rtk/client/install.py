@@ -185,8 +185,8 @@ def check_fragment_fits(fragment):
     free = mem_available()
     if free is not None and fragment + RAM_RESERVE > free:
         raise InstallError(
-            f"a fragment of {fmt_bytes(fragment)} does not fit in the free RAM ({fmt_bytes(free)}); "
-            f"choose a smaller fragment size (at least {fmt_bytes(MIN_FRAGMENT)})"
+            f"a fragment of {fmt.fmt_bytes(fragment)} does not fit in the free RAM ({fmt.fmt_bytes(free)}); "
+            f"choose a smaller fragment size (at least {fmt.fmt_bytes(MIN_FRAGMENT)})"
         )
 
 
@@ -209,7 +209,9 @@ class Fragments:
         try:
             self.buf = bytearray(size)
         except MemoryError:
-            raise InstallError(f"no RAM for a fragment of {fmt_bytes(size)}; choose a smaller fragment size") from None
+            raise InstallError(
+                f"no RAM for a fragment of {fmt.fmt_bytes(size)}; choose a smaller fragment size"
+            ) from None
         self.size = size
 
     def read(self, source, rel, start, end):
@@ -259,10 +261,6 @@ class Fragments:
 
 
 # ---------------------------------------------------------------- helpers
-
-
-def fmt_bytes(n):
-    return fmt.fmt_bytes(n)
 
 
 def sh(cmd, out, env=None, check=True, timeout=None, input_data=None):
@@ -402,7 +400,7 @@ def need_space(path, size, name):
     st = os.statvfs(path)
     free = st.f_bavail * st.f_frsize
     if free < size:
-        raise InstallError(f"not enough space for {name}: {fmt_bytes(size)} needed, {fmt_bytes(free)} free")
+        raise InstallError(f"not enough space for {name}: {fmt.fmt_bytes(size)} needed, {fmt.fmt_bytes(free)} free")
 
 
 def drop_cache(fd):
@@ -904,34 +902,12 @@ class Installer:
 
     def _read_head(self, image, p):
         """Header and bitmap of a partition image (decompressed from its start)."""
-
-        class Enough(Exception):
-            pass
-
-        class Collect:
-            def __init__(self):
-                self.buf = bytearray()
-                self.need = None
-
-            def feed(self, data):
-                self.buf += data
-                if self.need is None and len(self.buf) >= clonezilla.HEADER_LEN:
-                    self.need = clonezilla.Header(self.buf).data_start
-                if self.need is not None and len(self.buf) >= self.need:
-                    raise Enough()
-
-            def state(self):
-                return {}
-
-        col = Collect()
-        st = clonezilla.Stream(col)
-        for name, _start, size in self._slices(p):
-            try:
-                for b in self.source.chunks(f"{image['path']}/{name}", 0, size):
-                    st.feed(b)
-            except Enough:
-                return bytes(col.buf[: col.need])
-        raise InstallError(f"{p['part']}: no partclone header")
+        head = clonezilla.read_head(
+            b for name, _start, size in self._slices(p) for b in self.source.chunks(f"{image['path']}/{name}", 0, size)
+        )
+        if head is None:
+            raise InstallError(f"{p['part']}: no partclone header")
+        return head
 
     def _write_part(self, disk, p):
         try:
@@ -957,7 +933,7 @@ class Installer:
                     head = self._read_head(image, p)
                     pc = clonezilla.Partclone(write, size=size, head=head, state=resume["stream"]["sink"])
                 st = clonezilla.Stream(pc, resume=resume["stream"])
-                self.out(f"{p['part']}: going on at {fmt_bytes(st.c)}")
+                self.out(f"{p['part']}: going on at {fmt.fmt_bytes(st.c)}")
             else:
                 pc = clonezilla.Raw(write, size=size) if raw else clonezilla.Partclone(write, size=size)
                 st = clonezilla.Stream(pc)
@@ -1011,7 +987,7 @@ class Installer:
             self.state["data_crc"][p["part"]] = pc.data_crc
             self.state.setdefault("data_len", {})[p["part"]] = pc.header.data_bytes
             self.state["part"] = None
-            self.out(f"{p['part']}: {fmt_bytes(pc.header.data_bytes)} written ({pc.header.fs})")
+            self.out(f"{p['part']}: {fmt.fmt_bytes(pc.header.data_bytes)} written ({pc.header.fs})")
             self.mark("data:" + p["part"])
         finally:
             os.close(fd)

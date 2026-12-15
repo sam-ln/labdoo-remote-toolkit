@@ -986,7 +986,7 @@ def _media_line(m):
 
 
 def _size_gb(text):
-    """ "500 GB" -> 500.0 (sizes as storage.human_size writes them)."""
+    """ "500 GB" -> 500.0 (sizes as fmt.fmt_bytes writes them)."""
     try:
         n, unit = (text or "").split()
         return float(n) * {"TB": 1000, "GB": 1, "MB": 0.001}.get(unit, 0)

@@ -4,6 +4,7 @@ import pytest
 
 from labdoo_rtk.client.collectors import battery, keyboard, system
 from labdoo_rtk.client.util import clean_dmi
+from labdoo_rtk.common.model import compose_model
 
 
 def test_keyboard_hp_germany():
@@ -33,11 +34,10 @@ def test_clean_dmi():
 
 def test_compose_model():
     assert (
-        system.compose_model("LENOVO", "20HRS0XX00", "ThinkPad X1 Carbon 5th")
-        == "Lenovo ThinkPad X1 Carbon 5th (20HRS0XX00)"
+        compose_model("LENOVO", "20HRS0XX00", "ThinkPad X1 Carbon 5th") == "Lenovo ThinkPad X1 Carbon 5th (20HRS0XX00)"
     )
-    assert system.compose_model("Acer", "Aspire V5-571", "V1.12") == "Acer Aspire V5-571"
-    assert system.compose_model("Hewlett-Packard", "HP EliteBook 8470p", "A1029D1102") == "HP EliteBook 8470p"
+    assert compose_model("Acer", "Aspire V5-571", "V1.12") == "Acer Aspire V5-571"
+    assert compose_model("Hewlett-Packard", "HP EliteBook 8470p", "A1029D1102") == "HP EliteBook 8470p"
 
 
 def _write(d, **files):
@@ -325,7 +325,6 @@ def test_checks_skip_tests_when_tested_before(monkeypatch):
 
 def test_manufacture_year_imports():
     """Regression: a wrong relative import made the check fail on the laptop."""
-    from labdoo_rtk.client.collectors import system
 
     r = system.manufacture_year("2017-03-01", None, "Intel(R) Core(TM) i5-7200U CPU @ 2.50GHz")
     assert r["estimate"] and r["sources"]["bios_date"] == 2017

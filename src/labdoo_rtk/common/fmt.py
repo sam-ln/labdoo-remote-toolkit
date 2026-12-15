@@ -21,4 +21,3 @@ def fmt_bytes(n):
         if n < 1000 or unit == "TB":
             return f"{n:.0f} {unit}" if unit in ("B", "KB") else f"{n:.1f} {unit}"
         n /= 1000
-    return ""

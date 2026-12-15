@@ -38,7 +38,8 @@ INTEL_CORE_YEARS = {
 RYZEN_YEARS = {2: 2017, 3: 2019, 4: 2020, 5: 2021, 6: 2022, 7: 2023, 8: 2024}
 
 
-def _intel_generation(number):
+def intel_generation(number):
+    """Core i generation from the model number: 520 -> 1, 5200 -> 5, 1135 -> 11, 10510 -> 10."""
     if len(number) == 3:
         return 1
     if len(number) == 4:
@@ -56,7 +57,7 @@ def cpu_launch_year(model):
     m = re.sub(r"\s+", " ", m).strip()
     hit = re.search(r"\bi[3579]-(\d{3,5})", m) or re.search(r"\bi[3579] [A-Z]{1,2} ?(\d{3})\b", m)
     if hit:
-        return INTEL_CORE_YEARS.get(_intel_generation(hit.group(1)))
+        return INTEL_CORE_YEARS.get(intel_generation(hit.group(1)))
     hit = re.search(r"\bUltra [3579] (\d)\d{2}", m)
     if hit:
         return {1: 2023, 2: 2024}.get(int(hit.group(1)))

@@ -710,8 +710,8 @@ class Store:
                 _(
                     "Not enough space in {path}: {need} needed, {free} free",
                     path=self.root,
-                    need=human(job.total),
-                    free=human(free),
+                    need=fmt.fmt_bytes(job.total),
+                    free=fmt.fmt_bytes(free),
                 )
             )
         sums = {}
@@ -998,8 +998,8 @@ class Store:
                     _(
                         "Not enough space in {path}: {need} needed, {free} free",
                         path=target,
-                        need=human(need),
-                        free=human(free),
+                        need=fmt.fmt_bytes(need),
+                        free=fmt.fmt_bytes(free),
                     )
                 )
             job.total = need or 1
@@ -1017,38 +1017,20 @@ class Store:
 
 def read_head(slice_paths):
     """Partclone header and bitmap from the start of a partition image."""
+    head = clonezilla.read_head(_file_chunks(slice_paths))
+    if head is None:
+        raise clonezilla.ImageError("no partclone header")
+    return head
 
-    class Enough(Exception):
-        pass
 
-    class Collect:
-        def __init__(self):
-            self.buf = bytearray()
-            self.need = None
-
-        def feed(self, data):
-            self.buf += data
-            if self.need is None and len(self.buf) >= clonezilla.HEADER_LEN:
-                self.need = clonezilla.Header(self.buf).data_start
-            if self.need is not None and len(self.buf) >= self.need:
-                raise Enough()
-
-        def state(self):
-            return {}
-
-    col = Collect()
-    st = clonezilla.Stream(col)
-    try:
-        for p in slice_paths:
-            with open(p, "rb") as f:
-                while True:
-                    b = f.read(CHUNK)
-                    if not b:
-                        break
-                    st.feed(b)
-    except Enough:
-        return bytes(col.buf[: col.need])
-    raise clonezilla.ImageError("no partclone header")
+def _file_chunks(paths):
+    for p in paths:
+        with open(p, "rb") as f:
+            while True:
+                b = f.read(CHUNK)
+                if not b:
+                    break
+                yield b
 
 
 def copy_file(src, dst, job):
@@ -1063,10 +1045,6 @@ def copy_file(src, dst, job):
             fo.write(b)
             job.progress(job.done + len(b))
     os.replace(tmp, dst)
-
-
-def human(n):
-    return fmt.fmt_bytes(n)
 
 
 # ---------------------------------------------------------------- jobs

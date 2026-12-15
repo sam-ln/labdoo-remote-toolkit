@@ -7,6 +7,7 @@ import os
 import re
 import time
 
+from ...common.fmt import fmt_bytes
 from ..util import IS_LINUX, read_file, run
 
 log = logging.getLogger(__name__)
@@ -260,16 +261,6 @@ def _kind(dev):
     return "SSD"
 
 
-def human_size(n):
-    if n is None:
-        return None
-    n = float(n)
-    for unit in ("B", "KB", "MB", "GB", "TB"):
-        if n < 1000 or unit == "TB":
-            return f"{n:.0f} {unit}" if unit in ("B", "KB") else f"{n:.1f} {unit}"
-        n /= 1000
-
-
 def list_disks(exclude_usb=False):
     """All whole disks with boot/target flags (no SMART)."""
     if not IS_LINUX:
@@ -297,7 +288,7 @@ def list_disks(exclude_usb=False):
                 "model": (d.get("model") or "").strip() or None,
                 "serial": (d.get("serial") or "").strip() or None,
                 "size_bytes": size,
-                "size": human_size(size),
+                "size": None if size is None else fmt_bytes(size),
                 "type": _kind(d),
                 "transport": tran,
                 "removable": _boolish(d.get("rm")) or _boolish(d.get("hotplug")),
@@ -332,7 +323,7 @@ def collect(exclude_usb=False):
         "disks": disks,
         "boot_device": ", ".join(boot) or None,
         "internal_total_bytes": sum(d["size_bytes"] for d in internal),
-        "internal_total": human_size(sum(d["size_bytes"] for d in internal)),
+        "internal_total": fmt_bytes(sum(d["size_bytes"] for d in internal)),
     }
 
 

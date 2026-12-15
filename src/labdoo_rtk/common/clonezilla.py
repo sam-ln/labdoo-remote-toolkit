@@ -545,3 +545,42 @@ class Stream:
             if len(got) >= min(len(want), 64) and want.startswith(got):
                 return point
         return None
+
+
+class _HeadRead(Exception):
+    pass
+
+
+class _HeadCollector:
+    """Stream output target that keeps the decompressed bytes up to the data start."""
+
+    def __init__(self):
+        self.buf = bytearray()
+        self.need = None
+
+    def feed(self, data):
+        self.buf += data
+        if self.need is None and len(self.buf) >= HEADER_LEN:
+            self.need = Header(self.buf).data_start
+        if self.need is not None and len(self.buf) >= self.need:
+            raise _HeadRead()
+
+    def state(self):
+        return {}
+
+
+def read_head(chunks):
+    """Partclone header and bitmap from the compressed start of a partition
+    image, given as an iterable of gzip chunks; None if the data ends first."""
+    col = _HeadCollector()
+    st = Stream(col)
+    try:
+        for b in chunks:
+            st.feed(b)
+    except _HeadRead:
+        return bytes(col.buf[: col.need])
+    finally:
+        close = getattr(chunks, "close", None)
+        if close:
+            close()
+    return None

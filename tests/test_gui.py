@@ -913,7 +913,9 @@ def test_export_import_and_help(app, tmp_path, monkeypatch):
     monkeypatch.setattr(gui.flash, "latest_release", lambda: ("v99.0.0", "https://example.org/r"))
     w.check_updates()
     assert seen[-1] == "https://example.org/r"
-    assert gui.version_tuple("v0.16.0") > gui.version_tuple("0.9.9")
+    monkeypatch.setattr(gui.flash, "latest_release", lambda: ("v" + gui.__version__.rsplit(".", 1)[0], "u"))
+    w.check_updates()
+    assert seen[-1] == "latest"
     w.close()
 
 

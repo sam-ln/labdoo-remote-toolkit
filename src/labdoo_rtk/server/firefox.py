@@ -20,6 +20,7 @@ import time
 from pathlib import Path
 
 from .. import __version__
+from ..common.model import compose_model
 from . import config, i18n, labdoo, photo, present
 
 HOST_NAME = "labdoo_rtk"
@@ -51,8 +52,6 @@ def device_type(report):
 def model_name(system):
     """Brand and model, as the Labdoo form asks for."""
     if system.get("vendor") and (system.get("product_name") or system.get("product_version")):
-        from ..client.collectors.system import compose_model
-
         name = compose_model(system.get("vendor"), system.get("product_name"), system.get("product_version"))
         if name:
             return name

@@ -949,17 +949,6 @@ def _gpu_text(gpu):
     return None
 
 
-def _intel_generation(number):
-    """Core i generation from the model number: 520 -> 1, 5200 -> 5, 1135 -> 11, 10510 -> 10."""
-    if len(number) == 3:
-        return 1
-    if len(number) == 4:
-        return int(number[:2]) if number[0] == "1" else int(number[0])
-    if len(number) == 5:
-        return int(number[:2])
-    return None
-
-
 def cpu_name(model):
     """Short CPU name with the generation, e.g. "Intel Core i5-5200U (5th gen)"."""
     if not model:
@@ -969,7 +958,7 @@ def cpu_name(model):
     # i5-5200U, or the first generation's "i5 M 520"
     m = re.search(r"\bi[3579]-(\d{3,5})", name) or re.search(r"\bi[3579] [A-Z]{1,2} ?(\d{3})\b", name)
     if m:
-        gen = _intel_generation(m.group(1))
+        gen = age.intel_generation(m.group(1))
         if gen:
             suffix = {1: "st", 2: "nd", 3: "rd"}.get(gen if gen < 20 and gen not in (11, 12, 13) else 0, "th")
             name += " " + (_("({gen}th gen)", gen=gen) if language() == "de" else f"({gen}{suffix} gen)")
