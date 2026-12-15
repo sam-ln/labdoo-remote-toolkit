@@ -5,8 +5,8 @@ import os
 import re
 import time
 
-from ..util import IS_LINUX, read_file, run, which
 from .. import wifi
+from ..util import IS_LINUX, read_file, run, which
 
 
 def _rfkill_state(kind):
@@ -28,7 +28,7 @@ def _pci_usb_wireless_present():
     names = []
     if rc == 0:
         for line in out.splitlines():
-            if re.search(r"network controller|wireless|wi-?fi|802\.11", line, re.I):
+            if re.search(r"network controller|wireless|wi-?fi|802\.11", line, re.IGNORECASE):
                 names.append(line.split(": ", 1)[-1])
     return names
 
@@ -59,7 +59,7 @@ def check_wifi(connected_iface=None):
     networks = set()
     rc, out, _ = run(["iw", "dev", iface, "scan"], timeout=30)
     if rc == 0:
-        networks = set(re.findall(r"^\s*SSID: (.+)$", out, re.M))
+        networks = set(re.findall(r"^\s*SSID: (.+)$", out, re.MULTILINE))
     elif which("iwlist"):
         rc, out, _ = run(["iwlist", iface, "scan"], timeout=30)
         networks = set(re.findall(r'ESSID:"(.*)"', out))
@@ -108,8 +108,8 @@ def _kernel_bt_errors():
     lines = [
         ln.split("] ", 1)[-1].strip()
         for ln in out.splitlines()
-        if re.search(r"bluetooth|btusb|ath3k|hci\d", ln, re.I)
-        and re.search(r"fail|error|not found|timeout|unable", ln, re.I)
+        if re.search(r"bluetooth|btusb|ath3k|hci\d", ln, re.IGNORECASE)
+        and re.search(r"fail|error|not found|timeout|unable", ln, re.IGNORECASE)
     ]
     return lines[-5:]
 

@@ -99,9 +99,9 @@ def make_root(root, slice_size=20000):
     files["wiki-archive/wikis/EN/en-test.tar.gz"] = gzip.compress(tar.getvalue())
     files["wiki-archive/kiwix/wikis/EN/wikipedia_en_test_2026-01.zim"] = zim(b"x" * 5000)
     files["wiki-archive/content_list/EN_1.txt"] = (
-        "####lang_1\nEN\n\n####wikis_1\nen-test.tar.gz\n\n####kiwix_1\nwikipedia_en_test_*.zim\n\n"
-        "####homepages_1\nfile:///home/labdoo/Public/wikis/EN/en-test/index.html\n\n"
-    ).encode()
+        b"####lang_1\nEN\n\n####wikis_1\nen-test.tar.gz\n\n####kiwix_1\nwikipedia_en_test_*.zim\n\n"
+        b"####homepages_1\nfile:///home/labdoo/Public/wikis/EN/en-test/index.html\n\n"
+    )
     for rel, data in files.items():
         p = os.path.join(root, *rel.split("/"))
         os.makedirs(os.path.dirname(p), exist_ok=True)
@@ -140,8 +140,9 @@ class FakeFtp:
         return names
 
     def get(self, url):
-        from labdoo_rtk.server.content import FTP_BASE
         import urllib.parse
+
+        from labdoo_rtk.server.content import FTP_BASE
 
         rel = urllib.parse.unquote(url[len(FTP_BASE) :])
         self.requests.append(rel)

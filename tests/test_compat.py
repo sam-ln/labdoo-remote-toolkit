@@ -2,11 +2,11 @@
 
 import copy
 
+from sample_report import SAMPLE
+
 from labdoo_rtk import __version__
 from labdoo_rtk.common import version
 from labdoo_rtk.server import firefox, present
-
-from sample_report import SAMPLE
 
 
 def test_version_compare():

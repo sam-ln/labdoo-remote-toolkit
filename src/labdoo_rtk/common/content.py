@@ -72,7 +72,7 @@ def parse_list(text):
     """{"langs": [{"lang", "wikis", "kiwix", "homepages"}], "info"}"""
     lines = (text or "").replace("\r\n", "\n").split("\n")
     langs = []
-    for n in sorted({int(m) for m in re.findall(r"^####lang_(\d+)\s*$", text or "", re.M)}):
+    for n in sorted({int(m) for m in re.findall(r"^####lang_(\d+)\s*$", text or "", re.MULTILINE)}):
         lang = (_block(lines, f"####lang_{n}") or [""])[0]
         if not lang:
             continue
@@ -94,7 +94,7 @@ def min_disk_gb(name):
 
 
 def list_name(filename):
-    return filename[:-4] if filename.endswith(".txt") else filename
+    return filename.removesuffix(".txt")
 
 
 def resolve_list(parsed, wiki_files, kiwix_files):
@@ -167,9 +167,9 @@ def image_boot(pt_sf):
     MBR: legacy BIOS (UEFI too with an EFI partition, type ef). GPT: UEFI
     with an EFI system partition, legacy BIOS with a BIOS boot partition."""
     text = pt_sf or ""
-    if not re.search(r"^/dev/\S+\s*:", text, re.M):
+    if not re.search(r"^/dev/\S+\s*:", text, re.MULTILINE):
         return None
-    m = re.search(r"^label:\s*(\w+)", text, re.M)
+    m = re.search(r"^label:\s*(\w+)", text, re.MULTILINE)
     table = m.group(1).lower() if m else "dos"  # old sfdisk dumps have no label line
     types = [t.upper() for t in re.findall(r"(?:type|Id)=\s*([0-9A-Fa-f-]+)", text)]
     if table == "gpt":

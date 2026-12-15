@@ -304,11 +304,11 @@ def ata_security(path):
     sec = out.split("Security:", 1)[1]
     sec = sec.split("Logical Unit WWN", 1)[0].split("Checksum", 1)[0]
     info = {
-        "supported": bool(re.search(r"^\s*supported\s*$", sec, re.M)),
-        "enabled": bool(re.search(r"^\s*enabled\s*$", sec, re.M)),
-        "frozen": bool(re.search(r"^\s*frozen\s*$", sec, re.M)),
-        "locked": bool(re.search(r"^\s*locked\s*$", sec, re.M)),
-        "enhanced": bool(re.search(r"^\s*supported: enhanced erase", sec, re.M)),
+        "supported": bool(re.search(r"^\s*supported\s*$", sec, re.MULTILINE)),
+        "enabled": bool(re.search(r"^\s*enabled\s*$", sec, re.MULTILINE)),
+        "frozen": bool(re.search(r"^\s*frozen\s*$", sec, re.MULTILINE)),
+        "locked": bool(re.search(r"^\s*locked\s*$", sec, re.MULTILINE)),
+        "enhanced": bool(re.search(r"^\s*supported: enhanced erase", sec, re.MULTILINE)),
     }
     m = re.search(r"(\d+)min for SECURITY ERASE UNIT", sec)
     info["minutes"] = int(m.group(1)) if m else None
@@ -459,7 +459,7 @@ def wipe_disk(disk, o, emit, progress=lambda f: None, stop=None, resume=None, ch
             write_errors[0] += 1
         emit(f"[{name}] {text}")
 
-    stopped = lambda: stop is not None and stop.is_set()  # noqa: E731
+    stopped = lambda: stop is not None and stop.is_set()
     rc, method = 1, None
     speed = None
     started_up = uptime()

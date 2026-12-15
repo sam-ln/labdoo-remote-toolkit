@@ -42,8 +42,8 @@ def _mah(uah):
 
 
 def read_battery(path, assumed_load_watts=10.0):
-    r = lambda name: read_int(os.path.join(path, name))  # noqa: E731
-    s = lambda name: read_file(os.path.join(path, name))  # noqa: E731
+    r = lambda name: read_int(os.path.join(path, name))
+    s = lambda name: read_file(os.path.join(path, name))
 
     present = s("present")
     info = {

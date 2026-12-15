@@ -86,10 +86,10 @@ def set_value(path, key, value):
     with open(path, encoding="utf-8") as f:
         text = f.read()
     pattern = r"^\s*%s\s*=.*$" % re.escape(key)
-    if re.search(pattern, text, re.M):
-        text = re.sub(pattern, lambda m: f"{key} = {value}", text, count=1, flags=re.M)
-    elif re.search(r"^\[server\]\s*$", text, re.M):
-        text = re.sub(r"^\[server\]\s*$", lambda m: f"[server]\n{key} = {value}", text, count=1, flags=re.M)
+    if re.search(pattern, text, re.MULTILINE):
+        text = re.sub(pattern, lambda m: f"{key} = {value}", text, count=1, flags=re.MULTILINE)
+    elif re.search(r"^\[server\]\s*$", text, re.MULTILINE):
+        text = re.sub(r"^\[server\]\s*$", lambda m: f"[server]\n{key} = {value}", text, count=1, flags=re.MULTILINE)
     else:
         text = f"[server]\n{key} = {value}\n" + text
     with open(path, "w", encoding="utf-8") as f:

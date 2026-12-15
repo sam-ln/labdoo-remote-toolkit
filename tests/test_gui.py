@@ -9,11 +9,11 @@ import pytest
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 QtWidgets = pytest.importorskip("PySide6.QtWidgets")
 
-from labdoo_rtk.server import gui  # noqa: E402
-from labdoo_rtk.server.db import Database  # noqa: E402
+from fakes import LaptopJobs, connect
+from sample_report import SAMPLE
 
-from fakes import LaptopJobs, connect  # noqa: E402
-from sample_report import SAMPLE  # noqa: E402
+from labdoo_rtk.server import gui
+from labdoo_rtk.server.db import Database
 
 
 class FakeBackend(LaptopJobs):

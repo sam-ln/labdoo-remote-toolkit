@@ -208,7 +208,7 @@ ERROR_LOG_WARN = 10  # errors in the drive's own error log (SATA)
 CRC_WARN = 50  # transfer errors: connector or cable
 SLOW_MB_S = 20  # average write speed while wiping; eMMC: SLOW_MB_S_EMMC
 SLOW_MB_S_EMMC = 5
-WEAR_ATTRIBUTE = re.compile(r"Wear_Leveling|Life_Left|Wearout|Lifetime_Remain|Remaining_Lifetime", re.I)
+WEAR_ATTRIBUTE = re.compile(r"Wear_Leveling|Life_Left|Wearout|Lifetime_Remain|Remaining_Lifetime", re.IGNORECASE)
 
 
 def _num(x):

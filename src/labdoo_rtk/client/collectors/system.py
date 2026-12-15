@@ -125,10 +125,10 @@ def cpu_info():
     vendor = None
     if IS_LINUX:
         txt = read_file("/proc/cpuinfo", "")
-        m = re.search(r"^model name\s*:\s*(.+)$", txt, re.M)
+        m = re.search(r"^model name\s*:\s*(.+)$", txt, re.MULTILINE)
         if m:
             model = m.group(1).strip()
-        m = re.search(r"^vendor_id\s*:\s*(.+)$", txt, re.M)
+        m = re.search(r"^vendor_id\s*:\s*(.+)$", txt, re.MULTILINE)
         if m:
             vendor = m.group(1).strip()
     if not model:
@@ -178,7 +178,7 @@ def _is_64bit_cpu():
     if not IS_LINUX:
         return platform.machine().endswith("64")
     txt = read_file("/proc/cpuinfo", "")
-    m = re.search(r"^flags\s*:\s*(.+)$", txt, re.M)
+    m = re.search(r"^flags\s*:\s*(.+)$", txt, re.MULTILINE)
     return bool(m and " lm " in f" {m.group(1)} ")
 
 
@@ -194,7 +194,7 @@ def memory_info():
             for block in out.split("\n\n"):
                 if "Memory Device" not in block:
                     continue
-                m = re.search(r"^\s*Size:\s*(\d+)\s*(MB|GB|kB)", block, re.M)
+                m = re.search(r"^\s*Size:\s*(\d+)\s*(MB|GB|kB)", block, re.MULTILINE)
                 if not m:
                     continue
                 size = int(m.group(1))
@@ -202,9 +202,9 @@ def memory_info():
                     size *= 1024
                 elif m.group(2) == "kB":
                     size //= 1024
-                typ = re.search(r"^\s*Type:\s*(.+)$", block, re.M)
-                speed = re.search(r"^\s*Speed:\s*(.+)$", block, re.M)
-                loc = re.search(r"^\s*Locator:\s*(.+)$", block, re.M)
+                typ = re.search(r"^\s*Type:\s*(.+)$", block, re.MULTILINE)
+                speed = re.search(r"^\s*Speed:\s*(.+)$", block, re.MULTILINE)
+                loc = re.search(r"^\s*Locator:\s*(.+)$", block, re.MULTILINE)
                 modules.append(
                     {
                         "size_mb": size,
@@ -301,7 +301,7 @@ def os_info():
     if IS_LINUX:
         info["distro"] = (read_file("/etc/antix-version") or "").strip() or None
         rel = read_file("/etc/os-release", "")
-        m = re.search(r'^PRETTY_NAME="?([^"\n]+)', rel, re.M)
+        m = re.search(r'^PRETTY_NAME="?([^"\n]+)', rel, re.MULTILINE)
         if m:
             info["os_release"] = m.group(1)
     return info

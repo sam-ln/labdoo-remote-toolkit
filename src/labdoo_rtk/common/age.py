@@ -60,7 +60,7 @@ def cpu_launch_year(model):
     hit = re.search(r"\bUltra [3579] (\d)\d{2}", m)
     if hit:
         return {1: 2023, 2: 2024}.get(int(hit.group(1)))
-    hit = re.search(r"\bCore\s+M-?5Y\d", m, re.I)
+    hit = re.search(r"\bCore\s+M-?5Y\d", m, re.IGNORECASE)
     if hit:
         return 2014
     hit = re.search(r"\bCore\s+m[357]-(\d{1,2})Y\d", m)

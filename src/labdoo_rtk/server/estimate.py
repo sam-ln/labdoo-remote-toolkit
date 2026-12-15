@@ -335,14 +335,14 @@ def _windows_wifi(iface):
         or ""
     )
     for block in re.split(r"\n\s*\n", text):
-        m = re.search(r"^\s*Name\s*:\s*(.+)$", block, re.M)
+        m = re.search(r"^\s*Name\s*:\s*(.+)$", block, re.MULTILINE)
         if not m or m.group(1).strip() != iface:
             continue
         out = {}
-        ch = re.search(r"^\s*Channel\s*:\s*(\d+)", block, re.M)
+        ch = re.search(r"^\s*Channel\s*:\s*(\d+)", block, re.MULTILINE)
         if ch:
             out["band"] = _band(channel=int(ch.group(1)))
-        rate = re.search(r"^\s*Receive rate \(Mbps\)\s*:\s*([\d.]+)", block, re.M)
+        rate = re.search(r"^\s*Receive rate \(Mbps\)\s*:\s*([\d.]+)", block, re.MULTILINE)
         if rate:
             out["bitrate_mbit"] = float(rate.group(1))
         return out

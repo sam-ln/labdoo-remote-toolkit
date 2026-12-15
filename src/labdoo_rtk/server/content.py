@@ -558,7 +558,7 @@ class Store:
         if not entry:
             return [], []
         parsed = layout.parse_list(entry["text"])
-        sizes = lambda d: {lang: {n: v["size"] for n, v in files.items()} for lang, files in d.items()}  # noqa: E731
+        sizes = lambda d: {lang: {n: v["size"] for n, v in files.items()} for lang, files in d.items()}
         langs, missing = layout.resolve_list(parsed, sizes(cat.get("wikis", {})), sizes(cat.get("kiwix", {})))
         files = [(f"{layout.LISTS_DIR}/{entry['file']}", entry["size"], entry["mtime"])]
         seen = set()
@@ -1162,7 +1162,7 @@ class Jobs:
                 job.fn(job)
             except Cancelled:
                 job.error = _("Stopped")
-            except Exception as exc:  # noqa: BLE001 - shown to the user
+            except Exception as exc:  # shown to the user
                 log.exception("%s failed", job.title)
                 job.error = str(exc)
             with self.lock:

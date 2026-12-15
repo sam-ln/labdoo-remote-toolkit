@@ -7,11 +7,11 @@ import struct
 import subprocess
 import sys
 
+from sample_report import SAMPLE
+
 from labdoo_rtk import __version__
 from labdoo_rtk.server import firefox
 from labdoo_rtk.server.db import Database
-
-from sample_report import SAMPLE
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
@@ -222,7 +222,7 @@ def test_photo_server_page_and_upload(monkeypatch):
 
     monkeypatch.setattr(firefox, "PHOTO_PART_CHARS", 1000)  # several parts
     out = io.BytesIO()
-    factory = lambda on_photo, on_idle: photo.PhotoServer(on_photo, on_idle, port=0, addresses=["127.0.0.1"])  # noqa: E731
+    factory = lambda on_photo, on_idle: photo.PhotoServer(on_photo, on_idle, port=0, addresses=["127.0.0.1"])
     host = firefox.Host(out, "missing.sqlite3", photo_server=factory)
     target = {"model": "Lenovo ThinkPad <X1>", "serial": "PF0ABCDE"}
     r = host.handle({"cmd": "photo_start", "target": target, "lang": "en", "re": 7})

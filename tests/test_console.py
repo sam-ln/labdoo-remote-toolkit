@@ -18,7 +18,7 @@ DRIVES = {
 
 def test_parse_shred():
     names = {"sda", "nvme0n1"}
-    o, err = console.parse_shred("sda /dev/nvme0n1 zeros 1 stay-on".split(), names)
+    o, err = console.parse_shred(["sda", "/dev/nvme0n1", "zeros", "1", "stay-on"], names)
     assert not err and o == {"disks": ["sda", "nvme0n1"], "pattern": "zeros", "passes": 1, "shutdown": False}
     o, err = console.parse_shred(["all", "shutdown", "ssd-erase"], names)
     assert o == {"disks": "all", "shutdown": True, "secure_erase": True}

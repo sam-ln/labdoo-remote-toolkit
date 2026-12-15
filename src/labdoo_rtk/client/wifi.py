@@ -100,7 +100,7 @@ def rfkill_unblock():
 def _wifi_pci_devices():
     rc, out, _ = run(["lspci", "-nn"])
     return [
-        ln.split(": ", 1)[-1] for ln in out.splitlines() if re.search(r"network controller|wireless|802\.11", ln, re.I)
+        ln.split(": ", 1)[-1] for ln in out.splitlines() if re.search(r"network controller|wireless|802\.11", ln, re.IGNORECASE)
     ]
 
 
@@ -135,7 +135,7 @@ def try_load_driver():
         msg = (out + err).strip()
     if rc != 0:
         log.warning("modprobe wl failed: %s", msg or f"exit code {rc}")
-        if re.search(r"key was rejected|required key not available|operation not permitted", msg, re.I):
+        if re.search(r"key was rejected|required key not available|operation not permitted", msg, re.IGNORECASE):
             log.warning("Secure Boot blocks the wl driver. Disable Secure Boot in the BIOS/UEFI setup.")
         elif "not found" in msg.lower():
             log.warning("this image has no wl driver for kernel %s", os.uname().release)
@@ -158,7 +158,7 @@ def _log_missing_hardware():
         fw = [
             ln
             for ln in out.splitlines()
-            if re.search(r"firmware|iwlwifi|ath\d|brcm|rtl8|b43|\bwl\b|secure ?boot", ln, re.I)
+            if re.search(r"firmware|iwlwifi|ath\d|brcm|rtl8|b43|\bwl\b|secure ?boot", ln, re.IGNORECASE)
         ]
         for ln in fw[-8:]:
             log.warning("  dmesg: %s", ln.strip())

@@ -948,7 +948,8 @@ def test_real_server_and_client(tmp_path, monkeypatch):
     import threading
     import time
 
-    from labdoo_rtk.client import config, main as cmain
+    from labdoo_rtk.client import config
+    from labdoo_rtk.client import main as cmain
     from labdoo_rtk.server.backend import Backend
 
     gates = {k: threading.Event() for k in ("tests", "wipe", "install")}

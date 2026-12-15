@@ -55,9 +55,9 @@ def _table(entry):
         width = re.search(r'width\s*=\s*"?(\d+)', tag)
         return f'<img src="logo.png" width="{width.group(1) if width else 70}">'
 
-    t = re.sub(r"<img\b[^>]*>", img, t, flags=re.I)
+    t = re.sub(r"<img\b[^>]*>", img, t, flags=re.IGNORECASE)
     # Qt's HTML reads widths from attributes, not from style="width: ..px"
-    t = re.sub(r'<(td|table)\b([^>]*?)style="\s*width:\s*(\d+)px;?\s*"', r'<\1\2width="\3"', t, flags=re.I)
+    t = re.sub(r'<(td|table)\b([^>]*?)style="\s*width:\s*(\d+)px;?\s*"', r'<\1\2width="\3"', t, flags=re.IGNORECASE)
     return t
 
 

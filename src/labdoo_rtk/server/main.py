@@ -9,10 +9,9 @@ import time
 
 from .. import __version__
 from . import config, i18n
-from .i18n import _
 from .backend import Backend
 from .db import Database
-
+from .i18n import _
 
 LABDOO_ORANGE = "#f14e00"
 

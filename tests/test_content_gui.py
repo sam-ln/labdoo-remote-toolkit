@@ -9,12 +9,12 @@ import pytest
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 QtWidgets = pytest.importorskip("PySide6.QtWidgets")
 
-from labdoo_rtk.server import content, contentgui, gui  # noqa: E402
-from labdoo_rtk.server.db import Database  # noqa: E402
+from content_fixture import IMAGE, FakeFtp, make_root
+from fakes import LaptopJobs, connect
+from sample_report import SAMPLE
 
-from content_fixture import IMAGE, FakeFtp, make_root  # noqa: E402
-from fakes import LaptopJobs, connect  # noqa: E402
-from sample_report import SAMPLE  # noqa: E402
+from labdoo_rtk.server import content, contentgui, gui
+from labdoo_rtk.server.db import Database
 
 PROBE = {
     "link": {"kind": "wifi", "band": "5"},
@@ -472,8 +472,9 @@ def test_wifi_detected_by_adapter_type(monkeypatch):
         "Hardware Port: Wi-Fi\nDevice: en1\nEthernet Address: bb\n"
     )
     assert estimate.mac_hardware_ports(text) == {"en0": "other", "en1": "wifi"}
-    import psutil
     from types import SimpleNamespace
+
+    import psutil
 
     monkeypatch.setattr(psutil, "net_if_addrs", lambda: {"wlan0": [SimpleNamespace(address="127.0.0.1")]})
     monkeypatch.setattr(psutil, "net_if_stats", lambda: {"wlan0": SimpleNamespace(speed=300)})

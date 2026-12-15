@@ -125,7 +125,7 @@ def test_ventoy_stick_is_boot_disk(monkeypatch):
             ],
         },
     ]
-    monkeypatch.setattr(storage, "_mount_sources", lambda: {})
+    monkeypatch.setattr(storage, "_mount_sources", dict)
     assert storage.boot_disks(devices) == {"sdb"}
 
 

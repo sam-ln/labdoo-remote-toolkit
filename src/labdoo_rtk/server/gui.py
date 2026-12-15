@@ -14,20 +14,20 @@ import time
 from PySide6.QtCore import (
     QAbstractTableModel,
     QEvent,
-    QPoint,
-    QStringListModel,
-    QRect,
-    QRectF,
-    QSize,
     QItemSelection,
     QItemSelectionModel,
     QModelIndex,
     QObject,
+    QPoint,
+    QRect,
+    QRectF,
     QRegularExpression,
+    QSize,
     QSortFilterProxyModel,
+    QStringListModel,
+    Qt,
     QTimer,
     QUrl,
-    Qt,
     Signal,
 )
 from PySide6.QtGui import (
@@ -40,10 +40,10 @@ from PySide6.QtGui import (
     QGuiApplication,
     QIcon,
     QKeySequence,
-    QShortcut,
     QPainter,
     QPixmap,
     QRegularExpressionValidator,
+    QShortcut,
 )
 from PySide6.QtWidgets import (
     QAbstractItemView,
@@ -78,13 +78,12 @@ from PySide6.QtWidgets import (
     QSpinBox,
     QSplitter,
     QStyle,
-    QStyleOption,
-    QStyleOptionProgressBar,
     QStyledItemDelegate,
-    QTabWidget,
+    QStyleOption,
     QTableView,
     QTableWidget,
     QTableWidgetItem,
+    QTabWidget,
     QToolButton,
     QVBoxLayout,
     QWidget,
@@ -95,12 +94,11 @@ from ..common import fmt
 from ..common import jobs as J
 from ..common import version as versions
 from ..common.discovery import local_ipv4_addresses
-from . import clientconfig, contentgui, firefox, flash, labdoo, present, stick, transfer
-from . import content as content_store
+from . import clientconfig, contentgui, firefox, flash, i18n, labdoo, present, stick, transfer
 from . import config as server_config
+from . import content as content_store
 from . import labels as labelsheet
 from . import tasks as _tasks
-from . import i18n
 from .i18n import _
 
 log = logging.getLogger(__name__)
@@ -4002,8 +4000,8 @@ class MainWindow(QMainWindow):
         if not labels:
             QMessageBox.warning(self, _("Print labels"), _("labdoo.org returned no labels for these IDs."))
             return
-        from PySide6.QtGui import QPageLayout, QPageSize
         from PySide6.QtCore import QMarginsF
+        from PySide6.QtGui import QPageLayout, QPageSize
         from PySide6.QtPrintSupport import QPrintDialog, QPrinter
 
         printer = QPrinter(QPrinter.HighResolution)
@@ -4963,7 +4961,7 @@ class MainWindow(QMainWindow):
             self.marker_filter.addItem(marker_icon(m["color"], 12), m["name"], m["id"])
         self.marker_filter.addItem(_("Without marker"), DeviceProxy.NONE)
         i = self.marker_filter.findData(keep)
-        self.marker_filter.setCurrentIndex(i if i >= 0 else 0)
+        self.marker_filter.setCurrentIndex(max(i, 0))
         self.marker_filter.blockSignals(False)
         self.proxy.set_marker(self.marker_filter.currentData())
         self.detail.set_marker_defs(markers)

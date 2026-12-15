@@ -22,8 +22,8 @@ from ..common import discovery, fmt, protocol
 from ..common import jobs as J
 from ..common import version as versions
 from . import checks, config, control, install, shred, sound, wifi
-from .jobs import Busy, Jobs
 from .collectors import battery, storage, system
+from .jobs import Busy, Jobs
 from .util import IS_LINUX, clean_env, info_once
 
 log = logging.getLogger("labdoo_rtk.client")
@@ -988,8 +988,9 @@ NOT_CONFIGURED = (
 def _addresses():
     """{interface: [IPv4]} without loopback."""
     try:
-        import psutil
         import socket
+
+        import psutil
 
         return {
             name: [a.address for a in entries if a.family == socket.AF_INET]
@@ -1121,8 +1122,9 @@ def step(name):
 def wait_for_network(timeout):
     """Wait until some interface other than loopback has an IPv4 address,
     and log all addresses."""
-    import psutil
     import socket
+
+    import psutil
 
     deadline = time.monotonic() + timeout
     while True:

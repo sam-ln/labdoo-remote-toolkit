@@ -122,7 +122,7 @@ def boot_disks(devices=None):
             sources.add(os.path.realpath(src))
     # antiX writes the boot device name here
     txt = read_file("/live/config/initrd.out") or ""
-    for m in re.finditer(r"^BOOT_DEV\w*=['\"]?(/dev/[A-Za-z0-9]+)", txt, re.M):
+    for m in re.finditer(r"^BOOT_DEV\w*=['\"]?(/dev/[A-Za-z0-9]+)", txt, re.MULTILINE):
         sources.add(m.group(1))
     boot = set()
     for disk in devices:

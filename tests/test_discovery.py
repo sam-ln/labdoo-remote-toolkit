@@ -43,7 +43,7 @@ def test_only_reachable_adapters_advertised(monkeypatch):
 
     import psutil
 
-    e = lambda a, m="255.255.255.0": types.SimpleNamespace(family=socket.AF_INET, address=a, netmask=m)  # noqa: E731
+    e = lambda a, m="255.255.255.0": types.SimpleNamespace(family=socket.AF_INET, address=a, netmask=m)
     up = types.SimpleNamespace(isup=True)
     addrs = {
         "Ethernet": [e("169.254.14.52", "255.255.0.0")],  # unplugged, no DHCP
@@ -64,7 +64,8 @@ def test_only_reachable_adapters_advertised(monkeypatch):
 
 
 def test_client_tries_next_address(tmp_path, monkeypatch):
-    from labdoo_rtk.client import config, main as cmain
+    from labdoo_rtk.client import config
+    from labdoo_rtk.client import main as cmain
     from labdoo_rtk.server.backend import Backend
     from labdoo_rtk.server.db import Database
 
@@ -101,7 +102,8 @@ def test_client_tries_next_address(tmp_path, monkeypatch):
 def test_rejected_by_discovered_server_falls_back_to_configured(tmp_path, monkeypatch):
     """Another server in the network (different token) answers first; the
     laptop goes on to the configured address and registers there."""
-    from labdoo_rtk.client import config, main as cmain
+    from labdoo_rtk.client import config
+    from labdoo_rtk.client import main as cmain
     from labdoo_rtk.server.backend import Backend
     from labdoo_rtk.server.db import Database
 

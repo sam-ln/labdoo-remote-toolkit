@@ -176,7 +176,7 @@ class DirSource:
 
 
 def mem_available():
-    m = re.search(r"^MemAvailable:\s+(\d+) kB", read_file("/proc/meminfo", "") or "", re.M)
+    m = re.search(r"^MemAvailable:\s+(\d+) kB", read_file("/proc/meminfo", "") or "", re.MULTILINE)
     return int(m.group(1)) * 1024 if m else None
 
 
@@ -852,8 +852,8 @@ class Installer:
                 text = f.read()
             dev = clonezilla.partition_device(disk, clonezilla.part_number(m.group(1), img_disk))
             cmd = ["mkswap"]
-            u = re.search(r'^UUID="?([0-9A-Fa-f-]+)', text, re.M)
-            lab = re.search(r'^LABEL="?([^"\n]*)', text, re.M)
+            u = re.search(r'^UUID="?([0-9A-Fa-f-]+)', text, re.MULTILINE)
+            lab = re.search(r'^LABEL="?([^"\n]*)', text, re.MULTILINE)
             if u:
                 cmd += ["-U", u.group(1)]
             if lab and lab.group(1):
@@ -948,7 +948,7 @@ class Installer:
         resume = cur if cur and cur.get("part") == p["part"] and cur.get("stream") else None
         fd = os.open(dev, os.O_RDWR)
         try:
-            write = lambda off, data: os.pwrite(fd, data, off)  # noqa: E731
+            write = lambda off, data: os.pwrite(fd, data, off)
             raw = p["fs"] == "dd"
             if resume:
                 if raw:
@@ -1137,7 +1137,7 @@ class Installer:
 
     def _os_name(self, root):
         rel = read_file(os.path.join(root, "etc", "os-release"), "") or ""
-        m = re.search(r'^PRETTY_NAME="?([^"\n]+)', rel, re.M)
+        m = re.search(r'^PRETTY_NAME="?([^"\n]+)', rel, re.MULTILINE)
         name = m.group(1).strip() if m else None
         image = (self.plan.get("image") or {}).get("name") or self.state.get("image_name") or ""
         desktop = next((d for d in ("MATE", "XFCE", "Cinnamon", "KDE", "LXQt") if d.upper() in image.upper()), None)

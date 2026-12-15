@@ -8,13 +8,12 @@ import urllib.error
 import urllib.request
 
 import pytest
+from content_fixture import IMAGE, FakeFtp, make_root, partclone_image, partition, pigz_like
 
 from labdoo_rtk.client import install
 from labdoo_rtk.common import clonezilla
 from labdoo_rtk.common import content as layout
 from labdoo_rtk.server import backend, content, estimate, present
-
-from content_fixture import IMAGE, FakeFtp, make_root, partclone_image, partition, pigz_like
 
 
 class Disk:
@@ -493,9 +492,9 @@ def test_present_install_texts():
 def test_extension_gets_the_installed_system():
     import copy
 
-    from labdoo_rtk.server import firefox
-
     from sample_report import SAMPLE
+
+    from labdoo_rtk.server import firefox
 
     dev = {
         "serial": "S",

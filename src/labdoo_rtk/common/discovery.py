@@ -246,17 +246,17 @@ def _listen_beacon(timeout, found):
         s.bind(("", BEACON_PORT))
     except OSError as exc:
         log.debug("cannot bind beacon port: %s", exc)
-        return None
+        return
     try:
         while True:
             remaining = deadline - time.monotonic()
             if remaining <= 0:
-                return None
+                return
             s.settimeout(remaining)
             try:
                 data, (ip, _) = s.recvfrom(1024)
             except socket.timeout:
-                return None
+                return
             try:
                 msg = json.loads(data.decode())
                 if msg.get("magic") == BEACON_MAGIC:
@@ -272,7 +272,7 @@ def _browse_mdns(timeout, found):
     try:
         from zeroconf import ServiceBrowser, Zeroconf
     except ImportError:
-        return None
+        return
     event = threading.Event()
 
     class Listener:
@@ -295,7 +295,7 @@ def _browse_mdns(timeout, found):
         event.wait(timeout)
     except Exception as exc:
         log.debug("mDNS browse failed: %s", exc)
-        return None
+        return
     finally:
         if zc is not None:
             try:

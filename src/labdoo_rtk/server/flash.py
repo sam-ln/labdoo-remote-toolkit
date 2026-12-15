@@ -309,7 +309,7 @@ def release_tags(version=__version__):
 def iso_asset(release, version=__version__):
     """The Labtix ISO among a release's assets, named like the build
     output: Labtix_<labtix version>_labdoo-rtk-<version>.iso"""
-    pat = re.compile(r"^Labtix_.+_labdoo-rtk-" + re.escape(version) + r"\.iso$", re.I)
+    pat = re.compile(r"^Labtix_.+_labdoo-rtk-" + re.escape(version) + r"\.iso$", re.IGNORECASE)
     for a in release.get("assets") or []:
         if pat.match(a.get("name", "")):
             return a
@@ -479,7 +479,7 @@ def _chown(path, uid, gid):
 
 
 def _iso_pattern(version):
-    return re.compile(r"^Labtix_.+_labdoo-rtk-" + re.escape(version) + r"\.iso$", re.I)
+    return re.compile(r"^Labtix_.+_labdoo-rtk-" + re.escape(version) + r"\.iso$", re.IGNORECASE)
 
 
 def _cache_dirs():
@@ -526,11 +526,9 @@ def _prune(keep):
         base = (
             name[: -len(".sha256")]
             if name.endswith(".sha256")
-            else name[: -len(".part")]
-            if name.endswith(".part")
-            else name
+            else name.removesuffix(".part")
         )
-        if re.match(r"^Labtix_.+_labdoo-rtk-.+\.iso$", base, re.I) and base != os.path.basename(keep):
+        if re.match(r"^Labtix_.+_labdoo-rtk-.+\.iso$", base, re.IGNORECASE) and base != os.path.basename(keep):
             _remove(path)
 
 

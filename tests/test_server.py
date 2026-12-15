@@ -1,11 +1,11 @@
 import copy
 import json
 
+from sample_report import SAMPLE
+
 from labdoo_rtk.common import protocol
 from labdoo_rtk.server import present
 from labdoo_rtk.server.db import Database
-
-from sample_report import SAMPLE
 
 
 def test_protocol_roundtrip():
@@ -40,7 +40,7 @@ def test_present_info_and_tests():
     assert device["Manufacturing year"]["value"] == "2017"
     assert "Details" not in device and "IP address" not in device and device["Date added"]["value"]
     dev["ip"] = "10.0.0.5"
-    status = lambda online: {  # noqa: E731
+    status = lambda online: {
         k: v for k, v, *_b in {r["label"]: r for r in present.info_sections(dev, online)[0][1]}["Status"]["children"]
     }
     assert status(True)["IP address"] == "10.0.0.5"

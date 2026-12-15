@@ -610,7 +610,7 @@ class InstallDialog(QDialog):
         def run():
             try:
                 link = estimate.server_link(ip)
-            except Exception:  # noqa: BLE001 - only for the estimate
+            except Exception:  # only for the estimate
                 log.debug("server link", exc_info=True)
                 link = {}
             self.async_.done.emit(("link", ip), link)

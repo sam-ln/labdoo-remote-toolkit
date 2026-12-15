@@ -103,7 +103,7 @@ LOGO_URL = BASE + "/profiles/labdoo/files/pictures/labdoo-site-logo.png"
 
 
 def _text(fragment):
-    t = re.sub(r"<br\s*/?>", "\n", fragment, flags=re.I)
+    t = re.sub(r"<br\s*/?>", "\n", fragment, flags=re.IGNORECASE)
     t = html.unescape(re.sub(r"<[^>]+>", "", t))
     return "\n".join(line.strip() for line in t.splitlines() if line.strip())
 
@@ -113,22 +113,22 @@ def parse_labels(page):
     around them: [{"id", "tags": [caption, ...], "battery": [lines],
     "note", "html": the table as on the page}] in page order."""
     out = []
-    for table in re.findall(r"<table\b.*?</table>", page or "", flags=re.S | re.I):
+    for table in re.findall(r"<table\b.*?</table>", page or "", flags=re.DOTALL | re.IGNORECASE):
         ids = re.findall(r"ID:\s*(\d{%d})" % ID_DIGITS, table)
         if not ids:
             continue
         tags = []
-        for cell in re.findall(r"<td\b[^>]*>(.*?)</td>", table, flags=re.S | re.I):
+        for cell in re.findall(r"<td\b[^>]*>(.*?)</td>", table, flags=re.DOTALL | re.IGNORECASE):
             text = _text(cell)
-            m = re.match(r"(.+?)\s*\nID:\s*\d+", text, flags=re.S)
+            m = re.match(r"(.+?)\s*\nID:\s*\d+", text, flags=re.DOTALL)
             if m:
                 tags.append(" ".join(m.group(1).split()))
         battery = []
-        m = re.search(r"Battery<br>\s*watt-hours:(.*?)</strong>", table, flags=re.S | re.I)
+        m = re.search(r"Battery<br>\s*watt-hours:(.*?)</strong>", table, flags=re.DOTALL | re.IGNORECASE)
         if m:
             battery = _text(m.group(1)).splitlines()
         note = ""
-        m = re.search(r"color:\s*red[^>]*>(.*?)</strong>", table, flags=re.S | re.I)
+        m = re.search(r"color:\s*red[^>]*>(.*?)</strong>", table, flags=re.DOTALL | re.IGNORECASE)
         if m:
             note = " ".join(_text(m.group(1)).split())
         out.append({"id": ids[0], "tags": tags, "battery": battery, "note": note, "html": table})
@@ -252,7 +252,7 @@ def parse_dashboard(text, allow_empty=False):
             ("model", r" model:(.*?) createddate:"),
             ("created", r"createddate:(\S*)"),
         ):
-            f = re.search(pat, row, re.S)
+            f = re.search(pat, row, re.DOTALL)
             e[key] = html.unescape(f.group(1).strip()) if f else ""
         entries.append(e)
     if not entries and not allow_empty:
@@ -303,7 +303,7 @@ def cached_index():
 
 
 def _field(page, name):
-    m = re.search(rf'field-name-field-{name}\b.*?<div class="field-item[^"]*">(.*?)</div>', page, re.S)
+    m = re.search(rf'field-name-field-{name}\b.*?<div class="field-item[^"]*">(.*?)</div>', page, re.DOTALL)
     return html.unescape(re.sub(r"<[^>]+>", "", m.group(1))).strip() if m else ""
 
 

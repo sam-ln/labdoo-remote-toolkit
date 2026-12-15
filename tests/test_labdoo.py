@@ -2,11 +2,10 @@ import copy
 import os
 
 import pytest
+from sample_report import SAMPLE
 
 from labdoo_rtk.server import firefox, labdoo, present
 from labdoo_rtk.server.db import Database
-
-from sample_report import SAMPLE
 
 ROW = (
     '["<!--{id} (comment)--><a href=/content/{id}>{id}</a>","{st}","Hub","","Germany","{sn}","no","{model}",'

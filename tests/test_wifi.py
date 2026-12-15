@@ -79,7 +79,7 @@ def test_connects_through_connman(monkeypatch, tmp_path):
     assert ["connmanctl", "connect", "wifi_0011223344aa_4c6162646f6f20574c414e_managed_psk"] in calls
     assert not any("wpa_supplicant" in " ".join(c) for c in calls)
     conf = (tmp_path / "labdoo-rtk.config").read_text()
-    assert "SSID=" + "Labdoo WLAN".encode().hex() in conf and "Passphrase=secret123" in conf
+    assert "SSID=" + b"Labdoo WLAN".hex() in conf and "Passphrase=secret123" in conf
 
 
 def test_wrong_password_is_reported(monkeypatch, tmp_path, caplog):
@@ -170,7 +170,7 @@ def test_secure_boot_hint(monkeypatch, tmp_path, caplog):
         return 0, "", ""
 
     monkeypatch.setattr(wifi, "run", fake_run)
-    monkeypatch.setattr(wifi, "wireless_interfaces", lambda: [])
+    monkeypatch.setattr(wifi, "wireless_interfaces", list)
     with caplog.at_level(logging.INFO):
         assert wifi.ensure_connected(Cfg) is None
     assert "Secure Boot blocks the wl driver" in caplog.text
