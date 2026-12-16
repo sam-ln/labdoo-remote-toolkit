@@ -9,7 +9,7 @@ const log = `09:58:09 INFO    Wi-Fi connected: 'Labdoo-Hub' on wlan0, IP address
 09:58:10 INFO    discovered server at 192.168.0.35:47810 (mdns)
 09:58:10 INFO
 09:58:10 INFO    ========== Connect to server ==========
-09:58:10 INFO    connecting to ws://192.168.0.35:47810/ws (attempt 1)
+09:58:10 INFO    connecting to wss://192.168.0.35:47810/ws (attempt 1)
 09:58:10 INFO    registered with server as PF0KX3LM
 09:58:10 INFO
 09:58:10 INFO    ========== Hardware checks ==========

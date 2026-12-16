@@ -46,6 +46,8 @@ class ServerConfig:
     content_dir: str = ""  # educational content; "" = default_content_dir()
     content_port: int = 0  # web server for the installation; 0 = port + 2
     fragment_mb: int = 1024  # fragment size when installing over the network
+    authenticate: bool = True  # laptops need the token; off: any device on the network may connect
+    cert: object = None  # tls.ServerCert, set at start
 
 
 def default_content_dir(cfg_path=None):
@@ -134,6 +136,7 @@ def load(path=None):
                 "content_dir": "",
                 "content_port": "0",
                 "fragment_mb": "1024",
+                "authenticate": "yes",
             }
         }
     )
@@ -163,6 +166,7 @@ def load(path=None):
         content_dir=os.path.expanduser((s.get("content_dir") or "").strip()) or default_content_dir(path),
         content_port=_int(s.get("content_port"), 0) or s.getint("port") + 2,
         fragment_mb=max(64, _int(s.get("fragment_mb"), 1024)),
+        authenticate=_bool(s.get("authenticate"), True),
     )
 
 

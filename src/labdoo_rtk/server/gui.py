@@ -2563,6 +2563,13 @@ class UsbDialog(QDialog):
         pw_row.addWidget(self.psk, 1)
         pw_row.addWidget(show)
         form.addRow(_("Wi-Fi password:"), pw_row)
+        self.pin = QCheckBox(_("Only allow connections to this server (recommended in shared networks)"))
+        self.pin.setToolTip(
+            _("The laptops check the server's certificate before they send anything. "
+              "Off: they also connect to another server that answers on the network.")
+        )
+        self.pin.setChecked(defaults.get("pin", "yes") != "no")
+        form.addRow("", self.pin)
         l2.addLayout(form)
         l2.addWidget(QLabel(_("Sticks found:")))
         self.list = QListWidget()
@@ -2679,6 +2686,7 @@ class UsbDialog(QDialog):
             "host": self.host.currentText(),
             "port": self.port.value(),
             "stress": self.stress.value(),
+            "pin": self.pin.isChecked(),
             "advanced": self.adv_toggle.isChecked(),
             "extra_isos": list(self.extra_isos),
             "target": t.path if t else None,
@@ -2695,6 +2703,8 @@ class UsbDialog(QDialog):
         for key, widget in (("port", self.port), ("stress", self.stress)):
             if isinstance(st.get(key), int):
                 widget.setValue(st[key])
+        if isinstance(st.get("pin"), bool):
+            self.pin.setChecked(st["pin"])
         self.adv_toggle.setChecked(bool(st.get("advanced")))
         self.extra_isos = [p for p in st.get("extra_isos") or [] if isinstance(p, str) and os.path.exists(p)]
         # the disk list and the stick list are filled later
@@ -2762,10 +2772,13 @@ class UsbDialog(QDialog):
             return None
         server_config.save_client_defaults(
             self.cfg,
-            {"ssid": ssid, "psk": psk, "host": self.host.currentText().strip(), "stress_seconds": self.stress.value()},
+            {"ssid": ssid, "psk": psk, "host": self.host.currentText().strip(), "stress_seconds": self.stress.value(),
+             "pin": "yes" if self.pin.isChecked() else "no"},
         )
+        cert = getattr(self.cfg, "cert", None)
         return clientconfig.render(
-            self.host.currentText().strip(), self.port.value(), self.cfg.token, ssid, psk, self.stress.value()
+            self.host.currentText().strip(), self.port.value(), self.cfg.token, ssid, psk, self.stress.value(),
+            fingerprint=cert.fingerprint if cert is not None and self.pin.isChecked() else "",
         )
 
     def _update_buttons(self):
@@ -3675,6 +3688,14 @@ class MainWindow(QMainWindow):
         self.act_start_tasks.setChecked(bool(getattr(self.cfg, "start_tasks", True)))
         self.act_start_tasks.toggled.connect(self.set_start_tasks)
         st.addAction(self.act_start_tasks)
+        self.act_authenticate = QAction(_("Authenticate connecting devices (recommended in shared networks)"), self,
+                                        checkable=True)
+        self.act_authenticate.setToolTip(
+            _("Laptops need the token from the stick configuration. Off: any device on the network can connect as a laptop.")
+        )
+        self.act_authenticate.setChecked(bool(getattr(self.cfg, "authenticate", True)))
+        self.act_authenticate.toggled.connect(self.set_authenticate)
+        st.addAction(self.act_authenticate)
         self.act_confirm_delete = QAction(_("Ask before deleting records"), self, checkable=True)
         self.act_confirm_delete.setChecked(bool(getattr(self.cfg, "confirm_delete", True)))
         self.act_confirm_delete.toggled.connect(self.set_confirm_delete)
@@ -3798,6 +3819,13 @@ class MainWindow(QMainWindow):
                 self.tasks.pump(s)
         if self.current:
             self.show_tasks(self.current)
+
+    def set_authenticate(self, on):
+        try:
+            server_config.set_value(self.cfg.path, "authenticate", "yes" if on else "no")
+        except OSError as exc:
+            log.warning("could not store authenticate: %s", exc)
+        self.cfg.authenticate = on
 
     def set_auto_test(self, on):
         try:

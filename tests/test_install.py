@@ -1,6 +1,7 @@
 """Network installer: partclone restore with resume, content layout,
 content store with a fake FTP server, the content web server, estimate."""
 
+import http.client
 import os
 import threading
 import time
@@ -10,7 +11,7 @@ import urllib.request
 import pytest
 
 from labdoo_rtk.client import install
-from labdoo_rtk.common import clonezilla
+from labdoo_rtk.common import clonezilla, tls
 from labdoo_rtk.common import content as layout
 from labdoo_rtk.server import backend, content, estimate, present
 
@@ -312,10 +313,19 @@ def test_relocate_and_write_to_drive(store, tmp_path, monkeypatch):
 # ---------------------------------------------------------------- content web server and sources
 
 
+CERT = None
+AUTH = {"on": True}
+
+
 @pytest.fixture
 def served(tmp_path):
+    global CERT
+    from labdoo_rtk.server.tls import ServerCert
+
+    CERT = CERT or ServerCert.ephemeral()
+    AUTH["on"] = True
     data = make_root(str(tmp_path / "root"))
-    srv = content.ContentServer(lambda: str(tmp_path / "root"), "tok", "127.0.0.1", 0)
+    srv = content.ContentServer(lambda: str(tmp_path / "root"), "tok", "127.0.0.1", 0, CERT.context, lambda: AUTH["on"])
     assert srv.start()
     port = srv.httpd.server_address[1]
     yield data, port
@@ -323,10 +333,11 @@ def served(tmp_path):
 
 
 def get(port, path, token="tok", rng=None):
-    req = urllib.request.Request(f"http://127.0.0.1:{port}/{path}", headers={content.TOKEN_HEADER: token})
+    req = urllib.request.Request(f"https://127.0.0.1:{port}/{path}", headers={content.TOKEN_HEADER: token})
     if rng:
         req.add_header("Range", rng)
-    opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+    opener = urllib.request.build_opener(urllib.request.ProxyHandler({}),
+                                         urllib.request.HTTPSHandler(context=tls.client_context(CERT.fingerprint)))
     with opener.open(req, timeout=5) as r:
         return r.status, r.read()
 
@@ -347,7 +358,7 @@ def test_sources_and_fragments_restore_a_partition(served, tmp_path):
     data, port = served
     stop = threading.Event()
     blocks, used = data["parts"]["sda2"]
-    for source in (install.HttpSource(f"http://127.0.0.1:{port}/", "tok", stop), install.DirSource(str(tmp_path / "root"), stop)):
+    for source in (install.HttpSource(f"https://127.0.0.1:{port}/", "tok", stop, CERT.fingerprint), install.DirSource(str(tmp_path / "root"), stop)):
         disk = Disk(len(blocks))
         pc = clonezilla.Partclone(disk.write)
         st = clonezilla.Stream(pc)
@@ -366,9 +377,34 @@ def test_sources_and_fragments_restore_a_partition(served, tmp_path):
 
 def test_http_source_refuses_wrong_token(served):
     _data, port = served
-    src = install.HttpSource(f"http://127.0.0.1:{port}/", "bad", threading.Event())
+    src = install.HttpSource(f"https://127.0.0.1:{port}/", "bad", threading.Event())
     with pytest.raises(install.InstallError, match="403"):
         list(src.chunks("wiki-archive/content_list/EN_1.txt", 0, 10))
+
+
+def test_content_server_without_authentication(served):
+    data, port = served
+    rel = "wiki-archive/content_list/EN_1.txt"
+    AUTH["on"] = False
+    assert get(port, rel, token="") == (200, data["files"][rel])
+    AUTH["on"] = True
+    with pytest.raises(urllib.error.HTTPError):
+        get(port, rel, token="")
+
+
+def test_http_source_refuses_another_server(served):
+    _data, port = served
+    src = install.HttpSource(f"https://127.0.0.1:{port}/", "tok", threading.Event(), "ab" * 32)
+    with pytest.raises(install.InstallError, match="certificate"):
+        list(src.chunks("wiki-archive/content_list/EN_1.txt", 0, 10))
+
+
+def test_content_server_speaks_only_tls(served):
+    _data, port = served
+    req = urllib.request.Request(f"http://127.0.0.1:{port}/wiki-archive/content_list/EN_1.txt",
+                                 headers={content.TOKEN_HEADER: "tok"})
+    with pytest.raises((urllib.error.URLError, OSError, http.client.HTTPException)):
+        urllib.request.build_opener(urllib.request.ProxyHandler({})).open(req, timeout=5).read()
 
 
 def test_sources_notice_a_shorter_file(served, tmp_path):
@@ -377,7 +413,7 @@ def test_sources_notice_a_shorter_file(served, tmp_path):
     size = len(data["files"][rel])
     stop = threading.Event()
     with pytest.raises(install.InstallError, match="changed"):
-        list(install.HttpSource(f"http://127.0.0.1:{port}/", "tok", stop).chunks(rel, size + 5, size + 10))
+        list(install.HttpSource(f"https://127.0.0.1:{port}/", "tok", stop, CERT.fingerprint).chunks(rel, size + 5, size + 10))
     with pytest.raises(install.InstallError, match="shorter"):
         list(install.DirSource(str(tmp_path / "root"), stop).chunks(rel, 0, size + 10))
 

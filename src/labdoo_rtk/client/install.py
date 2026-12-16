@@ -53,7 +53,7 @@ import urllib.request
 import uuid
 import zlib
 
-from ..common import clonezilla, content, fmt
+from ..common import clonezilla, content, fmt, tls
 from .util import IS_LINUX, clean_env, read_file, which
 
 log = logging.getLogger(__name__)
@@ -81,11 +81,14 @@ class Stopped(Exception):
 class HttpSource:
     """Files from the server's content web server."""
 
-    def __init__(self, base, token, stop):
+    def __init__(self, base, token, stop, fingerprint=""):
+        """fingerprint: of the server certificate ("" accepts any)."""
         self.base = base.rstrip("/") + "/"
         self.token = token
         self.stop = stop
-        self.opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+        self.opener = urllib.request.build_opener(
+            urllib.request.ProxyHandler({}), urllib.request.HTTPSHandler(context=tls.client_context(fingerprint))
+        )
 
     def describe(self):
         return "server"
@@ -94,7 +97,12 @@ class HttpSource:
         req = urllib.request.Request(self.base + urllib.parse.quote(rel), headers={TOKEN_HEADER: self.token})
         if start is not None:
             req.add_header("Range", f"bytes={start}-{end - 1}")
-        return self.opener.open(req, timeout=30)
+        try:
+            return self.opener.open(req, timeout=30)
+        except urllib.error.URLError as exc:
+            if isinstance(getattr(exc, "reason", None), tls.WrongServer):
+                raise InstallError("the content server is not this stick's server (other certificate)") from None
+            raise
 
     def read(self, rel):
         with self._open(rel) as r:
