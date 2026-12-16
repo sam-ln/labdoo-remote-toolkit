@@ -19,14 +19,27 @@ import re
 
 # Intel Core i generation -> year the first mobile CPUs of it came out
 INTEL_CORE_YEARS = {
-    1: 2010, 2: 2011, 3: 2012, 4: 2013, 5: 2015, 6: 2015, 7: 2016, 8: 2017,
-    9: 2019, 10: 2019, 11: 2020, 12: 2022, 13: 2023, 14: 2023,
+    1: 2010,
+    2: 2011,
+    3: 2012,
+    4: 2013,
+    5: 2015,
+    6: 2015,
+    7: 2016,
+    8: 2017,
+    9: 2019,
+    10: 2019,
+    11: 2020,
+    12: 2022,
+    13: 2023,
+    14: 2023,
 }
 # AMD Ryzen mobile: first digit of the model number -> year
 RYZEN_YEARS = {2: 2017, 3: 2019, 4: 2020, 5: 2021, 6: 2022, 7: 2023, 8: 2024}
 
 
-def _intel_generation(number):
+def intel_generation(number):
+    """Core i generation from the model number: 520 -> 1, 5200 -> 5, 1135 -> 11, 10510 -> 10."""
     if len(number) == 3:
         return 1
     if len(number) == 4:
@@ -44,11 +57,11 @@ def cpu_launch_year(model):
     m = re.sub(r"\s+", " ", m).strip()
     hit = re.search(r"\bi[3579]-(\d{3,5})", m) or re.search(r"\bi[3579] [A-Z]{1,2} ?(\d{3})\b", m)
     if hit:
-        return INTEL_CORE_YEARS.get(_intel_generation(hit.group(1)))
+        return INTEL_CORE_YEARS.get(intel_generation(hit.group(1)))
     hit = re.search(r"\bUltra [3579] (\d)\d{2}", m)
     if hit:
         return {1: 2023, 2: 2024}.get(int(hit.group(1)))
-    hit = re.search(r"\bCore\s+M-?5Y\d", m, re.I)
+    hit = re.search(r"\bCore\s+M-?5Y\d", m, re.IGNORECASE)
     if hit:
         return 2014
     hit = re.search(r"\bCore\s+m[357]-(\d{1,2})Y\d", m)

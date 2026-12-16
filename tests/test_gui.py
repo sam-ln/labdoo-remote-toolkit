@@ -9,11 +9,11 @@ import pytest
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 QtWidgets = pytest.importorskip("PySide6.QtWidgets")
 
-from labdoo_rtk.server import gui  # noqa: E402
-from labdoo_rtk.server.db import Database  # noqa: E402
+from fakes import LaptopJobs, connect
+from sample_report import SAMPLE
 
-from fakes import LaptopJobs, connect  # noqa: E402
-from sample_report import SAMPLE  # noqa: E402
+from labdoo_rtk.server import details, devicelist, gui, labdoodialogs, markers, pickers, usbdialog, widgets
+from labdoo_rtk.server.db import Database
 
 
 class FakeBackend(LaptopJobs):
@@ -87,7 +87,7 @@ def test_main_window(app, tmp_path, monkeypatch):
     w.show_detail("PF0ABCDE")
     assert not w.detail.wipe_box.isVisible()
 
-    rows = w.detail.findChildren(gui.ExpandableRow)
+    rows = w.detail.findChildren(details.ExpandableRow)
     cpu = next(r for r in rows if r.key == "info:Hardware:CPU")
     assert not cpu.box.isVisibleTo(cpu)
     cpu.toggle()
@@ -95,9 +95,11 @@ def test_main_window(app, tmp_path, monkeypatch):
     # a rebuild keeps the row expanded
     w.detail.signature = None
     w.show_detail("PF0ABCDE")
-    cpu = next(r for r in w.detail.findChildren(gui.ExpandableRow) if r.key == "info:Hardware:CPU" and r.isVisibleTo(w))
+    cpu = next(
+        r for r in w.detail.findChildren(details.ExpandableRow) if r.key == "info:Hardware:CPU" and r.isVisibleTo(w)
+    )
     assert cpu.box.isVisibleTo(cpu)
-    assert any(r.key == "test:drives" for r in w.detail.findChildren(gui.ExpandableRow))
+    assert any(r.key == "test:drives" for r in w.detail.findChildren(details.ExpandableRow))
 
     # "Stop wipe" replaces "Wipe drives…" while the selected laptop wipes
     def select(serial):
@@ -144,7 +146,13 @@ def test_main_window(app, tmp_path, monkeypatch):
 def test_shred_dialog(app):
     # hard disks only: 3 random passes, no SSD option
     dlg = gui.ShredDialog(None, [("S", "Model", ["sda: 500 GB HDD"])])
-    assert dlg.params() == {"passes": 3, "pattern": "random", "zero_pass": False, "secure_erase": False, "shutdown": False}
+    assert dlg.params() == {
+        "passes": 3,
+        "pattern": "random",
+        "zero_pass": False,
+        "secure_erase": False,
+        "shutdown": False,
+    }
     assert not dlg.secure.isVisibleTo(dlg)
     dlg.secure.setChecked(True)
     assert dlg.params()["secure_erase"] is False
@@ -170,7 +178,7 @@ def test_usb_dialog(app, monkeypatch, tmp_path):
     class C(Cfg):
         path = str(tmp_path / "labdoo-server.ini")
 
-    d = gui.UsbDialog(None, C())
+    d = usbdialog.UsbDialog(None, C())
     d.refresh_all()
     assert d.disk_combo.count() == 1 and d.btn_flash.isEnabled() and d.btn_eject.isEnabled()
     # image and method are separate choices
@@ -215,15 +223,21 @@ def test_usb_dialog_state_after_restart(app, monkeypatch, tmp_path):
 
     disks = [flash.Disk("/dev/sdy", -1, "A", 8_000_000_000), flash.Disk("/dev/sdz", -1, "B", 16_000_000_000, True)]
     monkeypatch.setattr(flash, "usb_disks", lambda: disks)
-    monkeypatch.setattr(stick, "discover", lambda extra=(): [
-        stick.Target("raw-disk", "/dev/sdy", "A", current=""), stick.Target("raw-disk", "/dev/sdz", "B", current="")])
+    monkeypatch.setattr(
+        stick,
+        "discover",
+        lambda extra=(): [
+            stick.Target("raw-disk", "/dev/sdy", "A", current=""),
+            stick.Target("raw-disk", "/dev/sdz", "B", current=""),
+        ],
+    )
     monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path))
     monkeypatch.setenv("APPDATA", str(tmp_path))
 
     class C(Cfg):
         path = str(tmp_path / "labdoo-server.ini")
 
-    d = gui.UsbDialog(None, C())
+    d = usbdialog.UsbDialog(None, C())
     d.refresh_all()
     d.src_file.setChecked(True)
     d.iso_path.setText("C:/x.iso")
@@ -237,9 +251,9 @@ def test_usb_dialog_state_after_restart(app, monkeypatch, tmp_path):
     path = tmp_path / "state.json"
     path.write_text(json.dumps(d.state()))
 
-    st = gui.load_usb_state(str(path))
-    assert not path.exists() and gui.load_usb_state(str(path)) is None
-    e = gui.UsbDialog(None, C(), state=st)
+    st = usbdialog.load_usb_state(str(path))
+    assert not path.exists() and usbdialog.load_usb_state(str(path)) is None
+    e = usbdialog.UsbDialog(None, C(), state=st)
     e.refresh_all()
     assert e.src_file.isChecked() and e.iso_path.text() == "C:/x.iso"
     assert e.disk_combo.currentIndex() == 1 and e.m_direct.isChecked()
@@ -251,7 +265,11 @@ def test_relaunch_args():
     from labdoo_rtk.server import stick
 
     assert stick.relaunch_args(["-c", "x.ini", "--usb-dialog", "old.json"], ["--usb-dialog", "new.json"]) == [
-        "-c", "x.ini", "--usb-dialog", "new.json"]
+        "-c",
+        "x.ini",
+        "--usb-dialog",
+        "new.json",
+    ]
     assert stick.relaunch_args(["--usb-dialog=a", "-v"]) == ["-v"]
 
 
@@ -300,11 +318,11 @@ def test_labdoo_column_and_details(app, tmp_path, monkeypatch):
     w = gui.MainWindow(cfg, db, FakeBackend(), gui.Bridge())
     connect(w)
     m = w.model
-    col = {k: i for i, (k, _l) in enumerate(gui.COLUMNS)}
+    col = {k: i for i, (k, _l) in enumerate(devicelist.COLUMNS)}
     rows = {m.rows[r]["serial"]: r for r in range(m.rowCount())}
     imported = m.index(rows["C02NK77BG086"], col["labdoo_id"])
     assert m.data(imported) == "67212"
-    assert m.data(imported, gui.Qt.ForegroundRole).color() == gui.GREY
+    assert m.data(imported, gui.Qt.ForegroundRole).color() == widgets.GREY
     assert m.data(m.index(rows["C02NK77BG086"], col["labdoo_status"])) == "S1"
     assert m.data(m.index(rows["PF0ABCDE"], col["labdoo_id"])) == "untagged"
     # untagged sorts after the highest ID
@@ -380,7 +398,7 @@ def test_labdoo_import_dialog(app, tmp_path, monkeypatch):
             dlg.job.wait(50)
             app.processEvents()
 
-    d = gui.LabdooImportDialog(None, cfg, db)
+    d = labdoodialogs.LabdooImportDialog(None, cfg, db)
     d.tabs.setCurrentIndex(1)
     d.user.setText("999999")
     d.load_user()
@@ -388,7 +406,7 @@ def test_labdoo_import_dialog(app, tmp_path, monkeypatch):
     assert cfg.labdoo_user == "999999" and "labdoo_user = 999999" in (tmp_path / "s.ini").read_text()
     assert d.table.rowCount() == 5 and d.table.item(0, 0).text() == "67213"
     # already in the list: grey
-    assert d.table.item(4, 3).foreground().color() == gui.GREY
+    assert d.table.item(4, 3).foreground().color() == widgets.GREY
     # "all older than this" from 67211
     d.table.setCurrentCell(2, 0)
     d.select_from(newer=False)
@@ -411,9 +429,12 @@ def test_labdoo_import_dialog(app, tmp_path, monkeypatch):
     assert "4 laptop(s) imported" in shown[0] and "1 already in the list" in shown[0] and "99999" in shown[0]
 
     # by IDs: pages are read one by one
-    monkeypatch.setattr(labdoo, "fetch_entry", lambda lid: {"id": lid, "serial": "NEW1", "model": "X", "status": "S0"}
-                        if lid == "000000777" else None)
-    d = gui.LabdooImportDialog(None, cfg, db)
+    monkeypatch.setattr(
+        labdoo,
+        "fetch_entry",
+        lambda lid: {"id": lid, "serial": "NEW1", "model": "X", "status": "S0"} if lid == "000000777" else None,
+    )
+    d = labdoodialogs.LabdooImportDialog(None, cfg, db)
     assert d.tabs.currentIndex() == 1  # the last user is remembered
     d.tabs.setCurrentIndex(0)
     d.ids.setPlainText("abc")
@@ -428,11 +449,13 @@ def test_labdoo_import_dialog(app, tmp_path, monkeypatch):
 def test_labdoo_error_text():
     from labdoo_rtk.server import labdoo
 
-    t = gui.labdoo_error_text(labdoo.LabdooError("cannot reach labdoo.org: x", "offline"), "cannot reach labdoo.org: x")
+    t = labdoodialogs.labdoo_error_text(
+        labdoo.LabdooError("cannot reach labdoo.org: x", "offline"), "cannot reach labdoo.org: x"
+    )
     assert t.startswith("Could not load the data from labdoo.org.") and "internet connection" in t
-    assert "error 503" in gui.labdoo_error_text(labdoo.LabdooError("x", "http", 503))
-    assert "broke off" in gui.labdoo_error_text(labdoo.LabdooError("x", "broken"))
-    assert gui.labdoo_error_text(ValueError("odd"), "odd").endswith("\nodd")
+    assert "error 503" in labdoodialogs.labdoo_error_text(labdoo.LabdooError("x", "http", 503))
+    assert "broke off" in labdoodialogs.labdoo_error_text(labdoo.LabdooError("x", "broken"))
+    assert labdoodialogs.labdoo_error_text(ValueError("odd"), "odd").endswith("\nodd")
 
 
 def test_ask_labdoo_online_once(app, tmp_path, monkeypatch):
@@ -501,7 +524,7 @@ def test_print_labels(app, tmp_path, monkeypatch):
         dlg.btn_pdf.click()
         return dlg.result()
 
-    monkeypatch.setattr(gui.PrintLabelsDialog, "exec", fake_exec)
+    monkeypatch.setattr(labdoodialogs.PrintLabelsDialog, "exec", fake_exec)
     pdf = tmp_path / "labels"
     monkeypatch.setattr(gui.QFileDialog, "getSaveFileName", lambda *a, **k: (str(pdf), ""))
 
@@ -516,7 +539,9 @@ def test_print_labels(app, tmp_path, monkeypatch):
     for serial in ("A1", "B2"):
         for row in range(w.proxy.rowCount()):
             if w.model.serial_at(w.proxy.mapToSource(w.proxy.index(row, 0)).row()) == serial:
-                w.table.selectionModel().select(w.proxy.index(row, 0), gui.QItemSelectionModel.Select | gui.QItemSelectionModel.Rows)
+                w.table.selectionModel().select(
+                    w.proxy.index(row, 0), gui.QItemSelectionModel.Select | gui.QItemSelectionModel.Rows
+                )
     run()
     assert seen["rows"] == 3 and sorted(seen["pre"]) == ["A1", "B2"]
     assert sorted(asked[-1]) == ["000067210", "000067211"]
@@ -526,7 +551,7 @@ def test_print_labels(app, tmp_path, monkeypatch):
 
     # nothing selected: nothing preselected, buttons off until chosen
     w.table.clearSelection()
-    dlg = gui.PrintLabelsDialog(w, db, [])
+    dlg = labdoodialogs.PrintLabelsDialog(w, db, [])
     assert not dlg.btn_print.isEnabled() and not dlg.btn_pdf.isEnabled()
     dlg.pick.table.setCurrentCell(1, 0)
     dlg.pick.select_from(newer=False)
@@ -539,8 +564,8 @@ def test_print_labels(app, tmp_path, monkeypatch):
     assert html.count("<table") == 2 and 'colspan="2"' in html and "Not available" in html and "<header" not in html
     assert "api.qrserver.com" not in html and "/profiles/" not in html and 'width="780"' in html
     link = "qr:http://platform.labdoo.org/laptop/000067220"
-    assert set(gui.label_resources(labels, b"x")) == {link.replace("220", "212"), link, "logo.png"}
-    assert gui.label_document(labels, None).pageCount() >= 1
+    assert set(labdoodialogs.label_resources(labels, b"x")) == {link.replace("220", "212"), link, "logo.png"}
+    assert labdoodialogs.label_document(labels, None).pageCount() >= 1
     # without the page's HTML: drawn like it
     drawn = gui.labelsheet.sheet_html([dict(e, html=None) for e in labels])
     assert "colspan='2'" in drawn and "qr-000067212.png" in drawn
@@ -571,6 +596,7 @@ def test_delete_key_and_dont_ask(app, tmp_path, monkeypatch):
             asked.append(box.text())
             box.checkBox().setChecked(tick)
             return reply
+
         monkeypatch.setattr(gui.QMessageBox, "exec", fake_exec)
 
     # No: nothing deleted
@@ -689,17 +715,21 @@ def test_markers(app, tmp_path, monkeypatch):
     # the examples, once per database, in the language of that start
     names = [m["name"] for m in db.markers()]
     assert names == ["Waiting for pickup", "Needs power adapter", "Needs replacement battery"]
-    assert all(m["color"] in gui.MARKER_COLORS for m in db.markers())
+    assert all(m["color"] in markers.MARKER_COLORS for m in db.markers())
     pickup, adapter, battery = (m["id"] for m in db.markers())
     db.delete_marker(battery)
-    assert db.seed_markers(gui.example_markers()) is False  # not again
+    assert db.seed_markers(markers.example_markers()) is False  # not again
     w.reload()
     assert [w.marker_filter.itemText(i) for i in range(w.marker_filter.count())] == [
-        "All markers", "Waiting for pickup", "Needs power adapter", "Without marker"]
+        "All markers",
+        "Waiting for pickup",
+        "Needs power adapter",
+        "Without marker",
+    ]
 
     # no laptop has a marker: no column, no filter box
-    assert w.table.isColumnHidden(gui.MARKERS_COL) and w.marker_filter.isHidden()
-    assert w.model.headerData(gui.MARKERS_COL, gui.Qt.Horizontal) == ""
+    assert w.table.isColumnHidden(devicelist.MARKERS_COL) and w.marker_filter.isHidden()
+    assert w.model.headerData(devicelist.MARKERS_COL, gui.Qt.Horizontal) == ""
 
     # set in the details: only the set markers show, added by name
     w.select_serial("A1")
@@ -711,13 +741,13 @@ def test_markers(app, tmp_path, monkeypatch):
     assert db.get("A1")["markers"] == [adapter]
     assert [c.property("marker_name") for c in w.detail.marker_field.chips] == ["Needs power adapter"]
     assert w.detail.marker_field.names.stringList() == ["Waiting for pickup"]
-    assert not w.table.isColumnHidden(gui.MARKERS_COL) and not w.marker_filter.isHidden()
-    one = w.table.columnWidth(gui.MARKERS_COL)
+    assert not w.table.isColumnHidden(devicelist.MARKERS_COL) and not w.marker_filter.isHidden()
+    one = w.table.columnWidth(devicelist.MARKERS_COL)
     w.select_serial("B2")
     w.detail.marker_field.completer.activated.emit("Waiting for pickup")
     w.detail.marker_field._picked("Needs power adapter")
     assert db.get("B2")["markers"] == sorted([pickup, adapter])
-    assert w.table.columnWidth(gui.MARKERS_COL) == gui.MarkerDelegate.width_for(2) > one
+    assert w.table.columnWidth(devicelist.MARKERS_COL) == markers.MarkerDelegate.width_for(2) > one
     # remove with the chip's x, and add again
     chip = next(c for c in w.detail.marker_field.chips if c.property("marker_name") == "Waiting for pickup")
     chip.remove_button.click()
@@ -729,14 +759,16 @@ def test_markers(app, tmp_path, monkeypatch):
     w.grab()  # dots drawn
 
     def shown():
-        return sorted(w.model.serial_at(w.proxy.mapToSource(w.proxy.index(r, 0)).row()) for r in range(w.proxy.rowCount()))
+        return sorted(
+            w.model.serial_at(w.proxy.mapToSource(w.proxy.index(r, 0)).row()) for r in range(w.proxy.rowCount())
+        )
 
     # filter by marker, without marker, and by name in the text filter
     w.marker_filter.setCurrentIndex(w.marker_filter.findData(adapter))
     assert shown() == ["A1", "B2"]
     w.marker_filter.setCurrentIndex(w.marker_filter.findData(pickup))
     assert shown() == ["B2"]
-    w.marker_filter.setCurrentIndex(w.marker_filter.findData(gui.DeviceProxy.NONE))
+    w.marker_filter.setCurrentIndex(w.marker_filter.findData(devicelist.DeviceProxy.NONE))
     assert shown() == ["C3"]
     w.marker_filter.setCurrentIndex(0)
     w.filter.setText("power adapt")
@@ -744,7 +776,7 @@ def test_markers(app, tmp_path, monkeypatch):
     w.filter.setText("")
 
     # sorting by the column: laptops without markers last
-    w.table.sortByColumn(gui.MARKERS_COL, gui.Qt.AscendingOrder)
+    w.table.sortByColumn(devicelist.MARKERS_COL, gui.Qt.AscendingOrder)
     order = [w.model.serial_at(w.proxy.mapToSource(w.proxy.index(r, 0)).row()) for r in range(3)]
     assert order[-1] == "C3"
 
@@ -756,14 +788,16 @@ def test_markers(app, tmp_path, monkeypatch):
     w.select_serial("C3")
     w.detail.marker_field._picked("Needs keyboard")
     kb = next(m for m in db.markers() if m["name"] == "Needs keyboard")
-    assert db.get("C3")["markers"] == [kb["id"]] and kb["color"] == gui.MARKER_COLORS[0]
+    assert db.get("C3")["markers"] == [kb["id"]] and kb["color"] == markers.MARKER_COLORS[0]
     assert w.marker_filter.findText("Needs keyboard") > 0
     assert [c.property("marker_name") for c in w.detail.marker_field.chips] == ["Needs keyboard"]
 
     # edit and delete: the laptops follow
     db.update_marker(adapter, "Netzteil fehlt", "#123456")
     w.reload()
-    assert w.model.marker_names(next(i for i, r in enumerate(w.model.rows) if r["serial"] == "A1")) == ["Netzteil fehlt"]
+    assert w.model.marker_names(next(i for i, r in enumerate(w.model.rows) if r["serial"] == "A1")) == [
+        "Netzteil fehlt"
+    ]
     db.delete_marker(adapter)
     assert db.get("A1")["markers"] == [] and db.get("B2")["markers"] == [pickup]
     w.reload()
@@ -774,9 +808,9 @@ def test_markers(app, tmp_path, monkeypatch):
 def test_marker_dialogs(app, tmp_path, monkeypatch):
     db = Database(str(tmp_path / "d.sqlite3"))
     db.touch("A1")
-    a = db.add_marker("Waiting for pickup", gui.MARKER_COLORS[0])
+    a = db.add_marker("Waiting for pickup", markers.MARKER_COLORS[0])
     db.set_device_markers("A1", [a])
-    dlg = gui.MarkerEditDialog(None, ["Waiting for pickup"])
+    dlg = markers.MarkerEditDialog(None, ["Waiting for pickup"])
     ok = dlg.buttons.button(QtWidgets.QDialogButtonBox.Ok)
     assert not ok.isEnabled()
     dlg.name.setText(" waiting FOR pickup ")
@@ -784,13 +818,13 @@ def test_marker_dialogs(app, tmp_path, monkeypatch):
     dlg.name.setText("Needs battery")
     assert ok.isEnabled()
     dlg.group.buttons()[6].click()
-    assert dlg.value() == ("Needs battery", gui.MARKER_COLORS[6])
-    monkeypatch.setattr(gui.QColorDialog, "getColor", staticmethod(lambda *a, **k: gui.QColor("#336699")))
+    assert dlg.value() == ("Needs battery", markers.MARKER_COLORS[6])
+    monkeypatch.setattr(markers.QColorDialog, "getColor", staticmethod(lambda *a, **k: markers.QColor("#336699")))
     dlg.custom.click()
     assert dlg.value()[1] == "#336699" and dlg.custom.isChecked()
 
     changed = []
-    m = gui.MarkersDialog(None, db, lambda: changed.append(1))
+    m = markers.MarkersDialog(None, db, lambda: changed.append(1))
     assert m.list.count() == 1 and not m.btn_delete.isEnabled()
     m.list.setCurrentRow(0)
     monkeypatch.setattr(gui.QMessageBox, "question", staticmethod(lambda *a, **k: gui.QMessageBox.Yes))
@@ -805,9 +839,9 @@ def test_example_markers_in_german_stay_german(tmp_path):
     old = i18n.language()
     try:
         i18n.set_language("de")
-        db.seed_markers(gui.example_markers())
+        db.seed_markers(markers.example_markers())
         i18n.set_language("en")
-        db.seed_markers(gui.example_markers())  # a later start in English: nothing changes
+        db.seed_markers(markers.example_markers())  # a later start in English: nothing changes
     finally:
         i18n.set_language(old)
     assert [m["name"] for m in db.markers()] == ["Wartet auf Abholung", "Benötigt Netzteil", "Benötigt Ersatzakku"]
@@ -828,7 +862,7 @@ def test_export_import_and_help(app, tmp_path, monkeypatch):
     assert "sam-ln" in gui.about_text(Cfg()) and "MIT" in gui.about_text(Cfg()) and "segno" in gui.about_text(Cfg())
 
     # the selection dialog: preselected from the list, CSV or JSON
-    dlg = gui.DevicePickDialog(w, db, "Export", "", [("Export as CSV", "csv"), ("Export as JSON", "json")], ["B2"])
+    dlg = pickers.DevicePickDialog(w, db, "Export", "", [("Export as CSV", "csv"), ("Export as JSON", "json")], ["B2"])
     assert dlg.selected() == ["B2"] and dlg.choice_buttons[0].isEnabled()
     dlg.table.clearSelection()
     assert not dlg.choice_buttons[1].isEnabled()
@@ -883,7 +917,9 @@ def test_export_import_and_help(app, tmp_path, monkeypatch):
     monkeypatch.setattr(gui.flash, "latest_release", lambda: ("v99.0.0", "https://example.org/r"))
     w.check_updates()
     assert seen[-1] == "https://example.org/r"
-    assert gui.version_tuple("v0.16.0") > gui.version_tuple("0.9.9")
+    monkeypatch.setattr(gui.flash, "latest_release", lambda: ("v" + gui.__version__.rsplit(".", 1)[0], "u"))
+    w.check_updates()
+    assert seen[-1] == "latest"
     w.close()
 
 
@@ -893,7 +929,7 @@ def test_bring_to_front(app):
     w = QWidget()
     w.show()
     w.showMinimized()
-    gui.bring_to_front(w)  # no error off Windows; restores a minimized window
+    widgets.bring_to_front(w)  # no error off Windows; restores a minimized window
     assert not w.isMinimized()
     w.close()
 
@@ -917,7 +953,7 @@ def test_bring_to_front_windows_calls(app, monkeypatch):
     monkeypatch.setattr(gui.sys, "platform", "win32")
     w = QWidget()
     w.show()
-    gui.bring_to_front(w)
+    widgets.bring_to_front(w)
     hwnd = int(w.winId())
     assert calls == [("attach", 7, 9, True), ("top", hwnd), ("front", hwnd), ("attach", 7, 9, False)]
     w.close()

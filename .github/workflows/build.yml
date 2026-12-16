@@ -36,6 +36,11 @@ jobs:
           cache: pip
           cache-dependency-path: pyproject.toml
       - run: pip install pytest ".[client,server]"
+      - name: ruff (lint and format, rules in pyproject.toml)
+        run: |
+          pip install ruff==0.17.7
+          ruff check src tests docs ci packaging
+          ruff format --check src tests docs ci packaging
       - name: xorriso (ISO slot tests) and libraries for Qt offscreen
         run: |
           PKGS="xorriso libegl1 libxkbcommon0"

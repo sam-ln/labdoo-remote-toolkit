@@ -75,8 +75,8 @@ def image_parts(files):
 
 
 def part_number(part, disk):
-    """"sda2", "sda" -> "2"; "nvme0n1p2", "nvme0n1" -> "2"."""
-    rest = part[len(disk):] if part.startswith(disk) else re.sub(r"^.*?(\d+)$", r"\1", part)
+    """ "sda2", "sda" -> "2"; "nvme0n1p2", "nvme0n1" -> "2"."""
+    rest = part[len(disk) :] if part.startswith(disk) else re.sub(r"^.*?(\d+)$", r"\1", part)
     return rest.lstrip("p")
 
 
@@ -137,9 +137,19 @@ class Header:
             raise ImageError("partclone header damaged (checksum)")
         self.ptc_version = raw[16:30].split(b"\x00")[0].decode("ascii", "replace")
         self.fs = raw[36:52].split(b"\x00")[0].decode("ascii", "replace")
-        self.device_size, self.total_blocks, self.used_blocks, _used_bitmap, self.block_size = struct.unpack_from("<QQQQI", raw, 52)
-        (_feature_size, _img_version, _cpu_bits, self.checksum_mode, self.checksum_size,
-         self.blocks_per_checksum, self.reseed, self.bitmap_mode) = struct.unpack_from("<IHHHHIBB", raw, 88)
+        self.device_size, self.total_blocks, self.used_blocks, _used_bitmap, self.block_size = struct.unpack_from(
+            "<QQQQI", raw, 52
+        )
+        (
+            _feature_size,
+            _img_version,
+            _cpu_bits,
+            self.checksum_mode,
+            self.checksum_size,
+            self.blocks_per_checksum,
+            self.reseed,
+            self.bitmap_mode,
+        ) = struct.unpack_from("<IHHHHIBB", raw, 88)
         if self.bitmap_mode != BM_BIT:
             raise ImageError(f"partclone bitmap mode {self.bitmap_mode} is not supported")
         if self.checksum_size and self.checksum_mode != CSM_CRC32:
@@ -238,7 +248,7 @@ class Partclone:
 
     def _ready(self):
         h = self.header
-        bitmap = bytes(self.head[HEADER_LEN:HEADER_LEN + h.bitmap_len])
+        bitmap = bytes(self.head[HEADER_LEN : HEADER_LEN + h.bitmap_len])
         (crc,) = struct.unpack_from("<I", self.head, HEADER_LEN + h.bitmap_len)
         if partclone_crc(M32, bitmap) != crc:
             raise ImageError("partclone bitmap damaged (checksum)")
@@ -269,7 +279,7 @@ class Partclone:
             if self.header is None or self.u < self.header.data_start:
                 need = (HEADER_LEN if self.header is None else self.header.data_start) - self.u
                 take = min(need, n - pos)
-                self.head += mv[pos:pos + take]
+                self.head += mv[pos : pos + take]
                 self.u += take
                 pos += take
                 if self.header is None and self.u >= HEADER_LEN:
@@ -535,3 +545,42 @@ class Stream:
             if len(got) >= min(len(want), 64) and want.startswith(got):
                 return point
         return None
+
+
+class _HeadRead(Exception):
+    pass
+
+
+class _HeadCollector:
+    """Stream output target that keeps the decompressed bytes up to the data start."""
+
+    def __init__(self):
+        self.buf = bytearray()
+        self.need = None
+
+    def feed(self, data):
+        self.buf += data
+        if self.need is None and len(self.buf) >= HEADER_LEN:
+            self.need = Header(self.buf).data_start
+        if self.need is not None and len(self.buf) >= self.need:
+            raise _HeadRead()
+
+    def state(self):
+        return {}
+
+
+def read_head(chunks):
+    """Partclone header and bitmap from the compressed start of a partition
+    image, given as an iterable of gzip chunks; None if the data ends first."""
+    col = _HeadCollector()
+    st = Stream(col)
+    try:
+        for b in chunks:
+            st.feed(b)
+    except _HeadRead:
+        return bytes(col.buf[: col.need])
+    finally:
+        close = getattr(chunks, "close", None)
+        if close:
+            close()
+    return None

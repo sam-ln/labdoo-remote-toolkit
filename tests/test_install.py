@@ -8,13 +8,12 @@ import urllib.error
 import urllib.request
 
 import pytest
+from content_fixture import IMAGE, FakeFtp, make_root, partclone_image, partition, pigz_like
 
 from labdoo_rtk.client import install
 from labdoo_rtk.common import clonezilla
 from labdoo_rtk.common import content as layout
 from labdoo_rtk.server import backend, content, estimate, present
-
-from content_fixture import IMAGE, FakeFtp, make_root, partclone_image, partition, pigz_like
 
 
 class Disk:
@@ -22,11 +21,11 @@ class Disk:
         self.data = bytearray(size)
 
     def write(self, off, data):
-        self.data[off:off + len(data)] = data
+        self.data[off : off + len(data)] = data
 
 
 def used_equal(disk, blocks, used, bs=4096):
-    return all(disk.data[b * bs:(b + 1) * bs] == blocks[b * bs:(b + 1) * bs] for b in used)
+    return all(disk.data[b * bs : (b + 1) * bs] == blocks[b * bs : (b + 1) * bs] for b in used)
 
 
 # ---------------------------------------------------------------- partclone and gzip
@@ -39,13 +38,13 @@ def test_restore_writes_the_used_blocks():
     pc = clonezilla.Partclone(disk.write, size=len(blocks))
     st = clonezilla.Stream(pc)
     for i in range(0, len(gz), 777):
-        st.feed(gz[i:i + 777])
+        st.feed(gz[i : i + 777])
     assert st.finished and pc.done
     assert used_equal(disk, blocks, used)
     assert pc.written == len(used) * 4096
     # unused blocks are left alone
     unused = next(b for b in range(96) if b not in used)
-    assert disk.data[unused * 4096:(unused + 1) * 4096] == bytes(4096)
+    assert disk.data[unused * 4096 : (unused + 1) * 4096] == bytes(4096)
 
 
 def test_restore_resumes_from_a_checkpoint():
@@ -63,10 +62,10 @@ def test_restore_resumes_from_a_checkpoint():
     # onto the same disk; scramble what came after the checkpoint first
     end = pc.written
     for b in sorted(used)[-3:]:
-        disk.data[b * 4096:(b + 1) * 4096] = b"\xaa" * 4096
+        disk.data[b * 4096 : (b + 1) * 4096] = b"\xaa" * 4096
     pc2 = clonezilla.Partclone(disk.write, size=len(blocks), head=head, state=cp["sink"])
     st2 = clonezilla.Stream(pc2, resume=cp)
-    st2.feed(gz[cp["c"]:])
+    st2.feed(gz[cp["c"] :])
     assert st2.finished and pc2.done
     assert used_equal(disk, blocks, used)
     assert 0 < pc2.written < len(used) * 4096 and end > 0  # only the rest was written again
@@ -104,10 +103,16 @@ def test_names():
     assert clonezilla.partition_device("/dev/sdb", 2) == "/dev/sdb2"
     assert clonezilla.partition_device("/dev/nvme0n1", 2) == "/dev/nvme0n1p2"
     assert clonezilla.partition_device("/dev/mmcblk0", 1) == "/dev/mmcblk0p1"
-    parts = clonezilla.image_parts(["sda1.vfat-ptcl-img.gz.aa", "sda2.ext4-ptcl-img.gz.ab", "sda2.ext4-ptcl-img.gz.aa", "MD5SUM"])
-    assert parts == {"sda1": {"fs": "vfat", "slices": ["sda1.vfat-ptcl-img.gz.aa"]},
-                     "sda2": {"fs": "ext4", "slices": ["sda2.ext4-ptcl-img.gz.aa", "sda2.ext4-ptcl-img.gz.ab"]}}
-    assert clonezilla.parse_md5sum("0123456789abcdef0123456789ABCDEF  disk\n") == {"disk": "0123456789abcdef0123456789abcdef"}
+    parts = clonezilla.image_parts(
+        ["sda1.vfat-ptcl-img.gz.aa", "sda2.ext4-ptcl-img.gz.ab", "sda2.ext4-ptcl-img.gz.aa", "MD5SUM"]
+    )
+    assert parts == {
+        "sda1": {"fs": "vfat", "slices": ["sda1.vfat-ptcl-img.gz.aa"]},
+        "sda2": {"fs": "ext4", "slices": ["sda2.ext4-ptcl-img.gz.aa", "sda2.ext4-ptcl-img.gz.ab"]},
+    }
+    assert clonezilla.parse_md5sum("0123456789abcdef0123456789ABCDEF  disk\n") == {
+        "disk": "0123456789abcdef0123456789abcdef"
+    }
 
 
 # ---------------------------------------------------------------- layout
@@ -149,8 +154,11 @@ def test_parse_and_resolve_list():
     langs, missing = layout.resolve_list(parsed, wikis, kiwix)
     assert missing == ["DE/de-wiki.tar.gz"]
     items = [i["path"] for i in langs[0]["items"]]
-    assert items == ["wiki-archive/wikis/EN/en-afristory.tar.gz", "wiki-archive/wikis/EN/en-books.tar.gz",
-                     "wiki-archive/kiwix/wikis/EN/wikipedia_en_for_schools_2024-01.zim"]
+    assert items == [
+        "wiki-archive/wikis/EN/en-afristory.tar.gz",
+        "wiki-archive/wikis/EN/en-books.tar.gz",
+        "wiki-archive/kiwix/wikis/EN/wikipedia_en_for_schools_2024-01.zim",
+    ]
     assert layout.min_disk_gb("EN_DE_250") == 250
     assert layout.min_disk_gb("EN") is None
 
@@ -206,8 +214,9 @@ def ftp(tmp_path):
 @pytest.fixture
 def store(tmp_path, ftp):
     events = []
-    s = content.Store(str(tmp_path / "content"), notify=lambda kind, info: events.append((kind, info)), get=ftp.get,
-                      opener=ftp.opener)
+    s = content.Store(
+        str(tmp_path / "content"), notify=lambda kind, info: events.append((kind, info)), get=ftp.get, opener=ftp.opener
+    )
     s.events = events
     return s
 
@@ -336,8 +345,13 @@ def test_content_server_token_range_and_paths(served):
     rel = "wiki-archive/content_list/EN_1.txt"
     assert get(port, rel) == (200, data["files"][rel])
     assert get(port, rel, rng="bytes=4-9") == (206, data["files"][rel][4:10])
-    for bad in (dict(token="wrong"), dict(path="../etc/passwd"), dict(path=".labdoo-rtk/manifest.json"),
-                dict(path="wiki-archive"), dict(path="nothing.txt")):
+    for bad in (
+        dict(token="wrong"),
+        dict(path="../etc/passwd"),
+        dict(path=".labdoo-rtk/manifest.json"),
+        dict(path="wiki-archive"),
+        dict(path="nothing.txt"),
+    ):
         with pytest.raises(urllib.error.HTTPError) as exc:
             get(port, bad.get("path", rel), token=bad.get("token", "tok"))
         assert exc.value.code in (403, 404)
@@ -347,7 +361,10 @@ def test_sources_and_fragments_restore_a_partition(served, tmp_path):
     data, port = served
     stop = threading.Event()
     blocks, used = data["parts"]["sda2"]
-    for source in (install.HttpSource(f"http://127.0.0.1:{port}/", "tok", stop), install.DirSource(str(tmp_path / "root"), stop)):
+    for source in (
+        install.HttpSource(f"http://127.0.0.1:{port}/", "tok", stop),
+        install.DirSource(str(tmp_path / "root"), stop),
+    ):
         disk = Disk(len(blocks))
         pc = clonezilla.Partclone(disk.write)
         st = clonezilla.Stream(pc)
@@ -419,9 +436,13 @@ def test_estimate_names_the_bottleneck():
     plan = {"image": {"parts": [{"slices": [{"size": 4e9}]}], "data_bytes": 8e9}, "content": None}
     hdd = {"name": "sda", "type": "HDD"}
     report = {"cpu": {"max_ghz": 2.5}}
-    slow = estimate.estimate(plan, hdd, report, "server", {"kind": "ethernet", "speed_mbit": 1000}, {"kind": "wifi", "band": "2.4"})
+    slow = estimate.estimate(
+        plan, hdd, report, "server", {"kind": "ethernet", "speed_mbit": 1000}, {"kind": "wifi", "band": "2.4"}
+    )
     assert slow["bottleneck"] == "the network"
-    fast = estimate.estimate(plan, hdd, report, "server", {"kind": "ethernet", "speed_mbit": 1000}, {"kind": "ethernet", "speed_mbit": 1000})
+    fast = estimate.estimate(
+        plan, hdd, report, "server", {"kind": "ethernet", "speed_mbit": 1000}, {"kind": "ethernet", "speed_mbit": 1000}
+    )
     assert fast["bottleneck"] == "the laptop's disk"
     assert fast["seconds"] < slow["seconds"]
     usb2 = estimate.estimate(plan, {"name": "sda", "type": "SSD"}, report, "drive", media={"usb_mbit": 480})
@@ -451,7 +472,12 @@ def test_present_install_texts():
     dev = {"serial": "S", "installed": {"os": "Linux Mint 22 MATE", "image": IMAGE, "content": ["EN_1", "DE_1"]}}
     assert present.installed_text(dev) == "Linux Mint 22 MATE (EN_1, DE_1)"
     assert present.install_status(dev) == "installed"
-    dev["install_state"] = {"finished": False, "error": "stopped", "plan": {"image": {"name": IMAGE}}, "done": ["partition"]}
+    dev["install_state"] = {
+        "finished": False,
+        "error": "stopped",
+        "plan": {"image": {"name": IMAGE}},
+        "done": ["partition"],
+    }
     assert present.install_status(dev) == "installation interrupted"
     sections = dict(present.info_sections(dev, False))
     rows = {r["label"]: r for r in sections["Installation"]}
@@ -466,12 +492,15 @@ def test_present_install_texts():
 def test_extension_gets_the_installed_system():
     import copy
 
-    from labdoo_rtk.server import firefox
-
     from sample_report import SAMPLE
 
-    dev = {"serial": "S", "report": copy.deepcopy(SAMPLE),
-           "installed": {"os": "Linux Mint 22 MATE", "image": IMAGE, "content": ["EN_DE_250"]}}
+    from labdoo_rtk.server import firefox
+
+    dev = {
+        "serial": "S",
+        "report": copy.deepcopy(SAMPLE),
+        "installed": {"os": "Linux Mint 22 MATE", "image": IMAGE, "content": ["EN_DE_250"]},
+    }
     assert firefox.form_values(dev)["os"] == "Linux Mint 22 MATE (EN_DE_250)"
 
 
@@ -522,12 +551,21 @@ def test_newer_kiwix_file_is_an_update_and_replaces_the_old_one(store, ftp):
 
 
 def test_boot_mode_of_an_image():
-    assert layout.image_boot("label: dos\n\n/dev/sda1 : start=2048, size=10, type=83, bootable\n") == \
-        {"table": "dos", "bios": True, "uefi": False}
-    assert layout.image_boot("label: gpt\n\n/dev/sda1 : start=2048, size=10, type=C12A7328-F81F-11D2-BA4B-00A0C93EC93B\n") == \
-        {"table": "gpt", "bios": False, "uefi": True}
+    assert layout.image_boot("label: dos\n\n/dev/sda1 : start=2048, size=10, type=83, bootable\n") == {
+        "table": "dos",
+        "bios": True,
+        "uefi": False,
+    }
+    assert layout.image_boot(
+        "label: gpt\n\n/dev/sda1 : start=2048, size=10, type=C12A7328-F81F-11D2-BA4B-00A0C93EC93B\n"
+    ) == {"table": "gpt", "bios": False, "uefi": True}
     # old sfdisk dump without a label line
-    assert layout.image_boot("# partition table of /dev/sda\nunit: sectors\n\n/dev/sda1 : start=     2048, size=  10, Id=83, bootable\n")["table"] == "dos"
+    assert (
+        layout.image_boot(
+            "# partition table of /dev/sda\nunit: sectors\n\n/dev/sda1 : start=     2048, size=  10, Id=83, bootable\n"
+        )["table"]
+        == "dos"
+    )
     assert layout.image_boot("") is None
     assert layout.image_problem(["parts", "sda1.ext4-ptcl-img.gz.aa"]) is None
     assert layout.image_problem(["lvm_vg_dev.list", "sda1.ext4-ptcl-img.gz.aa"]) == "lvm"
@@ -540,7 +578,11 @@ def test_manual_images_are_listed_and_installable(store, tmp_path):
 
     data = make_manual(store.root)
     rows = {r["name"]: r for r in store.overview()[0]}
-    assert {n: r["state"] for n, r in rows.items()} == {MBR_IMAGE: "manual", HYBRID_IMAGE: "manual", LVM_IMAGE: "manual"}
+    assert {n: r["state"] for n, r in rows.items()} == {
+        MBR_IMAGE: "manual",
+        HYBRID_IMAGE: "manual",
+        LVM_IMAGE: "manual",
+    }
     assert "legacy BIOS mode only" in rows[MBR_IMAGE]["description"]
     assert "22_04_LTS_archive/CAT_Catalan_images/" + MBR_IMAGE in rows[MBR_IMAGE]["description"]
     assert "UEFI and in legacy BIOS" in rows[HYBRID_IMAGE]["description"]
@@ -549,7 +591,11 @@ def test_manual_images_are_listed_and_installable(store, tmp_path):
 
     plan = store.plan(MBR_IMAGE)["image"]
     assert plan["path"] == f"22_04_LTS_archive/CAT_Catalan_images/{MBR_IMAGE}"
-    assert plan["boot"]["table"] == "dos" and "sda-hidden-data-after-mbr" in plan["meta"] and "swappt-sda2.info" in plan["meta"]
+    assert (
+        plan["boot"]["table"] == "dos"
+        and "sda-hidden-data-after-mbr" in plan["meta"]
+        and "swappt-sda2.info" in plan["meta"]
+    )
     _blocks, used = data["parts"]["mbr"]
     assert plan["data_bytes"] == 4096 * len(used)
     hyb = store.plan(HYBRID_IMAGE)["image"]
@@ -605,10 +651,10 @@ def test_raw_partition_restore_and_resume():
     assert cp and cp["sink"]["u"] > 0
     # go on from the checkpoint with a fresh writer
     disk2 = Disk(len(raw))
-    disk2.data[:cp["sink"]["u"]] = disk.data[:cp["sink"]["u"]]
+    disk2.data[: cp["sink"]["u"]] = disk.data[: cp["sink"]["u"]]
     sink2 = clonezilla.Raw(disk2.write, size=len(raw), state=cp["sink"])
     st2 = clonezilla.Stream(sink2, resume=cp)
-    st2.feed(stream[cp["c"]:])
+    st2.feed(stream[cp["c"] :])
     assert st2.finished and bytes(disk2.data) == raw
     import zlib
 
@@ -638,7 +684,7 @@ def test_boot_code_and_hidden_data(tmp_path, monkeypatch):
     mbr = data["files"]["22_04_LTS_archive/CAT_Catalan_images/PAE64_20_04_LTS_CAT_TEST/sda-mbr"]
     hidden = data["files"]["22_04_LTS_archive/CAT_Catalan_images/PAE64_20_04_LTS_CAT_TEST/sda-hidden-data-after-mbr"]
     assert out[:446] == mbr[:446] and out[446:512] == b"T" * 64 + b"\x55\xaa"  # the new partition table stays
-    assert out[512:512 + len(hidden)] == hidden
+    assert out[512 : 512 + len(hidden)] == hidden
     # does not fit: left out
     disk.write_bytes(b"\x00" * 512 + b"\xee" * 4096)
     monkeypatch.setattr(install, "partition_starts", lambda d: [3])
@@ -652,7 +698,7 @@ def test_manual_language_package(store, tmp_path):
     root = store.root
     files = {
         "wiki-archive/content_list/TEST_EN_1.txt": b"####lang_1\nEN\n\n####wikis_1\nmy-wiki.tar.gz\n\n####kiwix_1\nmy_kiwix_*.zim\n\n"
-                                                   b"####homepages_1\nfile:///home/labdoo/Public/wikis/EN/my-wiki/index.html\n\n",
+        b"####homepages_1\nfile:///home/labdoo/Public/wikis/EN/my-wiki/index.html\n\n",
         "wiki-archive/wikis/EN/my-wiki.tar.gz": gz.compress(b"x"),
     }
     for rel, data in files.items():
@@ -664,8 +710,12 @@ def test_manual_language_package(store, tmp_path):
     assert row["missing"] == ["EN/my_kiwix_*.zim"]
     from content_fixture import zim
 
-    open(os.path.join(root, "wiki-archive", "kiwix", "wikis", "EN", "my_kiwix_2026-12.zim") if os.path.isdir(
-        os.path.join(root, "wiki-archive", "kiwix", "wikis", "EN")) else _mk(root), "wb").write(zim(b"y" * 100))
+    open(
+        os.path.join(root, "wiki-archive", "kiwix", "wikis", "EN", "my_kiwix_2026-12.zim")
+        if os.path.isdir(os.path.join(root, "wiki-archive", "kiwix", "wikis", "EN"))
+        else _mk(root),
+        "wb",
+    ).write(zim(b"y" * 100))
     entry = next(x for x in store.local_lists() if x["name"] == "TEST_EN_1")
     assert entry["manual"] and entry["complete"] and not entry["missing"]
     plan = store.plan(None, "TEST_EN_1")
@@ -707,8 +757,12 @@ def test_resume_finds_renamed_disk(monkeypatch):
     disk = {"name": "sdb", "path": "/dev/sdb", "serial": "W1", "size_bytes": 500, "is_boot_device": False}
     stick = {"name": "sda", "path": "/dev/sda", "serial": "U1", "size_bytes": 16, "is_boot_device": True}
     monkeypatch.setattr(storage, "list_disks", lambda _smart: [stick, disk])
-    state = {"plan": {"image": None, "content": None}, "done": [], "options": {},
-             "disk": {"name": "sda", "path": "/dev/sda", "serial": "W1", "size_bytes": 500}}
+    state = {
+        "plan": {"image": None, "content": None},
+        "done": [],
+        "options": {},
+        "disk": {"name": "sda", "path": "/dev/sda", "serial": "W1", "size_bytes": 500},
+    }
     states, lines = [], []
     inst = install.Installer({"resume": state}, None, states.append, None, lines.append, threading.Event())
     assert inst._target_disk() == "/dev/sdb"
@@ -735,8 +789,7 @@ def test_missing_chosen_folder_is_not_created(store):
 def test_source_on_target_disk(monkeypatch):
     from labdoo_rtk.client import install
 
-    monkeypatch.setattr(install, "lsblk", lambda dev=None: [
-        {"path": "/dev/sdb", "children": [{"path": "/dev/sdb1"}]}])
+    monkeypatch.setattr(install, "lsblk", lambda dev=None: [{"path": "/dev/sdb", "children": [{"path": "/dev/sdb1"}]}])
     monkeypatch.setattr(install, "mounts", lambda: {"/dev/sdb1": ["/media/usb"], "/dev/sda1": ["/media/other"]})
     assert install.source_on_disk("/media/usb/content", "/dev/sdb")
     assert not install.source_on_disk("/media/usb2/content", "/dev/sdb")
@@ -794,14 +847,35 @@ def test_progress_counts_each_byte_once_and_stops_at_100():
 
     from labdoo_rtk.client import install
 
-    plan = {"image": {"name": "IMG", "path": "i", "parts": [
+    plan = {
+        "image": {
+            "name": "IMG",
+            "path": "i",
+            "parts": [
                 {"part": "sda1", "fs": "vfat", "slices": [{"name": "a", "size": 100}]},
-                {"part": "sda2", "fs": "ext4", "slices": [{"name": "b", "size": 300}]}]},
-            "content": {"list": "EN_1", "langs": [{"lang": "EN", "homepages": "", "items": [
-                {"kind": "wiki", "name": "w.tar.gz", "path": "w", "size": 100, "lang": "EN"}]}]}}
+                {"part": "sda2", "fs": "ext4", "slices": [{"name": "b", "size": 300}]},
+            ],
+        },
+        "content": {
+            "list": "EN_1",
+            "langs": [
+                {
+                    "lang": "EN",
+                    "homepages": "",
+                    "items": [{"kind": "wiki", "name": "w.tar.gz", "path": "w", "size": 100, "lang": "EN"}],
+                }
+            ],
+        },
+    }
     seen = []
-    inst = install.Installer({"plan": plan}, None, lambda s: None,
-                             lambda d, f, e, i: seen.append((d, f, i)), lambda t: None, threading.Event())
+    inst = install.Installer(
+        {"plan": plan},
+        None,
+        lambda s: None,
+        lambda d, f, e, i: seen.append((d, f, i)),
+        lambda t: None,
+        threading.Event(),
+    )
     assert inst.steps == ["partition", "write", "check", "boot", "system", "content", "permissions"]
     inst.state["done"] += ["data:sda1"]
     inst.report("writing sda2", "b", 150, phase="write", step_fraction=0.5)
@@ -817,8 +891,14 @@ def test_progress_counts_each_byte_once_and_stops_at_100():
     assert seen[-1][1] == 1.0
 
     # without the check: no check step, all work is the transfer
-    inst = install.Installer({"plan": plan, "verify": False}, None, lambda s: None,
-                             lambda d, f, e, i: seen.append((d, f, i)), lambda t: None, threading.Event())
+    inst = install.Installer(
+        {"plan": plan, "verify": False},
+        None,
+        lambda s: None,
+        lambda d, f, e, i: seen.append((d, f, i)),
+        lambda t: None,
+        threading.Event(),
+    )
     assert "check" not in inst.steps and inst.total_work == 500 and inst.state["options"]["verify"] is False
 
 
@@ -841,8 +921,14 @@ def test_hostname_replaces_the_whole_old_name(tmp_path):
     etc.mkdir()
     (etc / "hostname").write_text("labdoo-000xxxxx\n")
     (etc / "hosts").write_text("127.0.0.1 localhost\n127.0.1.1 labdoo-000xxxxx\n")
-    inst = install.Installer({"plan": {"image": None, "content": None}, "hostname": "labdoo-000067209"}, None,
-                             lambda s: None, None, lambda t: None, threading.Event())
+    inst = install.Installer(
+        {"plan": {"image": None, "content": None}, "hostname": "labdoo-000067209"},
+        None,
+        lambda s: None,
+        None,
+        lambda t: None,
+        threading.Event(),
+    )
     inst._hostname(str(tmp_path))
     assert (etc / "hostname").read_text() == "labdoo-000067209\n"
     assert "127.0.1.1 labdoo-000067209\n" in (etc / "hosts").read_text()

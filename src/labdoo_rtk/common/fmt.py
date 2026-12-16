@@ -5,7 +5,7 @@ def fmt_duration(seconds):
     """~5 min, ~1 h 20 min."""
     if seconds is None:
         return None
-    m = int(round(seconds / 60))
+    m = round(seconds / 60)
     if m < 1:
         return "<1 min"
     if m < 60:
@@ -21,4 +21,3 @@ def fmt_bytes(n):
         if n < 1000 or unit == "TB":
             return f"{n:.0f} {unit}" if unit in ("B", "KB") else f"{n:.1f} {unit}"
         n /= 1000
-    return ""

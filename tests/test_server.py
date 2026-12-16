@@ -1,11 +1,11 @@
 import copy
 import json
 
+from sample_report import SAMPLE
+
 from labdoo_rtk.common import protocol
 from labdoo_rtk.server import present
 from labdoo_rtk.server.db import Database
-
-from sample_report import SAMPLE
 
 
 def test_protocol_roundtrip():
@@ -41,7 +41,8 @@ def test_present_info_and_tests():
     assert "Details" not in device and "IP address" not in device and device["Date added"]["value"]
     dev["ip"] = "10.0.0.5"
     status = lambda online: {  # noqa: E731
-        k: v for k, v, *_b in {r["label"]: r for r in present.info_sections(dev, online)[0][1]}["Status"]["children"]}
+        k: v for k, v, *_b in {r["label"]: r for r in present.info_sections(dev, online)[0][1]}["Status"]["children"]
+    }
     assert status(True)["IP address"] == "10.0.0.5"
     assert status(False) == {}
     hw = secs["Hardware"]
@@ -89,12 +90,22 @@ def test_present_dedicated_gpu_and_failures():
 
 
 def test_status_running_and_wiping():
-    dev = {"serial": "X", "report": {"system": {"model": "M"}}, "stage": "collecting", "stage_detail": "drives and SMART"}
+    dev = {
+        "serial": "X",
+        "report": {"system": {"model": "M"}},
+        "stage": "collecting",
+        "stage_detail": "drives and SMART",
+    }
     st = present.status(dev, True)
     assert st["state"] == present.RUNNING and st["text"].startswith("testing: drives and SMART")
     dev["stage"] = "shredding"
     st = present.status(dev, True, 0.42)
-    assert st["shredding"] and st["progress"] == 0.42 and st["text"].startswith("Wiping 42 % - ") and "passed" in st["text"]
+    assert (
+        st["shredding"]
+        and st["progress"] == 0.42
+        and st["text"].startswith("Wiping 42 % - ")
+        and "passed" in st["text"]
+    )
     assert present.status(dev, True, None)["text"].startswith("Wiping - ")
 
 
@@ -105,7 +116,6 @@ def test_present_empty_report():
     present.csv_row(dev)
     present.as_text(dev, False)
     assert present.problems(dev) == []
-
 
 
 def test_report_after_delete_recreates_device(tmp_path):
@@ -216,7 +226,7 @@ def test_requirement_warnings():
     assert present.requirement_warnings(r, now_year=2026) == {}
     r["memory"]["installed_mb"] = 2048
     r["cpu"].update(cores=1)
-    r["storage"]["internal_total_bytes"] = 80 * 10 ** 9
+    r["storage"]["internal_total_bytes"] = 80 * 10**9
     r["manufacture_year"] = {"sources": {"panel_edid": 2010}, "windows_license": "SLIC"}
     r["cpu"]["model"] = "Intel(R) Core(TM) i5 CPU M 520 @ 2.40GHz"
     w = present.requirement_warnings(r, now_year=2026)
@@ -304,7 +314,9 @@ def test_drive_selftest_and_wipe():
     assert t["state"] == present.RUNNING and det["nvme0n1 self-test"] == "running"
     t, det = _drives(r, online=False)
     assert t["state"] == present.PASS and det["nvme0n1 self-test"] == "not finished"
-    r["drive_selftest"] = {"disks": [{"disk": "nvme0n1", "serial": serial, "result": "failed", "text": "Completed: read failure"}]}
+    r["drive_selftest"] = {
+        "disks": [{"disk": "nvme0n1", "serial": serial, "result": "failed", "text": "Completed: read failure"}]
+    }
     t, det = _drives(r)
     assert t["state"] == present.FAIL and t["summary"] == "nvme0n1: self-test failed"
     assert det["nvme0n1 self-test"] == "failed (Completed: read failure)"
@@ -312,8 +324,14 @@ def test_drive_selftest_and_wipe():
     assert _drives(r)[0]["state"] == present.PASS
 
     # the wipe: slow, then I/O errors and new bad sectors
-    disk = {"disk": "nvme0n1", "serial": serial, "ok": True, "mb_per_s": 12.5, "io_errors": 0,
-            "smart_after": dict(r["storage"]["disks"][0]["smart"])}
+    disk = {
+        "disk": "nvme0n1",
+        "serial": serial,
+        "ok": True,
+        "mb_per_s": 12.5,
+        "io_errors": 0,
+        "smart_after": dict(r["storage"]["disks"][0]["smart"]),
+    }
     r["shred"] = {"ok": True, "disks": [disk]}
     t, det = _drives(r)
     assert t["state"] == present.WARN and t["summary"] == "nvme0n1: very slow: 12.5 MB/s while wiping"
@@ -376,3 +394,85 @@ def test_auto_test_setting(tmp_path):
     cfg.auto_test = False
     assert be.skip_tests("NEW")
     assert config.load(str(tmp_path / "s.ini")).auto_test  # on by default
+
+
+def _free_port():
+    import socket
+
+    with socket.socket() as s:
+        s.bind(("127.0.0.1", 0))
+        return s.getsockname()[1]
+
+
+def test_second_backend_leaves_the_running_tasks_alone(tmp_path):
+    """A second server on the same database stops at the port before it
+    touches the tasks of the first one."""
+    import pytest
+
+    from labdoo_rtk.server.backend import Backend, PortInUse
+
+    db = Database(str(tmp_path / "d.sqlite3"))
+    db.touch("A")
+    tid = db.add_task("A", "wipe", {}, state="running", job="j1")
+    cfg = type("C", (), {"advertise": False, "bind": "127.0.0.1", "port": _free_port()})()
+    first = Backend(cfg, db, lambda *a: None)
+    first.start()
+    try:
+        assert db.task(tid)["state"] == "lost"  # the first server's own start: the laptop tells later
+        db.update_task(tid, state="running")
+        second = Backend(cfg, Database(str(tmp_path / "d.sqlite3")), lambda *a: None)
+        second.BIND_ATTEMPTS = 1
+        with pytest.raises(PortInUse) as err:
+            second.start()
+        assert err.value.port == cfg.port
+        assert db.task(tid)["state"] == "running"
+    finally:
+        first.stop()
+
+
+SECOND_START = """
+import sys
+from PySide6.QtWidgets import QMessageBox
+from labdoo_rtk.server import backend, main
+
+backend.Backend.BIND_ATTEMPTS = 1
+QMessageBox.critical = staticmethod(lambda parent, title, text, *a, **k: print("DIALOG", text, flush=True))
+rc = main.main(["-c", sys.argv[1]])
+print("RC", rc, flush=True)
+"""
+
+
+def test_second_server_start(tmp_path):
+    """The whole start of a second server while one runs: a plain message,
+    exit code 1, and the running tasks keep their state."""
+    import os
+    import subprocess
+    import sys
+
+    from labdoo_rtk.server import config
+    from labdoo_rtk.server.backend import Backend
+
+    ini = tmp_path / "labdoo-server.ini"
+    cfg = config.load(str(ini))
+    port = _free_port()
+    config.set_value(str(ini), "port", port)
+    config.set_value(str(ini), "bind", "127.0.0.1")
+    config.set_value(str(ini), "advertise", "no")
+    config.set_value(str(ini), "content_dir", str(tmp_path / "content"))
+    config.set_value(str(ini), "content_port", _free_port())
+    cfg = config.load(str(ini))
+    db = Database(cfg.db_path)
+    first = Backend(cfg, db, lambda *a: None)
+    first.start()
+    try:
+        tid = db.add_task("A", "wipe", {}, state="running", job="j1")
+        env = dict(os.environ, QT_QPA_PLATFORM="offscreen", HOME=str(tmp_path), XDG_CONFIG_HOME=str(tmp_path), LANG="C")
+        env["PYTHONPATH"] = os.pathsep.join(p for p in sys.path if p)
+        out = subprocess.run(
+            [sys.executable, "-c", SECOND_START, str(ini)], env=env, capture_output=True, text=True, timeout=60
+        ).stdout
+        assert f"DIALOG Port {port} is in use. Is the server already running?" in out, out
+        assert "RC 1" in out
+        assert db.task(tid)["state"] == "running"
+    finally:
+        first.stop()

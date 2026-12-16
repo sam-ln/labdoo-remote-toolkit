@@ -63,9 +63,11 @@ def needs_new_client(image):
     """True when an image plan uses what clients before 0.18.1 cannot install."""
     if not image:
         return False
-    return ((image.get("boot") or {}).get("table") == "dos"
-            or any(p.get("fs") == "dd" for p in image.get("parts") or [])
-            or any(n.startswith("swappt-") for n in image.get("meta") or []))
+    return (
+        (image.get("boot") or {}).get("table") == "dos"
+        or any(p.get("fs") == "dd" for p in image.get("parts") or [])
+        or any(n.startswith("swappt-") for n in image.get("meta") or [])
+    )
 
 
 def job_text(job, pending=0):
@@ -213,8 +215,14 @@ class ContentManagerDialog(QDialog):
             head.setFlags(Qt.ItemIsEnabled)
             self.tree.addTopLevelItem(head)
             for r in rows:
-                it = QTreeWidgetItem(["  " + r["name"], r.get("languages") or "", content.human(r["size"]) if r["size"] else "",
-                                      _(STATE_TEXT.get(r["state"], r["state"]))])
+                it = QTreeWidgetItem(
+                    [
+                        "  " + r["name"],
+                        r.get("languages") or "",
+                        fmt.fmt_bytes(r["size"]) if r["size"] else "",
+                        _(STATE_TEXT.get(r["state"], r["state"])),
+                    ]
+                )
                 it.setData(0, Qt.UserRole, r)
                 it.setToolTip(0, r.get("description") or "")
                 if r["state"] == "update":
@@ -240,16 +248,20 @@ class ContentManagerDialog(QDialog):
             free = shutil.disk_usage(self.store._existing_parent(self.store.root)).free
         except OSError:
             return ""
-        return "  " + _("({free} free)", free=content.human(free))
+        return "  " + _("({free} free)", free=fmt.fmt_bytes(free))
 
     def selected(self):
         return [it.data(0, Qt.UserRole) for it in self.tree.selectedItems() if it.data(0, Qt.UserRole)]
 
     def _selection(self):
         rows = self.selected()
-        self.btn_download.setEnabled(any(r["state"] in ("missing", "partial", "update") and r.get("remote") for r in rows))
+        self.btn_download.setEnabled(
+            any(r["state"] in ("missing", "partial", "update") and r.get("remote") for r in rows)
+        )
         self.btn_delete.setEnabled(any(r["state"] not in ("missing", "downloading", "queued") for r in rows))
-        self.btn_write.setEnabled(any(r["state"] in ("complete", "update") or r["state"] == "manual" and not r.get("problem") for r in rows))
+        self.btn_write.setEnabled(
+            any(r["state"] in ("complete", "update") or r["state"] == "manual" and not r.get("problem") for r in rows)
+        )
         texts = []
         for r in rows[:3]:
             t = f"<b>{r['name']}</b><br>" + (r.get("description") or "").replace("\n", "<br>")
@@ -258,7 +270,9 @@ class ContentManagerDialog(QDialog):
             if r.get("missing"):
                 t += "<br>" + _("Not on the server: {files}", files=", ".join(r["missing"]))
             texts.append(t)
-        self.description.setText("<br><br>".join(texts) or _("Select an image or language package to see what it holds."))
+        self.description.setText(
+            "<br><br>".join(texts) or _("Select an image or language package to see what it holds.")
+        )
 
     def _poll(self):
         job = self.store.jobs.current
@@ -300,8 +314,11 @@ class ContentManagerDialog(QDialog):
         if not rows:
             return
         answer = QMessageBox.question(
-            self, _("Delete"), _("Delete these files from this computer?") + "\n\n" + "\n".join(r["name"] for r in rows),
-            QMessageBox.Yes | QMessageBox.No, QMessageBox.No,
+            self,
+            _("Delete"),
+            _("Delete these files from this computer?") + "\n\n" + "\n".join(r["name"] for r in rows),
+            QMessageBox.Yes | QMessageBox.No,
+            QMessageBox.No,
         )
         if answer == QMessageBox.Yes:
             for r in rows:
@@ -325,8 +342,13 @@ class ContentManagerDialog(QDialog):
         except OSError:
             has = False
         if has:
-            box = QMessageBox(QMessageBox.Question, _("Change folder"),
-                              _("What should happen with the content in {old}?", old=self.store.root), QMessageBox.NoButton, self)
+            box = QMessageBox(
+                QMessageBox.Question,
+                _("Change folder"),
+                _("What should happen with the content in {old}?", old=self.store.root),
+                QMessageBox.NoButton,
+                self,
+            )
             move = box.addButton(_("Move"), QMessageBox.AcceptRole)
             copy = box.addButton(_("Copy"), QMessageBox.AcceptRole)
             keep = box.addButton(_("Leave it there"), QMessageBox.AcceptRole)
@@ -352,7 +374,11 @@ class ContentManagerDialog(QDialog):
         self.location.setText(new)
 
     def write_to_drive(self):
-        rows = [r for r in self.selected() if r["state"] in ("complete", "update") or r["state"] == "manual" and not r.get("problem")]
+        rows = [
+            r
+            for r in self.selected()
+            if r["state"] in ("complete", "update") or r["state"] == "manual" and not r.get("problem")
+        ]
         if not rows:
             return
         target = QFileDialog.getExistingDirectory(self, _("Drive or folder to write to"))
@@ -486,15 +512,21 @@ class InstallDialog(QDialog):
         self.fragment.setSuffix(" MB")
         self.fragment.setValue(max(MIN_FRAGMENT_MB, int(getattr(cfg, "fragment_mb", 1024) or 1024)))
         self.fragment.setToolTip(
-            _("The data comes in pieces of this size. Each piece is kept in the laptop's RAM, written and saved as a "
-              "point to resume from. Smaller pieces need less RAM.")
+            _(
+                "The data comes in pieces of this size. Each piece is kept in the laptop's RAM, written and saved as a "
+                "point to resume from. Smaller pieces need less RAM."
+            )
         )
         self.fragment.valueChanged.connect(self.update_info)
         form.addRow(_("Fragment size:"), self.fragment)
         self.verify = QCheckBox(_("Check the written image (read back)"))
         self.verify.setChecked(True)
-        self.verify.setToolTip(_("After writing, the image data is read back from the disk and compared. "
-                                 "Finds bad disks and write errors; takes a few minutes more."))
+        self.verify.setToolTip(
+            _(
+                "After writing, the image data is read back from the disk and compared. "
+                "Finds bad disks and write errors; takes a few minutes more."
+            )
+        )
         self.verify.toggled.connect(self.update_info)
         form.addRow("", self.verify)
         self.shutdown = QCheckBox(_("Shut down when all tasks are done"))
@@ -578,7 +610,7 @@ class InstallDialog(QDialog):
         def run():
             try:
                 link = estimate.server_link(ip)
-            except Exception:  # noqa: BLE001 - only for the estimate
+            except Exception:  # only for the estimate
                 log.debug("server link", exc_info=True)
                 link = {}
             self.async_.done.emit(("link", ip), link)
@@ -622,8 +654,16 @@ class InstallDialog(QDialog):
         for m in self.media:
             label = m.get("label") or os.path.basename(m.get("device") or "")
             n = len(m.get("images") or []) + len(m.get("lists") or [])
-            self.drive_combo.addItem(_("{drive} ({fs}): {root} - {n} item(s)", drive=label, fs=m.get("fstype") or "?",
-                                       root=m.get("root"), n=n), m)
+            self.drive_combo.addItem(
+                _(
+                    "{drive} ({fs}): {root} - {n} item(s)",
+                    drive=label,
+                    fs=m.get("fstype") or "?",
+                    root=m.get("root"),
+                    n=n,
+                ),
+                m,
+            )
         if not self.media:
             self.drive_combo.addItem(_("No drive with Labdoo content found"), None)
         self.drive_combo.blockSignals(False)
@@ -644,30 +684,60 @@ class InstallDialog(QDialog):
         if self.src_drive.isChecked():
             m = self.drive() or {}
             for img in m.get("images") or []:
-                self.image.addItem(img["name"], {"name": img["name"], "plan": img, "description": content.image_description(img["name"]),
-                                                 "boot": img.get("boot")})
+                self.image.addItem(
+                    img["name"],
+                    {
+                        "name": img["name"],
+                        "plan": img,
+                        "description": content.image_description(img["name"]),
+                        "boot": img.get("boot"),
+                    },
+                )
             for x in m.get("lists") or []:
-                parsed = {"langs": [{"lang": lg["lang"], "wikis": [i["name"] for i in lg["items"] if i["kind"] == "wiki"],
-                                     "kiwix": [i["name"] for i in lg["items"] if i["kind"] == "kiwix"]} for lg in x["langs"]],
-                          "info": x.get("info") or ""}
-                self.lst.addItem(x["list"], {"content": {"list": x["list"], "langs": x["langs"], "missing": x.get("missing") or []},
-                                             "description": content.list_description(parsed), "name": x["list"]})
+                parsed = {
+                    "langs": [
+                        {
+                            "lang": lg["lang"],
+                            "wikis": [i["name"] for i in lg["items"] if i["kind"] == "wiki"],
+                            "kiwix": [i["name"] for i in lg["items"] if i["kind"] == "kiwix"],
+                        }
+                        for lg in x["langs"]
+                    ],
+                    "info": x.get("info") or "",
+                }
+                self.lst.addItem(
+                    x["list"],
+                    {
+                        "content": {"list": x["list"], "langs": x["langs"], "missing": x.get("missing") or []},
+                        "description": content.list_description(parsed),
+                        "name": x["list"],
+                    },
+                )
         else:
             active = self._active = self.store.jobs.activity()
             for img in sorted(self.store.local_images(), key=lambda i: (i["manual"], i["name"])):
                 if ("image", img["name"]) in active:
                     continue  # listed below as still downloading
                 label = _("{name} (added manually)", name=img["name"]) if img["manual"] else img["name"]
-                self.image.addItem(label, {"name": img["name"], "description": content.image_description(img["name"]),
-                                           "boot": img["plan"].get("boot"), "manual": img["manual"]})
+                self.image.addItem(
+                    label,
+                    {
+                        "name": img["name"],
+                        "description": content.image_description(img["name"]),
+                        "boot": img["plan"].get("boot"),
+                        "manual": img["manual"],
+                    },
+                )
             for x in sorted(self.store.local_lists(), key=lambda x: (x["manual"], x["name"])):
                 if ("list", x["name"]) in active:
                     continue
                 label = _("{name} (added manually)", name=x["name"]) if x["manual"] else x["name"]
-                self.lst.addItem(label, {"name": x["name"], "description": content.list_description(x["parsed"]),
-                                             "missing": x["missing"]})
+                self.lst.addItem(
+                    label,
+                    {"name": x["name"], "description": content.list_description(x["parsed"]), "missing": x["missing"]},
+                )
             # downloads that are running or waiting: shown, but cannot be chosen
-            for (kind, name) in sorted(active):
+            for kind, name in sorted(active):
                 combo = self.image if kind == "image" else self.lst
                 combo.addItem(_("{name} - still downloading", name=name), None)
                 item = combo.model().item(combo.count() - 1)
@@ -678,8 +748,12 @@ class InstallDialog(QDialog):
                 if keep and (combo.itemData(i) or {}).get("name") == keep.get("name"):
                     combo.setCurrentIndex(i)
         first = self.image.itemData(1) if self.image.count() > 1 else None
-        if (self.image.currentIndex() <= 0 and first and not any(t.get("installed") for t in self.targets)
-                and not first.get("manual")):
+        if (
+            self.image.currentIndex() <= 0
+            and first
+            and not any(t.get("installed") for t in self.targets)
+            and not first.get("manual")
+        ):
             self.image.setCurrentIndex(1)
         self.image.blockSignals(False)
         self.lst.blockSignals(False)
@@ -748,34 +822,77 @@ class InstallDialog(QDialog):
             cv = (t.get("report") or {}).get("client_version")
             if needs_new_client((plan or {}).get("image")) and versions.compare(cv, NEW_IMAGE_CLIENT) == -1:
                 blocked.append(s)
-                warnings.append(name + _("The stick has client {client}, which cannot install this image. Update the stick to {server}.",
-                                         client=cv, server=__version__))
+                warnings.append(
+                    name
+                    + _(
+                        "The stick has client {client}, which cannot install this image. Update the stick to {server}.",
+                        client=cv,
+                        server=__version__,
+                    )
+                )
             if img and pr.get("uefi") is False and not (boot or {}).get("bios"):
-                warnings.append(name + _("Started in legacy BIOS mode; the image needs UEFI. Switch the BIOS to UEFI and start the stick again."))
+                warnings.append(
+                    name
+                    + _(
+                        "Started in legacy BIOS mode; the image needs UEFI. Switch the BIOS to UEFI and start the stick again."
+                    )
+                )
             if img and pr.get("uefi") is False and boot and boot.get("bios") and boot.get("uefi"):
-                warnings.append(name + _("The stick was started in legacy BIOS mode: no UEFI boot entry can be set, so the "
-                                         "laptop will start the system only in legacy mode (CSM). For UEFI, start the stick in UEFI mode."))
+                warnings.append(
+                    name
+                    + _(
+                        "The stick was started in legacy BIOS mode: no UEFI boot entry can be set, so the "
+                        "laptop will start the system only in legacy mode (CSM). For UEFI, start the stick in UEFI mode."
+                    )
+                )
             if img and pr.get("uefi") and boot and boot.get("bios") and not boot.get("uefi"):
-                warnings.append(name + _("The image starts only in legacy BIOS mode: switch the BIOS to legacy mode (CSM) after the installation."))
+                warnings.append(
+                    name
+                    + _(
+                        "The image starts only in legacy BIOS mode: switch the BIOS to legacy mode (CSM) after the installation."
+                    )
+                )
             free = pr.get("ram_free")
             if free and frag + RAM_RESERVE > free:
                 most = max(MIN_FRAGMENT_MB, int((free - RAM_RESERVE) / 1024 / 1024) // 64 * 64)
-                warnings.append(name + _("Only {free} of RAM free; choose fragments of at most {most} MB.",
-                                         free=content.human(free), most=most))
+                warnings.append(
+                    name
+                    + _(
+                        "Only {free} of RAM free; choose fragments of at most {most} MB.",
+                        free=fmt.fmt_bytes(free),
+                        most=most,
+                    )
+                )
             gb = layout.min_disk_gb((lst or {}).get("name") or "")
             if gb and disk.get("size_bytes") and disk["size_bytes"] < gb * 1e9:
-                warnings.append(name + _("The disk has {size}; the language package needs at least {n} GB.",
-                                         size=content.human(disk["size_bytes"]), n=gb))
+                warnings.append(
+                    name
+                    + _(
+                        "The disk has {size}; the language package needs at least {n} GB.",
+                        size=fmt.fmt_bytes(disk["size_bytes"]),
+                        n=gb,
+                    )
+                )
             if not disk:
                 warnings.append(name + _("No disk to install on"))
             elif img and (self.drive() or {}).get("disk") and self.drive()["disk"] == disk.get("name"):
                 blocked.append(s)  # blocks the installation as well
-                warnings.append(name + _("The content is on {disk}; choose another disk for the image.", disk=disk["name"]))
+                warnings.append(
+                    name + _("The content is on {disk}; choose another disk for the image.", disk=disk["name"])
+                )
             if plan and (plan.get("image") or plan.get("content")) and pr and not pr.get("error"):
                 media = self.drive() or {}
-                est = estimate.estimate(plan, disk, t.get("report"), "drive" if media else "server",
-                                        server_link=self.links.get(t.get("ip")), client_link=pr.get("link"),
-                                        media=media, laptops=laptops, verify=self.verify.isChecked())
+                est = estimate.estimate(
+                    plan,
+                    disk,
+                    t.get("report"),
+                    "drive" if media else "server",
+                    server_link=self.links.get(t.get("ip")),
+                    client_link=pr.get("link"),
+                    media=media,
+                    laptops=laptops,
+                    verify=self.verify.isChecked(),
+                )
                 total = fmt.fmt_duration(est["seconds"]) or _("a moment")
                 if len(self.targets) == 1:
                     lines.append("<b>" + _("Time needed: {t}", t=total) + "</b>")
@@ -785,7 +902,7 @@ class InstallDialog(QDialog):
         if plan and (plan.get("image") or plan.get("content")):
             size = layout.plan_bytes(plan)
             n = layout.plan_fragments(plan, frag)
-            lines.append(_("{size} in {n} fragments", size=content.human(size), n=n))
+            lines.append(_("{size} in {n} fragments", size=fmt.fmt_bytes(size), n=n))
         waiting = [t for t in self.targets if t["serial"] not in self.probes]
         if waiting:
             lines.append(_("Asking the laptops…"))
@@ -793,7 +910,8 @@ class InstallDialog(QDialog):
         self.warnings.setText("\n".join(warnings))
         self.warnings.setVisible(bool(warnings))
         ok = bool(plan and (plan.get("image") or plan.get("content"))) and all(
-            self.disk_combos[t["serial"]].currentData() for t in self.targets)
+            self.disk_combos[t["serial"]].currentData() for t in self.targets
+        )
         if img and not self.erase.isChecked():
             ok = False
         if blocked:

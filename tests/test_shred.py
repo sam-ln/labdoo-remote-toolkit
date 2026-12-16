@@ -37,8 +37,13 @@ def test_ata_security_parse(monkeypatch):
     monkeypatch.setattr(shred, "run", lambda *a, **k: (0, HDPARM, ""))
     s = shred.ata_security("/dev/sda")
     assert s == {
-        "supported": True, "enabled": False, "frozen": False, "locked": False,
-        "enhanced": True, "minutes": 2, "enhanced_minutes": 4,
+        "supported": True,
+        "enabled": False,
+        "frozen": False,
+        "locked": False,
+        "enhanced": True,
+        "minutes": 2,
+        "enhanced_minutes": 4,
     }
     monkeypatch.setattr(shred, "run", lambda *a, **k: (0, HDPARM.replace("not\tfrozen", "\tfrozen"), ""))
     assert shred.ata_security("/dev/sda")["frozen"] is True
@@ -55,7 +60,9 @@ def test_overwrite_progress(monkeypatch):
 
     monkeypatch.setattr(shred, "_stream", fake_stream)
     prog = []
-    rc, method = shred.overwrite({"path": "/dev/x"}, shred.options({"passes": 2, "pattern": "zeros"}), print, prog.append)
+    rc, method = shred.overwrite(
+        {"path": "/dev/x"}, shred.options({"passes": 2, "pattern": "zeros"}), print, prog.append
+    )
     assert rc == 0 and method == "overwrite 2x zeros"
     assert seen == [["shred", "-v", "-n", "0", "-z", "/dev/x"]] * 2
     assert prog == [0.0, 0.25, 0.5, 0.75]
@@ -90,11 +97,15 @@ def test_overwrite_resumes_through_a_loop_device(monkeypatch):
     monkeypatch.setattr(shred, "run", fake_run)
     o = shred.options({"passes": 2, "zero_pass": True})
     disk = {"path": "/dev/sda", "size_bytes": 1024 * mib}
-    rc, method = shred.overwrite(disk, o, print, lambda f: None, start={"pass": 1, "offset": 300 * mib},
-                                 checkpoint=points.append)
+    rc, method = shred.overwrite(
+        disk, o, print, lambda f: None, start={"pass": 1, "offset": 300 * mib}, checkpoint=points.append
+    )
     assert rc == 0 and method == "overwrite 2x random + zeros"
     assert seen == [["shred", "-v", "-n", "1", "/dev/loop3"], ["shred", "-v", "-n", "0", "-z", "/dev/sda"]]
-    assert ran[0] == ["losetup", "-f", "--show", "-o", str(300 * mib), "/dev/sda"] and ["losetup", "-d", "/dev/loop3"] in ran
+    assert (
+        ran[0] == ["losetup", "-f", "--show", "-o", str(300 * mib), "/dev/sda"]
+        and ["losetup", "-d", "/dev/loop3"] in ran
+    )
     # the loop device starts at 300 MiB: its 99 MiB are 399 MiB on the drive
     assert points[0] == {"pass": 1, "offset": 399 * mib} and points[1] == {"pass": 2, "offset": 0}
     assert points[-1] == {"pass": 3, "offset": 0}
@@ -104,8 +115,13 @@ def test_overwrite_starts_the_pass_again_without_a_loop_device(monkeypatch):
     seen = []
     monkeypatch.setattr(shred, "_stream", lambda cmd, say, **kw: seen.append(cmd) or 0)
     monkeypatch.setattr(shred, "run", lambda cmd, **kw: (1, "", "no loop"))
-    rc, _ = shred.overwrite({"path": "/dev/sda", "size_bytes": 10 ** 9}, shred.options({"passes": 1}), print,
-                            lambda f: None, start={"pass": 0, "offset": 5000})
+    rc, _ = shred.overwrite(
+        {"path": "/dev/sda", "size_bytes": 10**9},
+        shred.options({"passes": 1}),
+        print,
+        lambda f: None,
+        start={"pass": 0, "offset": 5000},
+    )
     assert rc == 0 and seen == [["shred", "-v", "-n", "1", "/dev/sda"]]
 
 
@@ -122,8 +138,10 @@ def test_resume_checks_the_drives(monkeypatch):
 
 
 def test_shred_all_resumes_and_reports_checkpoints(monkeypatch):
-    disks = [{"name": "sda", "serial": "A", "size_bytes": 100, "type": "HDD", "size": "100 B", "path": "/dev/sda"},
-             {"name": "sdb", "serial": "B", "size_bytes": 100, "type": "HDD", "size": "100 B", "path": "/dev/sdb"}]
+    disks = [
+        {"name": "sda", "serial": "A", "size_bytes": 100, "type": "HDD", "size": "100 B", "path": "/dev/sda"},
+        {"name": "sdb", "serial": "B", "size_bytes": 100, "type": "HDD", "size": "100 B", "path": "/dev/sdb"},
+    ]
     monkeypatch.setattr(shred, "plan", lambda exclude: disks)
     got = {}
 

@@ -74,15 +74,36 @@ CREATE TABLE IF NOT EXISTS meta (
 # tasks_go: 1 = "Run tasks" was clicked (setting "Start tasks immediately" off)
 # jobs_seen: JSON {"run", "n"}: the laptop's own jobs up to number n of that run are listed already
 EXTRA_COLUMNS = (
-    "labdoo_id TEXT", "labdoo_status TEXT", "labdoo_model TEXT", "notes TEXT", "manual TEXT", "markers TEXT",
-    "installed TEXT", "install_state TEXT", "tasks_shutdown INTEGER", "tasks_go INTEGER", "jobs_seen TEXT",
+    "labdoo_id TEXT",
+    "labdoo_status TEXT",
+    "labdoo_model TEXT",
+    "notes TEXT",
+    "manual TEXT",
+    "markers TEXT",
+    "installed TEXT",
+    "install_state TEXT",
+    "tasks_shutdown INTEGER",
+    "tasks_go INTEGER",
+    "jobs_seen TEXT",
 )
 # tasks (server/tasks.py): seq = order in the list, job = id of the laptop's
 # job (the command id, or "local:N" from the console), run = the client run,
 # checkpoint = the job's last state to resume from (JSON), request = "pause"
 # or "cancel" sent and not done yet
-TASK_FIELDS = ("state", "started", "finished", "job", "run", "error", "reviewed", "tries", "params", "seq",
-               "checkpoint", "request")
+TASK_FIELDS = (
+    "state",
+    "started",
+    "finished",
+    "job",
+    "run",
+    "error",
+    "reviewed",
+    "tries",
+    "params",
+    "seq",
+    "checkpoint",
+    "request",
+)
 
 
 def merge(dst, src):
@@ -177,7 +198,9 @@ class Database:
             row = self.conn.execute("SELECT report FROM devices WHERE serial=?", (serial,)).fetchone()
             if row is None:  # deleted while connected
                 now = time.time()
-                self.conn.execute("INSERT INTO devices(serial, first_seen, last_seen) VALUES(?,?,?)", (serial, now, now))
+                self.conn.execute(
+                    "INSERT INTO devices(serial, first_seen, last_seen) VALUES(?,?,?)", (serial, now, now)
+                )
             current = json.loads(row["report"]) if row and row["report"] else {}
             new = dict(part) if replace else merge(current, part)
             # server-side records survive a full resend from the client
@@ -219,17 +242,23 @@ class Database:
                 manual.pop(key, None)
             else:
                 manual[key] = value
-            self.conn.execute("UPDATE devices SET manual=? WHERE serial=?", (json.dumps(manual) if manual else None, serial))
+            self.conn.execute(
+                "UPDATE devices SET manual=? WHERE serial=?", (json.dumps(manual) if manual else None, serial)
+            )
             self.conn.commit()
 
     def set_install_state(self, serial, state):
         with self.lock:
-            self.conn.execute("UPDATE devices SET install_state=? WHERE serial=?", (json.dumps(state) if state else None, serial))
+            self.conn.execute(
+                "UPDATE devices SET install_state=? WHERE serial=?", (json.dumps(state) if state else None, serial)
+            )
             self.conn.commit()
 
     def set_installed(self, serial, installed):
         with self.lock:
-            self.conn.execute("UPDATE devices SET installed=? WHERE serial=?", (json.dumps(installed) if installed else None, serial))
+            self.conn.execute(
+                "UPDATE devices SET installed=? WHERE serial=?", (json.dumps(installed) if installed else None, serial)
+            )
             self.conn.commit()
 
     def set_notes(self, serial, text):
@@ -269,6 +298,7 @@ class Database:
         """Insert or replace a laptop's stored values (import of an export).
         fields: hostname, ip, first_seen, last_seen, report, labdoo_*,
         notes, manual, installed; missing ones are left empty."""
+
         def js(v):
             return json.dumps(v) if v else None
 
@@ -283,7 +313,7 @@ class Database:
             fields.get("labdoo_model"),
             fields.get("notes"),
             js(fields.get("manual")),
-            js(sorted(set(int(i) for i in marker_ids))),
+            js(sorted({int(i) for i in marker_ids})),
             js(fields.get("installed")),
         )
         with self.lock:
@@ -366,7 +396,7 @@ class Database:
 
     def set_device_markers(self, serial, ids):
         with self.lock:
-            self._store_markers(serial, sorted(set(int(i) for i in ids)))
+            self._store_markers(serial, sorted({int(i) for i in ids}))
             self.conn.commit()
 
     def seed_markers(self, examples):
@@ -400,9 +430,7 @@ class Database:
     def finish_command(self, cid, rc, error):
         status = "ok" if (rc == 0 and not error) else "failed"
         with self.lock:
-            self.conn.execute(
-                "UPDATE commands SET status=?, rc=?, error=? WHERE id=?", (status, rc, error, cid)
-            )
+            self.conn.execute("UPDATE commands SET status=?, rc=?, error=? WHERE id=?", (status, rc, error, cid))
             self.conn.commit()
 
     def commands(self, serial, limit=50):
@@ -431,24 +459,50 @@ class Database:
             d["checkpoint"] = None
         return d
 
-    def add_task(self, serial, kind, params, state="queued", origin="server", log="", job=None, run=None,
-                 first=False, checkpoint=None):
+    def add_task(
+        self,
+        serial,
+        kind,
+        params,
+        state="queued",
+        origin="server",
+        log="",
+        job=None,
+        run=None,
+        first=False,
+        checkpoint=None,
+    ):
         """A new task at the end of the list, or before the planned ones (first)."""
         now = time.time()
         with self.lock:
             last = self.conn.execute("SELECT MAX(seq) FROM tasks WHERE serial=?", (serial,)).fetchone()[0]
             seq = (last or 0) + 1
             if first:
-                low = self.conn.execute("SELECT MIN(seq) FROM tasks WHERE serial=? AND state='queued'",
-                                        (serial,)).fetchone()[0]
+                low = self.conn.execute(
+                    "SELECT MIN(seq) FROM tasks WHERE serial=? AND state='queued'", (serial,)
+                ).fetchone()[0]
                 if low is not None:  # between the planned ones and those before them
-                    high = self.conn.execute("SELECT MAX(seq) FROM tasks WHERE serial=? AND seq<?", (serial, low)).fetchone()[0]
+                    high = self.conn.execute(
+                        "SELECT MAX(seq) FROM tasks WHERE serial=? AND seq<?", (serial, low)
+                    ).fetchone()[0]
                     seq = (high + low) / 2 if high is not None else low - 1
             cur = self.conn.execute(
                 "INSERT INTO tasks(serial, seq, kind, params, state, origin, created, started, job, run, log, checkpoint)"
                 " VALUES(?,?,?,?,?,?,?,?,?,?,?,?)",
-                (serial, seq, kind, json.dumps(params or {}), state, origin, now, now if state == "running" else None,
-                 job, run, log, json.dumps(checkpoint) if checkpoint else None),
+                (
+                    serial,
+                    seq,
+                    kind,
+                    json.dumps(params or {}),
+                    state,
+                    origin,
+                    now,
+                    now if state == "running" else None,
+                    job,
+                    run,
+                    log,
+                    json.dumps(checkpoint) if checkpoint else None,
+                ),
             )
             self.conn.commit()
             return cur.lastrowid
@@ -486,7 +540,9 @@ class Database:
     def tasks_by_job(self, serial, job):
         """Tasks of the laptop with this job id, oldest first."""
         with self.lock:
-            rows = self.conn.execute("SELECT * FROM tasks WHERE serial=? AND job=? ORDER BY id", (serial, job)).fetchall()
+            rows = self.conn.execute(
+                "SELECT * FROM tasks WHERE serial=? AND job=? ORDER BY id", (serial, job)
+            ).fetchall()
         return [self._task(r) for r in rows]
 
     def tasks_in_state(self, state):
@@ -539,5 +595,7 @@ class Database:
 
     def set_jobs_seen(self, serial, run, n):
         with self.lock:
-            self.conn.execute("UPDATE devices SET jobs_seen=? WHERE serial=?", (json.dumps({"run": run, "n": n}), serial))
+            self.conn.execute(
+                "UPDATE devices SET jobs_seen=? WHERE serial=?", (json.dumps({"run": run, "n": n}), serial)
+            )
             self.conn.commit()

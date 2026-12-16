@@ -11,6 +11,7 @@ PATH runs with its output in the log.
 
 import asyncio
 import json
+import logging
 import os
 import re
 import shlex
@@ -21,6 +22,8 @@ import sys
 from ..common import fmt
 from ..common import jobs as J
 from . import control, shred
+
+log = logging.getLogger(__name__)
 
 LOG_FILE = "/tmp/labdoo-rtk-client.log"
 DEBUG_LOG_FILE = "/tmp/labdoo-rtk-client-debug.log"
@@ -38,10 +41,15 @@ COMMANDS = [
     Command("help", "[command]", "list the commands, or explain one", ("?",)),
     Command("status", "", "server connection and what runs on this laptop"),
     Command("test", "", "run all hardware checks and tests", ("tests", "recheck")),
-    Command("shred", "[all|<drive>...] [random|zeros] [<passes>] [shutdown|stay-on] [ssd-erase]",
-            "wipe drives", ("wipe",)),
-    Command("install", "[<image folder>|no-image] [<package .txt>|no-package] [to <disk>] [hostname <name>] "
-            "[no-check] [shutdown|stay-on]", "install a Labdoo image and language package from a drive on this laptop"),
+    Command(
+        "shred", "[all|<drive>...] [random|zeros] [<passes>] [shutdown|stay-on] [ssd-erase]", "wipe drives", ("wipe",)
+    ),
+    Command(
+        "install",
+        "[<image folder>|no-image] [<package .txt>|no-package] [to <disk>] [hostname <name>] "
+        "[no-check] [shutdown|stay-on]",
+        "install a Labdoo image and language package from a drive on this laptop",
+    ),
     Command("pause", "", "pause the wipe or installation; resume goes on from there"),
     Command("resume", "", "go on with the paused wipe or installation"),
     Command("cancel", "", "cancel the running or paused wipe or installation"),
@@ -55,18 +63,31 @@ COMMANDS = [
 ]
 BY_NAME = {c.name: c for c in COMMANDS} | {a: c for c in COMMANDS for a in c.aliases}
 
-SHRED_WORDS = {"all": "every drive that may be wiped", "random": "random data (Labdoo standard)", "zeros": "zeros",
-               "shutdown": "switch off when done", "stay-on": "stay on when done",
-               "ssd-erase": "also the SSD's built-in erase", "zero-pass": "a last pass with zeros"}
-INSTALL_WORDS = {"no-image": "only the language package", "no-package": "only the image",
-                 "to": "the disk to install on", "hostname": "name of the laptop",
-                 "no-check": "do not read the written image back", "check": "read the written image back (default)",
-                 "shutdown": "switch off when done", "stay-on": "stay on when done"}
+SHRED_WORDS = {
+    "all": "every drive that may be wiped",
+    "random": "random data (Labdoo standard)",
+    "zeros": "zeros",
+    "shutdown": "switch off when done",
+    "stay-on": "stay on when done",
+    "ssd-erase": "also the SSD's built-in erase",
+    "zero-pass": "a last pass with zeros",
+}
+INSTALL_WORDS = {
+    "no-image": "only the language package",
+    "no-package": "only the image",
+    "to": "the disk to install on",
+    "hostname": "name of the laptop",
+    "no-check": "do not read the written image back",
+    "check": "read the written image back (default)",
+    "shutdown": "switch off when done",
+    "stay-on": "stay on when done",
+}
 JOB_NAME = {J.WIPE: "wipe", J.INSTALL: "installation", J.TESTS: "tests"}
 KEEP_NAME = "labdoo-000xxxxx"  # as on the server: leave the image's hostname
 
 
 # ---------------------------------------------------------------- programs
+
 
 def _terminal(cmd):
     """Run a text program in its own terminal window."""
@@ -104,18 +125,38 @@ def _first(*candidates):
 
 # name: (aliases, description, how to find the command)
 PROGRAMS = {
-    "connman": (("cmst",), "network and Wi-Fi settings",
-                lambda: _first(lambda: _desktop_exec("cmst"), ["cmst"], ["connman-gtk"])),
+    "connman": (
+        ("cmst",),
+        "network and Wi-Fi settings",
+        lambda: _first(lambda: _desktop_exec("cmst"), ["cmst"], ["connman-gtk"]),
+    ),
     "zzzfm": (("files", "zzfm"), "file manager", lambda: _first(["zzzfm"], ["spacefm"], ["pcmanfm"], ["thunar"])),
-    "terminal": (("lxterminal",), "terminal window", lambda: _first(["lxterminal"], ["x-terminal-emulator"], ["xterm"])),
+    "terminal": (
+        ("lxterminal",),
+        "terminal window",
+        lambda: _first(["lxterminal"], ["x-terminal-emulator"], ["xterm"]),
+    ),
     "gparted": ((), "partitions and drives", lambda: _first(lambda: _desktop_exec("gparted"), ["gparted"])),
-    "gsmartcontrol": (("smart",), "drive health",
-                      lambda: _first(lambda: _desktop_exec("gsmartcontrol"), ["gsmartcontrol"])),
-    "htop": (("tasks", "top"), "running programs, CPU and memory",
-             lambda: _first(lambda: _which("htop") and _terminal(["htop"]), lambda: _terminal(["top"]))),
-    "sound": (("alsamixer", "pavucontrol"), "volume and speakers",
-              lambda: _first(["pavucontrol"], lambda: _which("alsamixer") and _terminal(["alsamixer"]))),
-    "browser": (("firefox",), "web browser", lambda: _first(["x-www-browser"], ["firefox-esr"], ["firefox"], ["chromium"])),
+    "gsmartcontrol": (
+        ("smart",),
+        "drive health",
+        lambda: _first(lambda: _desktop_exec("gsmartcontrol"), ["gsmartcontrol"]),
+    ),
+    "htop": (
+        ("tasks", "top"),
+        "running programs, CPU and memory",
+        lambda: _first(lambda: _which("htop") and _terminal(["htop"]), lambda: _terminal(["top"])),
+    ),
+    "sound": (
+        ("alsamixer", "pavucontrol"),
+        "volume and speakers",
+        lambda: _first(["pavucontrol"], lambda: _which("alsamixer") and _terminal(["alsamixer"])),
+    ),
+    "browser": (
+        ("firefox",),
+        "web browser",
+        lambda: _first(["x-www-browser"], ["firefox-esr"], ["firefox"], ["chromium"]),
+    ),
     "debuglog": ((), "the full client log", lambda: _terminal(["less", "+F", DEBUG_LOG_FILE])),
 }
 PROGRAM_OF = {n: n for n in PROGRAMS} | {a: n for n, (al, _t, _f) in PROGRAMS.items() for a in al}
@@ -128,6 +169,7 @@ def available_programs():
         try:
             cmd = find()
         except Exception:
+            log.debug("looking for %s failed", name, exc_info=True)
             cmd = None
         if cmd:
             out[name] = (text, cmd)
@@ -141,11 +183,18 @@ def _env():
 
 
 def launch(cmd):
-    subprocess.Popen(cmd, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
-                     start_new_session=True, env=_env())
+    subprocess.Popen(
+        cmd,
+        stdin=subprocess.DEVNULL,
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+        start_new_session=True,
+        env=_env(),
+    )
 
 
 # ---------------------------------------------------------------- parsing
+
 
 def parse_shred(tokens, drive_names):
     """Words after "shred" -> (options, errors). Keys only for what was
@@ -241,7 +290,7 @@ def valid_hostname(name):
 
 
 def parse_address(text):
-    """"10.0.0.5", "10.0.0.5:47810", "10.0.0.5 47810", "auto" -> (host, port or None)."""
+    """ "10.0.0.5", "10.0.0.5:47810", "10.0.0.5 47810", "auto" -> (host, port or None)."""
     words = text.split()
     if not words:
         return "", None
@@ -270,10 +319,12 @@ def _job_text(job, act):
     p = act.get("progress")
     left = fmt.fmt_duration(act.get("eta"))
     step = install_step(act.get("install")) if job == "install" else ""
-    return (("wiping" if job == "wipe" else "installing")
-            + (f" {p * 100:.0f} %" if isinstance(p, (int, float)) else "")
-            + (f" ({step})" if step else "")
-            + (f", {left} left" if left else ""))
+    return (
+        ("wiping" if job == "wipe" else "installing")
+        + (f" {p * 100:.0f} %" if isinstance(p, (int, float)) else "")
+        + (f" ({step})" if step else "")
+        + (f", {left} left" if left else "")
+    )
 
 
 def install_step(info):
@@ -327,6 +378,7 @@ def status_lines(st):
 
 # ---------------------------------------------------------------- service
 
+
 def socket_path():
     for p in control.SOCKETS:
         if os.path.exists(p):
@@ -364,6 +416,7 @@ async def request(req, timeout=None):
 
 
 # ---------------------------------------------------------------- console
+
 
 class Console:
     def __init__(self, ask=None, say=None, launch_fn=launch):
@@ -410,8 +463,11 @@ class Console:
             out = [(c.name, c.text) for c in COMMANDS if c.name.startswith(prefix)]
             out += [(n, t) for n, (t, _c) in self.programs.items() if n.startswith(prefix)]
             if prefix:
-                out += [(a, PROGRAMS[n][1]) for a, n in PROGRAM_OF.items()
-                        if a != n and a.startswith(prefix) and n in self.programs]
+                out += [
+                    (a, PROGRAMS[n][1])
+                    for a, n in PROGRAM_OF.items()
+                    if a != n and a.startswith(prefix) and n in self.programs
+                ]
             return out
         cmd = BY_NAME.get(words[0].lower())
         current = "" if text.endswith(" ") else words[-1].lower()
@@ -455,6 +511,7 @@ class Console:
     def background(self, title, req, done_text="done"):
         """Send a command and report its end without blocking the input
         (done_text None: nothing on success, e.g. when only the start is confirmed)."""
+
         async def run():
             try:
                 done = await request(req)
@@ -503,8 +560,14 @@ class Console:
     async def run_program(self, argv):
         try:
             proc = await asyncio.create_subprocess_exec(
-                _which(argv[0]), *argv[1:], stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
-                stderr=subprocess.STDOUT, env=_env(), start_new_session=True)
+                _which(argv[0]),
+                *argv[1:],
+                stdin=subprocess.DEVNULL,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.STDOUT,
+                env=_env(),
+                start_new_session=True,
+            )
         except OSError as exc:
             self.error(f"{argv[0]}: {exc}")
             return
@@ -543,8 +606,9 @@ class Console:
             self.info(f"{c.name:<{width}}  {c.text}")
         self.info("Programs: " + ", ".join(f"{n} ({t})" for n, (t, _c) in self.programs.items()))
         self.info("Other program names run the program and show its output.")
-        self.info("Tab completes; help <command> shows the parameters; Ctrl+C cancels a question; "
-                  "PageUp/PageDown scroll.")
+        self.info(
+            "Tab completes; help <command> shows the parameters; Ctrl+C cancels a question; PageUp/PageDown scroll."
+        )
 
     async def cmd_status(self, args):
         st = await request({"op": "status"}, timeout=10)
@@ -564,8 +628,11 @@ class Console:
         st = await request({"op": "status"}, timeout=10)
         busy = [j for j in st.get("jobs") or [] if j in ("wipe", "install")]
         if busy:
-            what = ("A wipe is running; it stops (the server can resume it later)." if busy[0] == "wipe"
-                    else "An installation is running; it stops (the server can resume it later).")
+            what = (
+                "A wipe is running; it stops (the server can resume it later)."
+                if busy[0] == "wipe"
+                else "An installation is running; it stops (the server can resume it later)."
+            )
             if not _yes(await self.ask(f"{what} {verb} anyway? ", ["yes", "no"], "no", "yes or no")):
                 self.info("cancelled")
                 return
@@ -587,11 +654,19 @@ class Console:
         if job is None and how == "cancel" and st.get("paused"):
             job = st["paused"]
         if job is None:
-            self.info("no wipe or installation running" + (" (the paused one goes on with resume)" if st.get("paused") else ""))
+            self.info(
+                "no wipe or installation running"
+                + (" (the paused one goes on with resume)" if st.get("paused") else "")
+            )
             return
         name = JOB_NAME[job]
-        if how == "cancel" and job == J.WIPE and not _yes(await self.ask(
-                "Cancel the wipe? The drives stay only partly wiped. ", ["yes", "no"], "no", "yes or no")):
+        if (
+            how == "cancel"
+            and job == J.WIPE
+            and not _yes(
+                await self.ask("Cancel the wipe? The drives stay only partly wiped. ", ["yes", "no"], "no", "yes or no")
+            )
+        ):
             self.info("not cancelled")
             return
         done = "paused - resume goes on from here" if how == "pause" else "cancelled"
@@ -613,8 +688,11 @@ class Console:
             self.error(busy)
             return
         name = JOB_NAME[st["paused"]]
-        self.background(name, {"op": "run", "action": "resume"},
-                        done_text="all drives wiped" if st["paused"] == J.WIPE else "installed")
+        self.background(
+            name,
+            {"op": "run", "action": "resume"},
+            done_text="all drives wiped" if st["paused"] == J.WIPE else "installed",
+        )
 
     async def cmd_disconnect(self, args):
         await self._connection("disconnect")
@@ -632,7 +710,9 @@ class Console:
     async def cmd_connect(self, args):
         text = " ".join(args)
         if not args:
-            text = await self.ask("Server address: ", ["auto"], "auto", "IP or IP:port, auto = find the server on the network")
+            text = await self.ask(
+                "Server address: ", ["auto"], "auto", "IP or IP:port, auto = find the server on the network"
+            )
         try:
             host, port = parse_address(text)
         except ValueError as exc:
@@ -681,8 +761,12 @@ class Console:
             for d in disks:
                 self.info(f"  {disk_line(d)}" + (f"  (not wiped: {d['why']})" if not d.get("target") else ""))
             while True:
-                answer = await self.ask("Which drives? ", ["all"] + sorted(self.drive_names), "all",
-                                        "Enter = all drives that may be wiped, or names, e.g. sda")
+                answer = await self.ask(
+                    "Which drives? ",
+                    ["all"] + sorted(self.drive_names),
+                    "all",
+                    "Enter = all drives that may be wiped, or names, e.g. sda",
+                )
                 got, errs = parse_shred(answer.split() or ["all"], self.drive_names)
                 if errs or "disks" not in got or set(got) - {"disks"}:
                     self.error("; ".join(errs) or "names of drives, or all")
@@ -706,14 +790,22 @@ class Console:
         if "shutdown" not in o:
             asked = True
             o["shutdown"] = _yes(await self._choice("Shut down when done? ", ["yes", "no"], "no"))
-        params = {"passes": o["passes"], "pattern": o["pattern"], "shutdown": o["shutdown"],
-                  "secure_erase": bool(o.get("secure_erase")), "zero_pass": bool(o.get("zero_pass"))}
+        params = {
+            "passes": o["passes"],
+            "pattern": o["pattern"],
+            "shutdown": o["shutdown"],
+            "secure_erase": bool(o.get("secure_erase")),
+            "zero_pass": bool(o.get("zero_pass")),
+        }
         if o["disks"] != "all":
             params["disks"] = o["disks"]
         names = ", ".join(d["name"] for d in chosen)
         what = f"{names} with {shred.describe(shred.options(params))}" + (", then shut down" if o["shutdown"] else "")
-        if asked and not _yes(await self.ask(f"Wipe {what}? Everything on the drives is lost. ", ["yes", "no"], "no",
-                                             "yes starts the wipe")):
+        if asked and not _yes(
+            await self.ask(
+                f"Wipe {what}? Everything on the drives is lost. ", ["yes", "no"], "no", "yes starts the wipe"
+            )
+        ):
             self.info("cancelled")
             return
         self.info(f"wiping {what}")
@@ -743,8 +835,9 @@ class Console:
             plan = {"image": image_plan, "content": content_plan}
         else:
             for key, question, hint in (
-                    ("image", "Image folder: ", "a folder with a Clonezilla image, or none"),
-                    ("package", "Language package: ", "a list file in wiki-archive/content_list, or none")):
+                ("image", "Image folder: ", "a folder with a Clonezilla image, or none"),
+                ("package", "Language package: ", "a list file in wiki-archive/content_list, or none"),
+            ):
                 if key not in o:
                     asked = True
                     answer = await self.ask(question, ["none"], "none", hint, paths=True)
@@ -781,8 +874,12 @@ class Console:
         if image and "hostname" not in o:
             asked = True
             while True:
-                answer = await self.ask("Hostname: ", [KEEP_NAME], KEEP_NAME,
-                                        "labdoo- and the 9-digit Labdoo ID, e.g. labdoo-000067212; Enter keeps the image's name")
+                answer = await self.ask(
+                    "Hostname: ",
+                    [KEEP_NAME],
+                    KEEP_NAME,
+                    "labdoo- and the 9-digit Labdoo ID, e.g. labdoo-000067212; Enter keeps the image's name",
+                )
                 if valid_hostname(answer):
                     o["hostname"] = answer
                     break
@@ -798,18 +895,30 @@ class Console:
         size = _size_gb(disk.get("size"))
         warn = f" The language package needs at least {gb} GB." if gb and size and size < gb else ""
         if asked:
-            q = (f"Install {what} on {o['disk']}? Everything on {o['disk']} is lost.{warn} " if image
-                 else f"Install {what} into the system on {o['disk']}?{warn} ")
+            q = (
+                f"Install {what} on {o['disk']}? Everything on {o['disk']} is lost.{warn} "
+                if image
+                else f"Install {what} into the system on {o['disk']}?{warn} "
+            )
             if not _yes(await self.ask(q, ["yes", "no"], "no", "yes starts the installation")):
                 self.info("cancelled")
                 return
         elif warn:
             self.error(warn.strip())
-        params = {"plan": plan, "disk": o["disk"], "hostname": o.get("hostname") or KEEP_NAME,
-                  "shutdown": o["shutdown"], "source": "drive", "media": root, "verify": o.get("verify", True)}
+        params = {
+            "plan": plan,
+            "disk": o["disk"],
+            "hostname": o.get("hostname") or KEEP_NAME,
+            "shutdown": o["shutdown"],
+            "source": "drive",
+            "media": root,
+            "verify": o.get("verify", True),
+        }
         if roots:
             params["media_roots"] = roots  # the image and the package on different drives
-        self.info(f"installing {what} on {o['disk']}" + ("" if o.get("verify", True) or not image else ", without the check"))
+        self.info(
+            f"installing {what} on {o['disk']}" + ("" if o.get("verify", True) or not image else ", without the check")
+        )
         self.background("install", {"op": "run", "action": "install", "params": params})
 
     async def _pick_media(self):
@@ -818,8 +927,10 @@ class Console:
         res = await request({"op": "media"}, timeout=600)
         media = [m for m in res.get("media") or [] if m.get("images") or m.get("lists")]
         if not media:
-            self.error("no Labdoo images or language packages found on the drives; plug in the drive, "
-                       "or give the paths: install <image folder> <package .txt>")
+            self.error(
+                "no Labdoo images or language packages found on the drives; plug in the drive, "
+                "or give the paths: install <image folder> <package .txt>"
+            )
             return None
         if len(media) == 1:
             m = media[0]
@@ -839,8 +950,9 @@ class Console:
             for i, x in enumerate(m["lists"], 1):
                 missing = f"  ({len(x['missing'])} files missing)" if x.get("missing") else ""
                 self.info(f"  {i}  {x['list']}{missing}")
-            n = await self._number("Language package (number, or none)? ", len(m["lists"]),
-                                   1 if len(m["lists"]) == 1 else None, none=True)
+            n = await self._number(
+                "Language package (number, or none)? ", len(m["lists"]), 1 if len(m["lists"]) == 1 else None, none=True
+            )
             if n is not None:
                 x = m["lists"][n]
                 lst = {"list": x["list"], "langs": x["langs"], "missing": x.get("missing") or []}
@@ -871,12 +983,14 @@ class Console:
 
 def _media_line(m):
     where = " ".join(x for x in (m.get("device"), m.get("label"), f"({m['fstype']})" if m.get("fstype") else None) if x)
-    return (f"{where}: {len(m.get('images') or [])} image(s), {len(m.get('lists') or [])} language package(s)"
-            f" in {m.get('root')}")
+    return (
+        f"{where}: {len(m.get('images') or [])} image(s), {len(m.get('lists') or [])} language package(s)"
+        f" in {m.get('root')}"
+    )
 
 
 def _size_gb(text):
-    """"500 GB" -> 500.0 (sizes as storage.human_size writes them)."""
+    """ "500 GB" -> 500.0 (sizes as fmt.fmt_bytes writes them)."""
     try:
         n, unit = (text or "").split()
         return float(n) * {"TB": 1000, "GB": 1, "MB": 0.001}.get(unit, 0)
@@ -906,6 +1020,7 @@ def _yes(answer):
 
 
 # ---------------------------------------------------------------- terminal
+
 
 async def follow(path, out, stop=None, poll=0.3):
     """Pass the file from the start and then each new line, like tail -F."""
@@ -969,11 +1084,18 @@ class Screen:
                 for word, meta in screen.completions(text):
                     yield Completion(word, start_position=-len(current), display_meta=meta)
 
-        self.buffer = Buffer(completer=Words(), complete_while_typing=True, history=InMemoryHistory(),
-                             multiline=False, accept_handler=self._accept)
-        self.log_window = Window(FormattedTextControl(self._log_text, focusable=False,
-                                                      get_cursor_position=self._log_cursor),
-                                 wrap_lines=True, always_hide_cursor=True)
+        self.buffer = Buffer(
+            completer=Words(),
+            complete_while_typing=True,
+            history=InMemoryHistory(),
+            multiline=False,
+            accept_handler=self._accept,
+        )
+        self.log_window = Window(
+            FormattedTextControl(self._log_text, focusable=False, get_cursor_position=self._log_cursor),
+            wrap_lines=True,
+            always_hide_cursor=True,
+        )
         kb = KeyBindings()
 
         @kb.add("c-c")
@@ -994,24 +1116,43 @@ class Screen:
         def _down(event):
             self.scroll = max(0, self.scroll - max(1, self._height() - 3))
 
-        body = HSplit([
-            Window(FormattedTextControl(lambda: [("class:status", " " + status_bar(self.status))]), height=1,
-                   style="class:status"),
-            self.log_window,
-            VSplit([
-                Window(FormattedTextControl(self._prompt_text), dont_extend_width=True, height=1),
-                Window(BufferControl(self.buffer), height=1),
-            ]),
-            Window(FormattedTextControl(lambda: [("class:hint", " " + self._hint_text())]), height=1,
-                   style="class:hint"),
-        ])
+        body = HSplit(
+            [
+                Window(
+                    FormattedTextControl(lambda: [("class:status", " " + status_bar(self.status))]),
+                    height=1,
+                    style="class:status",
+                ),
+                self.log_window,
+                VSplit(
+                    [
+                        Window(FormattedTextControl(self._prompt_text), dont_extend_width=True, height=1),
+                        Window(BufferControl(self.buffer), height=1),
+                    ]
+                ),
+                Window(
+                    FormattedTextControl(lambda: [("class:hint", " " + self._hint_text())]),
+                    height=1,
+                    style="class:hint",
+                ),
+            ]
+        )
         menu = Float(xcursor=True, ycursor=True, content=CompletionsMenu(max_height=10, scroll_offset=1))
         self.app = Application(
             layout=Layout(FloatContainer(body, floats=[menu]), focused_element=self.buffer),
-            key_bindings=kb, full_screen=True, mouse_support=False,
-            style=Style.from_dict({"status": "bg:#d84600 #ffffff bold", "hint": "bg:#3a3a3a #d0d0d0",
-                                   "prompt": "bold", "question": "#e0b000 bold",
-                                   "completion-menu.completion.current": "bg:#d84600 #ffffff"}))
+            key_bindings=kb,
+            full_screen=True,
+            mouse_support=False,
+            style=Style.from_dict(
+                {
+                    "status": "bg:#d84600 #ffffff bold",
+                    "hint": "bg:#3a3a3a #d0d0d0",
+                    "prompt": "bold",
+                    "question": "#e0b000 bold",
+                    "completion-menu.completion.current": "bg:#d84600 #ffffff",
+                }
+            ),
+        )
 
     # -- log
 
@@ -1131,8 +1272,11 @@ def main():
             except (ServiceError, asyncio.TimeoutError):
                 pass
 
-        tasks = [asyncio.ensure_future(follow(LOG_FILE, screen.add, stop)),
-                 asyncio.ensure_future(screen.poll_status()), asyncio.ensure_future(drives())]
+        tasks = [
+            asyncio.ensure_future(follow(LOG_FILE, screen.add, stop)),
+            asyncio.ensure_future(screen.poll_status()),
+            asyncio.ensure_future(drives()),
+        ]
         try:
             await screen.app.run_async()
         finally:

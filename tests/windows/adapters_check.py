@@ -6,7 +6,7 @@ import sys
 import psutil
 
 sys.path.insert(0, "src")
-from labdoo_rtk.server import estimate  # noqa: E402
+from labdoo_rtk.server import estimate
 
 adapters = estimate.windows_adapters()
 print("adapters:", adapters)

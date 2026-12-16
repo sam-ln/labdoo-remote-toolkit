@@ -1,24 +1,30 @@
 """Screenshots for docs/MANUAL.md, with made-up laptops.
 
-    cd docs && QT_QPA_PLATFORM=offscreen QT_SCALE_FACTOR=1.5 python manual_screenshots.py manual
+cd docs && QT_QPA_PLATFORM=offscreen QT_SCALE_FACTOR=1.5 python manual_screenshots.py manual
 """
+
 import os
 import sys
 import time
 
+from mock_server import build, gui
 from PySide6.QtCore import QCoreApplication, QEvent
 
-from mock_server import build, gui
+from labdoo_rtk.server import details, markers, usbdialog
 
 OUT = sys.argv[1] if len(sys.argv) > 1 else "manual"
 os.makedirs(OUT, exist_ok=True)
 app, db, backend, cfg = build()
 gui.flash.usb_disks = lambda: [gui.flash.Disk(r"\\.\PhysicalDrive2", 2, "SanDisk Ultra USB 3.0", 32_000_000_000)]
 CURRENT = "[server]\nhost = 192.168.0.35\nport = 47810\ntoken = x\n[wifi]\nssid = Labdoo-Hub\npsk = x\n"
-gui.stick.discover = lambda extra=None: [
-    gui.stick.Target("raw-disk", r"\\.\PhysicalDrive2", "disk 2: SanDisk Ultra USB 3.0, 32.0 GB", current=CURRENT)
+usbdialog.stick.discover = lambda extra=None: [
+    usbdialog.stick.Target("raw-disk", r"\\.\PhysicalDrive2", "disk 2: SanDisk Ultra USB 3.0, 32.0 GB", current=CURRENT)
 ]
-gui.server_config.load_client_defaults = lambda c: {"ssid": "Labdoo-Hub", "psk": "a-wifi-password", "host": "192.168.0.35"}
+gui.server_config.load_client_defaults = lambda c: {
+    "ssid": "Labdoo-Hub",
+    "psk": "a-wifi-password",
+    "host": "192.168.0.35",
+}
 
 
 def save(widget, name):
@@ -42,7 +48,7 @@ def select(w, serial):
 
 
 def expand(w, key):
-    for er in w.detail.findChildren(gui.ExpandableRow):
+    for er in w.detail.findChildren(details.ExpandableRow):
         if er.key == key and er.isVisibleTo(w):
             er.toggle()
     app.processEvents()
@@ -62,7 +68,7 @@ db.finish_command("a1", 0, None)
 save(gui.IntroDialog(None, lambda: None, lambda: None), "intro.png")
 
 # markers on two laptops
-db.seed_markers(gui.example_markers())
+db.seed_markers(markers.example_markers())
 pickup, adapter, battery = (m["id"] for m in db.markers())
 db.set_device_markers("PF0KX3LM", [pickup, adapter])
 db.set_device_markers("CN0X7K2D", [battery])
@@ -108,7 +114,7 @@ cd.cmd.setText("lsusb; uptime")
 save(cd, "command.png")
 
 # USB dialog with Advanced open
-ud = gui.UsbDialog(w, cfg)
+ud = usbdialog.UsbDialog(w, cfg)
 ud.adv_toggle.setChecked(True)
 ud.refresh_all()
 ud.resize(760, 760)
@@ -121,16 +127,47 @@ from labdoo_rtk.server import contentgui  # noqa: E402
 
 GB = 10**9
 IMG = "24_04_LTS_GENERIC_BASIC_MATE"
-images = [{"kind": "image", "name": IMG, "state": "complete", "size": int(9.8 * GB), "remote": True,
-           "description": gui.content_store.image_description(IMG)}]
+images = [
+    {
+        "kind": "image",
+        "name": IMG,
+        "state": "complete",
+        "size": int(9.8 * GB),
+        "remote": True,
+        "description": gui.content_store.image_description(IMG),
+    }
+]
 lists = [
-    {"kind": "list", "name": n, "state": st, "size": int(sz * GB), "remote": True, "languages": langs, "min_gb": gb,
-     "missing": [], "description": desc}
+    {
+        "kind": "list",
+        "name": n,
+        "state": st,
+        "size": int(sz * GB),
+        "remote": True,
+        "languages": langs,
+        "min_gb": gb,
+        "missing": [],
+        "description": desc,
+    }
     for n, st, sz, langs, gb, desc in (
-        ("EN_250", "complete", 41.2, "English", 250, "English: 9 learning collections (African Storybook, CK-12, OpenStax, ...); "
-         "3 Kiwix libraries (Wikipedia for Schools, Simple Wiktionary, PhET)"),
-        ("EN_DE_250", "update", 63.5, "English, German", 250, "English: 9 learning collections; 3 Kiwix libraries\n"
-         "German: 4 learning collections (Klexikon, ...); 2 Kiwix libraries"),
+        (
+            "EN_250",
+            "complete",
+            41.2,
+            "English",
+            250,
+            "English: 9 learning collections (African Storybook, CK-12, OpenStax, ...); "
+            "3 Kiwix libraries (Wikipedia for Schools, Simple Wiktionary, PhET)",
+        ),
+        (
+            "EN_DE_250",
+            "update",
+            63.5,
+            "English, German",
+            250,
+            "English: 9 learning collections; 3 Kiwix libraries\n"
+            "German: 4 learning collections (Klexikon, ...); 2 Kiwix libraries",
+        ),
         ("ES_500", "missing", 112.0, "Spanish", 500, "Spanish: 7 learning collections; 4 Kiwix libraries"),
         ("FR_250", "missing", 38.7, "French", 250, "French: 6 learning collections; 2 Kiwix libraries"),
     )
@@ -144,23 +181,96 @@ cm.location.setText("/home/volunteer/Labdoo content  (412.3 GB free)")
 cm.resize(900, 560)
 save(cm, "content-manager.png")
 
-plan_image = {"name": IMG, "path": f"GENERIC_images/{IMG}", "meta": [], "data_bytes": 22 * GB,
-              "parts": [{"part": "sda1", "fs": "vfat", "slices": [{"name": "sda1.vfat-ptcl-img.gz.aa", "size": 6_000_000}]},
-                        {"part": "sda2", "fs": "ext4", "slices": [{"name": "sda2.ext4-ptcl-img.gz.aa", "size": 4096 * 10**6},
-                                                                  {"name": "sda2.ext4-ptcl-img.gz.ab", "size": 5_700_000_000}]}]}
-plan_list = {"list": "EN_250", "missing": [], "langs": [{"lang": "EN", "homepages": "", "items": [
-    {"kind": "wiki", "lang": "EN", "name": "en-books.tar.gz", "path": "x", "size": int(30 * GB)},
-    {"kind": "kiwix", "lang": "EN", "name": "wikipedia.zim", "path": "y", "size": int(11.2 * GB)}]}]}
-store.local_images = lambda: [{"name": IMG}]
-store.local_lists = lambda: [{"name": "EN_250", "parsed": {"langs": [], "info": ""}, "missing": []}]
-store.plan = lambda image=None, lst=None: {"image": plan_image if image else None, "content": plan_list if lst else None}
-probe = {"link": {"kind": "wifi", "band": "5", "bitrate_mbit": 300}, "ram_free": 3 * 1024**3, "uefi": True,
-         "disks": [{"name": "nvme0n1", "size": "256 GB", "size_bytes": 256 * GB, "type": "NVMe SSD", "model": "SAMSUNG MZVLW256HEHP"}]}
+plan_image = {
+    "name": IMG,
+    "path": f"GENERIC_images/{IMG}",
+    "meta": [],
+    "data_bytes": 22 * GB,
+    "parts": [
+        {"part": "sda1", "fs": "vfat", "slices": [{"name": "sda1.vfat-ptcl-img.gz.aa", "size": 6_000_000}]},
+        {
+            "part": "sda2",
+            "fs": "ext4",
+            "slices": [
+                {"name": "sda2.ext4-ptcl-img.gz.aa", "size": 4096 * 10**6},
+                {"name": "sda2.ext4-ptcl-img.gz.ab", "size": 5_700_000_000},
+            ],
+        },
+    ],
+}
+plan_list = {
+    "list": "EN_250",
+    "missing": [],
+    "langs": [
+        {
+            "lang": "EN",
+            "homepages": "",
+            "items": [
+                {"kind": "wiki", "lang": "EN", "name": "en-books.tar.gz", "path": "x", "size": int(30 * GB)},
+                {"kind": "kiwix", "lang": "EN", "name": "wikipedia.zim", "path": "y", "size": int(11.2 * GB)},
+            ],
+        }
+    ],
+}
+store.local_images = lambda: [
+    {
+        "name": IMG,
+        "path": plan_image["path"],
+        "size": int(9.8 * GB),
+        "plan": {"boot": {"uefi": True, "bios": False, "table": "gpt"}},
+        "parts": {},
+        "manual": False,
+        "problem": None,
+    }
+]
+store.local_lists = lambda: [
+    {
+        "name": "EN_250",
+        "parsed": {"langs": [], "info": ""},
+        "langs": plan_list["langs"],
+        "missing": [],
+        "size": int(41.2 * GB),
+        "complete": True,
+        "manual": False,
+    }
+]
+store.plan = lambda image=None, lst=None: {
+    "image": plan_image if image else None,
+    "content": plan_list if lst else None,
+}
+probe = {
+    "link": {"kind": "wifi", "band": "5", "bitrate_mbit": 300},
+    "ram_free": 3 * 1024**3,
+    "uefi": True,
+    "disks": [
+        {
+            "name": "nvme0n1",
+            "size": "256 GB",
+            "size_bytes": 256 * GB,
+            "type": "NVMe SSD",
+            "model": "SAMSUNG MZVLW256HEHP",
+        }
+    ],
+}
 contentgui.estimate.server_link = lambda ip: {"kind": "ethernet", "speed_mbit": 1000}
 dev = db.get("PF0KX3LM")
-idlg = contentgui.InstallDialog(w, store, cfg, [{"serial": "PF0KX3LM", "model": "ThinkPad T470 (20HD0001GE)", "labdoo_id": "000067212",
-                                                  "ip": "192.168.0.121", "report": dev["report"], "installed": None}],
-                                lambda s, media, cb, disk=None: cb(probe, None), lambda: None)
+idlg = contentgui.InstallDialog(
+    w,
+    store,
+    cfg,
+    [
+        {
+            "serial": "PF0KX3LM",
+            "model": "ThinkPad T470 (20HD0001GE)",
+            "labdoo_id": "000067212",
+            "ip": "192.168.0.121",
+            "report": dev["report"],
+            "installed": None,
+        }
+    ],
+    lambda s, media, cb, disk=None: cb(probe, None),
+    lambda: None,
+)
 for _ in range(20):
     app.processEvents()
     time.sleep(0.02)
@@ -173,9 +283,18 @@ db.set_stage("R9N0BX123456", "installing", "writing sda2")
 backend.stages["R9N0BX123456"] = "installing"
 backend.progress["R9N0BX123456"] = 0.42
 backend.eta["R9N0BX123456"] = 1500
-backend.install = {"R9N0BX123456": {"step": "writing sda2", "item": "sda2.ext4-ptcl-img.gz.ab", "fragment": 9, "fragments": 52,
-                                    "fragments_left": 44, "bytes_done": int(21.7 * GB), "bytes_total": int(51.6 * GB),
-                                    "rate": 11.6e6}}
+backend.install = {
+    "R9N0BX123456": {
+        "step": "writing sda2",
+        "item": "sda2.ext4-ptcl-img.gz.ab",
+        "fragment": 9,
+        "fragments": 52,
+        "fragments_left": 44,
+        "bytes_done": int(21.7 * GB),
+        "bytes_total": int(51.6 * GB),
+        "rate": 11.6e6,
+    }
+}
 w.reload()
 select(w, "R9N0BX123456")
 save(w, "installing.png")

@@ -7,6 +7,7 @@ import os
 import re
 import time
 
+from ...common.fmt import fmt_bytes
 from ..util import IS_LINUX, read_file, run
 
 log = logging.getLogger(__name__)
@@ -122,7 +123,7 @@ def boot_disks(devices=None):
             sources.add(os.path.realpath(src))
     # antiX writes the boot device name here
     txt = read_file("/live/config/initrd.out") or ""
-    for m in re.finditer(r"^BOOT_DEV\w*=['\"]?(/dev/[A-Za-z0-9]+)", txt, re.M):
+    for m in re.finditer(r"^BOOT_DEV\w*=['\"]?(/dev/[A-Za-z0-9]+)", txt, re.MULTILINE):
         sources.add(m.group(1))
     boot = set()
     for disk in devices:
@@ -260,16 +261,6 @@ def _kind(dev):
     return "SSD"
 
 
-def human_size(n):
-    if n is None:
-        return None
-    n = float(n)
-    for unit in ("B", "KB", "MB", "GB", "TB"):
-        if n < 1000 or unit == "TB":
-            return f"{n:.0f} {unit}" if unit in ("B", "KB") else f"{n:.1f} {unit}"
-        n /= 1000
-
-
 def list_disks(exclude_usb=False):
     """All whole disks with boot/target flags (no SMART)."""
     if not IS_LINUX:
@@ -297,7 +288,7 @@ def list_disks(exclude_usb=False):
                 "model": (d.get("model") or "").strip() or None,
                 "serial": (d.get("serial") or "").strip() or None,
                 "size_bytes": size,
-                "size": human_size(size),
+                "size": None if size is None else fmt_bytes(size),
                 "type": _kind(d),
                 "transport": tran,
                 "removable": _boolish(d.get("rm")) or _boolish(d.get("hotplug")),
@@ -332,7 +323,7 @@ def collect(exclude_usb=False):
         "disks": disks,
         "boot_device": ", ".join(boot) or None,
         "internal_total_bytes": sum(d["size_bytes"] for d in internal),
-        "internal_total": human_size(sum(d["size_bytes"] for d in internal)),
+        "internal_total": fmt_bytes(sum(d["size_bytes"] for d in internal)),
     }
 
 
@@ -351,14 +342,26 @@ ATA_SELFTEST = {
     8: "failed",  # handling damage
 }
 # NVMe self-test result codes
-NVME_SELFTEST = {0: "passed", 1: "aborted", 2: "aborted", 3: "aborted", 4: "aborted", 5: "failed", 6: "failed", 7: "failed", 8: "aborted", 9: "aborted"}
+NVME_SELFTEST = {
+    0: "passed",
+    1: "aborted",
+    2: "aborted",
+    3: "aborted",
+    4: "aborted",
+    5: "failed",
+    6: "failed",
+    7: "failed",
+    8: "aborted",
+    9: "aborted",
+}
 SELFTEST_TIMEOUT_MIN = 15
 
 
 def selftest_targets(storage_report):
     """Internal drives whose SMART can be read (the stick is skipped)."""
     return [
-        d for d in (storage_report or {}).get("disks") or []
+        d
+        for d in (storage_report or {}).get("disks") or []
         if not d.get("is_boot_device") and (d.get("smart") or {}).get("available")
     ]
 
@@ -417,8 +420,14 @@ def start_selftests(disks, say=lambda s: None):
         dtype = s.get("device_type")
         rc, data, raw = _smartctl(["-t", "short"], d["path"], dtype)
         msgs = " ".join(m.get("string", "") for m in ((data or {}).get("smartctl") or {}).get("messages") or [])
-        entry = {"disk": d["name"], "serial": d.get("serial"), "path": d["path"], "device_type": dtype,
-                 "start_hours": s.get("power_on_hours"), "started": time.monotonic()}
+        entry = {
+            "disk": d["name"],
+            "serial": d.get("serial"),
+            "path": d["path"],
+            "device_type": dtype,
+            "start_hours": s.get("power_on_hours"),
+            "started": time.monotonic(),
+        }
         if rc & 0b111 or "not supported" in msgs.lower():
             entry.update(result="unsupported", text=(msgs or raw or f"smartctl rc={rc}").strip()[:200])
             say(f"{d['name']}: self-test not possible ({entry['text']})")
@@ -436,8 +445,9 @@ def abort_selftests(running):
             e.update(result="aborted", text="stopped")
 
 
-def wait_selftests(running, progress=lambda pct: None, timeout_min=SELFTEST_TIMEOUT_MIN, poll_s=10, sleep=time.sleep,
-                   stop=None):
+def wait_selftests(
+    running, progress=lambda pct: None, timeout_min=SELFTEST_TIMEOUT_MIN, poll_s=10, sleep=time.sleep, stop=None
+):
     """Wait for the self-tests from start_selftests and return their results
     (list of dicts: disk, serial, result, text, first_error_lba)."""
     deadline = time.monotonic() + timeout_min * 60

@@ -29,7 +29,6 @@ DEFAULTS = {
     "wifi": {
         "ssid": "",
         "psk": "",
-        "interface": "",
     },
     "checks": {
         "stress_seconds": "60",
@@ -144,7 +143,6 @@ class ClientConfig:
     retry_interval: float
     wifi_ssid: str
     wifi_psk: str
-    wifi_interface: str
     stress_seconds: int
     bluetooth_scan_seconds: int
     assumed_load_watts: float
@@ -166,12 +164,14 @@ def load(path=None):
         try:
             slot = _slot_config()
         except Exception:
+            log.debug("config slot could not be read", exc_info=True)
             slot = None
         # 2. labdoo-client.ini on a FAT/exFAT partition of the stick (Ventoy)
         if slot is None:
             try:
                 fat = _fat_partition_config()
             except Exception:
+                log.debug("config on a FAT partition could not be read", exc_info=True)
                 fat = None
             if fat:
                 paths.insert(0, fat)
@@ -196,7 +196,9 @@ def load(path=None):
         except ValueError:
             default = DEFAULTS[section][key]
             log.warning("invalid %s.%s = %r, using %s", section, key, sec.get(key), default)
-            return {"str": str, "int": int, "float": float, "bool": lambda v: v.lower() in ("1", "yes", "true", "on")}[kind](default)
+            return {"str": str, "int": int, "float": float, "bool": lambda v: v.lower() in ("1", "yes", "true", "on")}[
+                kind
+            ](default)
 
     return ClientConfig(
         host=get("server", "host"),
@@ -207,7 +209,6 @@ def load(path=None):
         retry_interval=get("server", "retry_interval", "float"),
         wifi_ssid=get("wifi", "ssid"),
         wifi_psk=get("wifi", "psk"),
-        wifi_interface=get("wifi", "interface"),
         stress_seconds=get("checks", "stress_seconds", "int"),
         bluetooth_scan_seconds=get("checks", "bluetooth_scan_seconds", "int"),
         assumed_load_watts=get("checks", "assumed_load_watts", "float"),

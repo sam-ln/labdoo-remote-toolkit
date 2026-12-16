@@ -52,6 +52,7 @@ import urllib.parse
 import urllib.request
 import uuid
 import zlib
+from pathlib import Path
 
 from ..common import clonezilla, content, fmt
 from .util import IS_LINUX, clean_env, read_file, which
@@ -135,7 +136,7 @@ class HttpSource:
     def _wait(self, failures, exc):
         if failures > 10:
             raise InstallError(f"no data from the server: {exc}")
-        delay = min(60, 2 ** failures)
+        delay = min(60, 2**failures)
         log.warning("download interrupted (%s), again in %d s", exc, delay)
         if self.stop.wait(delay):
             raise Stopped()
@@ -176,7 +177,7 @@ class DirSource:
 
 
 def mem_available():
-    m = re.search(r"^MemAvailable:\s+(\d+) kB", read_file("/proc/meminfo", "") or "", re.M)
+    m = re.search(r"^MemAvailable:\s+(\d+) kB", read_file("/proc/meminfo", "") or "", re.MULTILINE)
     return int(m.group(1)) * 1024 if m else None
 
 
@@ -185,8 +186,8 @@ def check_fragment_fits(fragment):
     free = mem_available()
     if free is not None and fragment + RAM_RESERVE > free:
         raise InstallError(
-            f"a fragment of {fmt_bytes(fragment)} does not fit in the free RAM ({fmt_bytes(free)}); "
-            f"choose a smaller fragment size (at least {fmt_bytes(MIN_FRAGMENT)})"
+            f"a fragment of {fmt.fmt_bytes(fragment)} does not fit in the free RAM ({fmt.fmt_bytes(free)}); "
+            f"choose a smaller fragment size (at least {fmt.fmt_bytes(MIN_FRAGMENT)})"
         )
 
 
@@ -209,7 +210,9 @@ class Fragments:
         try:
             self.buf = bytearray(size)
         except MemoryError:
-            raise InstallError(f"no RAM for a fragment of {fmt_bytes(size)}; choose a smaller fragment size") from None
+            raise InstallError(
+                f"no RAM for a fragment of {fmt.fmt_bytes(size)}; choose a smaller fragment size"
+            ) from None
         self.size = size
 
     def read(self, source, rel, start, end):
@@ -226,7 +229,7 @@ class Fragments:
                         return
                     with cond:
                         f = st["filled"]
-                        self.buf[f:f + len(b)] = b
+                        self.buf[f : f + len(b)] = b
                         st["filled"] = f + len(b)
                         cond.notify()
             except BaseException as exc:  # noqa: BLE001 - handed to the reader
@@ -261,10 +264,6 @@ class Fragments:
 # ---------------------------------------------------------------- helpers
 
 
-def fmt_bytes(n):
-    return fmt.fmt_bytes(n)
-
-
 def sh(cmd, out, env=None, check=True, timeout=None, input_data=None):
     """Run a command, its output to out(line). Returns rc."""
     e = clean_env()
@@ -272,8 +271,14 @@ def sh(cmd, out, env=None, check=True, timeout=None, input_data=None):
     e["LC_ALL"] = "C"
     out("$ " + (cmd if isinstance(cmd, str) else " ".join(cmd)))
     p = subprocess.Popen(
-        cmd, shell=isinstance(cmd, str), stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
-        stdin=subprocess.PIPE if input_data is not None else subprocess.DEVNULL, env=e, text=True, errors="replace",
+        cmd,
+        shell=isinstance(cmd, str),
+        stdout=subprocess.PIPE,
+        stderr=subprocess.STDOUT,
+        stdin=subprocess.PIPE if input_data is not None else subprocess.DEVNULL,
+        env=e,
+        text=True,
+        errors="replace",
     )
     if input_data is not None:
         p.stdin.write(input_data)
@@ -295,7 +300,13 @@ def block_size_bytes(dev):
 
 
 def lsblk(dev=None):
-    args = ["lsblk", "-J", "-b", "-o", "NAME,KNAME,PATH,TYPE,SIZE,FSTYPE,LABEL,MOUNTPOINT,TRAN,ROTA,MODEL,SERIAL,PKNAME"]
+    args = [
+        "lsblk",
+        "-J",
+        "-b",
+        "-o",
+        "NAME,KNAME,PATH,TYPE,SIZE,FSTYPE,LABEL,MOUNTPOINT,TRAN,ROTA,MODEL,SERIAL,PKNAME",
+    ]
     if dev:
         args.append(dev)
     try:
@@ -390,7 +401,7 @@ def need_space(path, size, name):
     st = os.statvfs(path)
     free = st.f_bavail * st.f_frsize
     if free < size:
-        raise InstallError(f"not enough space for {name}: {fmt_bytes(size)} needed, {fmt_bytes(free)} free")
+        raise InstallError(f"not enough space for {name}: {fmt.fmt_bytes(size)} needed, {fmt.fmt_bytes(free)} free")
 
 
 def drop_cache(fd):
@@ -497,8 +508,11 @@ class Installer:
         """Image bytes read back: checked parts plus current."""
         if not self.verify:
             return 0
-        n = sum(self._part_bytes(p) for p in (self.plan.get("image") or {}).get("parts", [])
-                if self.done("verify:" + p["part"]))
+        n = sum(
+            self._part_bytes(p)
+            for p in (self.plan.get("image") or {}).get("parts", [])
+            if self.done("verify:" + p["part"])
+        )
         return n + current
 
     def frags_done(self, current_item_frags=0):
@@ -607,43 +621,7 @@ class Installer:
             raise InstallError("the content comes from the disk the image would be written to; choose another disk")
         self.frags = Fragments(self.fragment)
         if image:
-            self._fetch_meta(image)
-            boot = self.boot = self._boot()
-            if not uefi() and not boot["bios"]:
-                raise InstallError("the laptop started in legacy BIOS mode; this image needs UEFI (switch the BIOS to UEFI and start the stick again)")
-            if uefi() and not boot["uefi"]:
-                self.out("this image starts only in legacy BIOS mode: switch the BIOS to legacy mode (CSM) after the installation")
-            if not uefi() and boot["uefi"]:
-                self.out("the stick was started in legacy BIOS mode: no UEFI boot entry can be set, the laptop will "
-                         "start the system only in legacy mode (CSM). For UEFI, start the stick in UEFI mode.")
-            if not self.done("partition"):
-                self.report("partition table", phase="partition")
-                self._partition(disk)
-                self.mark("partition")
-            for p in image["parts"]:
-                if not self.done("data:" + p["part"]):
-                    self._write_part(disk, p)
-            if self.verify:
-                for p in image["parts"]:
-                    if not self.done("verify:" + p["part"]):
-                        self._verify_part(disk, p)
-            elif not self.done("verify"):
-                self.out("check of the written data left out")
-                self.mark("verify")
-            if not self.done("bootcode"):
-                self.report("boot code", phase="boot")
-                self._boot_code(disk)
-                self.mark("bootcode")
-            if not self.done("resize"):
-                self.report("resize", phase="boot")
-                for p in image["parts"]:
-                    self._resize(self._part_dev(disk, p))
-                self.mark("resize")
-            if not self.done("efi"):
-                if boot["table"] == "gpt" and uefi():
-                    self.report("boot entry", phase="boot")
-                    self._efi(disk)
-                self.mark("efi")
+            self._write_image(disk, image)
         cont = self.plan.get("content")
         root = self._mount_root(disk, need=bool(cont))
         labdoo = bool(root) and os.path.isdir(os.path.join(root, "home", "labdoo"))
@@ -653,16 +631,7 @@ class Installer:
             self._hostname(root)
             self.mark("system")
         if cont:
-            for lang in cont["langs"]:
-                for item in [i for i in lang["items"] if i["kind"] == "wiki"]:
-                    if not self.done("content:" + item["path"]):
-                        self._unpack(root, item)
-                if not self.done("homepages:" + lang["lang"]):
-                    self._homepages(root, lang["homepages"])
-                    self.mark("homepages:" + lang["lang"])
-                for item in [i for i in lang["items"] if i["kind"] == "kiwix"]:
-                    if not self.done("content:" + item["path"]):
-                        self._copy_kiwix(root, item)
+            self._install_content(root, cont)
         if (cont or image) and labdoo:
             if not self.done("permissions"):
                 self.report("permissions", phase="permissions")
@@ -672,9 +641,71 @@ class Installer:
             self._machine_id(root)
             self.mark("machine-id")
         if image and not labdoo:
-            self.out("no Labdoo system on the disk: hostname and permissions left as they are" if root else
-                     "no Linux system found on the disk: only the image was written")
+            self.out(
+                "no Labdoo system on the disk: hostname and permissions left as they are"
+                if root
+                else "no Linux system found on the disk: only the image was written"
+            )
         self.report("done", phase="permissions")
+
+    def _write_image(self, disk, image):
+        """Partition table, partition data, check, boot code, resize and boot entry."""
+        self._fetch_meta(image)
+        boot = self.boot = self._boot()
+        if not uefi() and not boot["bios"]:
+            raise InstallError(
+                "the laptop started in legacy BIOS mode; this image needs UEFI (switch the BIOS to UEFI and start the stick again)"
+            )
+        if uefi() and not boot["uefi"]:
+            self.out(
+                "this image starts only in legacy BIOS mode: switch the BIOS to legacy mode (CSM) after the installation"
+            )
+        if not uefi() and boot["uefi"]:
+            self.out(
+                "the stick was started in legacy BIOS mode: no UEFI boot entry can be set, the laptop will "
+                "start the system only in legacy mode (CSM). For UEFI, start the stick in UEFI mode."
+            )
+        if not self.done("partition"):
+            self.report("partition table", phase="partition")
+            self._partition(disk)
+            self.mark("partition")
+        for p in image["parts"]:
+            if not self.done("data:" + p["part"]):
+                self._write_part(disk, p)
+        if self.verify:
+            for p in image["parts"]:
+                if not self.done("verify:" + p["part"]):
+                    self._verify_part(disk, p)
+        elif not self.done("verify"):
+            self.out("check of the written data left out")
+            self.mark("verify")
+        if not self.done("bootcode"):
+            self.report("boot code", phase="boot")
+            self._boot_code(disk)
+            self.mark("bootcode")
+        if not self.done("resize"):
+            self.report("resize", phase="boot")
+            for p in image["parts"]:
+                self._resize(self._part_dev(disk, p))
+            self.mark("resize")
+        if not self.done("efi"):
+            if boot["table"] == "gpt" and uefi():
+                self.report("boot entry", phase="boot")
+                self._efi(disk)
+            self.mark("efi")
+
+    def _install_content(self, root, cont):
+        """Wikis, start pages and Kiwix files of each language."""
+        for lang in cont["langs"]:
+            for item in [i for i in lang["items"] if i["kind"] == "wiki"]:
+                if not self.done("content:" + item["path"]):
+                    self._unpack(root, item)
+            if not self.done("homepages:" + lang["lang"]):
+                self._homepages(root, lang["homepages"])
+                self.mark("homepages:" + lang["lang"])
+            for item in [i for i in lang["items"] if i["kind"] == "kiwix"]:
+                if not self.done("content:" + item["path"]):
+                    self._copy_kiwix(root, item)
 
     # -- disk
 
@@ -707,7 +738,12 @@ class Installer:
             raise InstallError(f"disk {name} not found")
         if d["is_boot_device"]:
             raise InstallError(f"{name} is the boot device")
-        self.state["disk"] = {"name": d["name"], "serial": d.get("serial"), "size_bytes": d["size_bytes"], "path": d["path"]}
+        self.state["disk"] = {
+            "name": d["name"],
+            "serial": d.get("serial"),
+            "size_bytes": d["size_bytes"],
+            "path": d["path"],
+        }
         self.save()
         return d["path"]
 
@@ -731,12 +767,16 @@ class Installer:
                 self.meta[name] = data.decode("utf-8", "replace")
         problem = content.image_problem(image["meta"] + [s["name"] for p in image["parts"] for s in p["slices"]])
         if problem in ("lvm", "compression", "old"):
-            raise InstallError({"lvm": "images with LVM are not supported",
-                                "compression": "only images compressed with gzip are supported",
-                                "old": "images of old Clonezilla versions (without partclone) are not supported"}[problem])
+            raise InstallError(
+                {
+                    "lvm": "images with LVM are not supported",
+                    "compression": "only images compressed with gzip are supported",
+                    "old": "images of old Clonezilla versions (without partclone) are not supported",
+                }[problem]
+            )
         for name in image["meta"]:
             want = sums.get(name)
-            if want and hashlib.md5(open(os.path.join(self.meta_dir, name), "rb").read()).hexdigest() != want:
+            if want and hashlib.md5(Path(self.meta_dir, name).read_bytes()).hexdigest() != want:
                 raise InstallError(f"{name} of the image is damaged (MD5)")
 
     def _partition(self, disk):
@@ -778,8 +818,11 @@ class Installer:
             sh(["parted", "-s", disk, "mklabel", "msdos"], out)
         sfdisk_help = subprocess.run(["sfdisk", "--help"], capture_output=True, text=True, env=clean_env()).stdout or ""
         extra = "--force" + (" --wipe always" if "--wipe" in sfdisk_help else "")
-        sh([expand, "-icds", "--batch", os.path.join(self.meta_dir, f"{tgt}-pt.sf"), disk], out,
-           env={"EXTRA_SFDISK_OPT": extra})
+        sh(
+            [expand, "-icds", "--batch", os.path.join(self.meta_dir, f"{tgt}-pt.sf"), disk],
+            out,
+            env={"EXTRA_SFDISK_OPT": extra},
+        )
         sh(["partprobe", disk], out, check=False)
         sh(["udevadm", "settle"], out, check=False)
         image = self.plan["image"]
@@ -816,8 +859,8 @@ class Installer:
                 text = f.read()
             dev = clonezilla.partition_device(disk, clonezilla.part_number(m.group(1), img_disk))
             cmd = ["mkswap"]
-            u = re.search(r'^UUID="?([0-9A-Fa-f-]+)', text, re.M)
-            lab = re.search(r'^LABEL="?([^"\n]*)', text, re.M)
+            u = re.search(r'^UUID="?([0-9A-Fa-f-]+)', text, re.MULTILINE)
+            lab = re.search(r'^LABEL="?([^"\n]*)', text, re.MULTILINE)
             if u:
                 cmd += ["-U", u.group(1)]
             if lab and lab.group(1):
@@ -840,10 +883,12 @@ class Installer:
                 starts = partition_starts(disk)
                 space = (min(starts) - 1) if starts else 0
                 if sectors and sectors <= space:
-                    os.pwrite(fd, data[:sectors * 512], 512)
+                    os.pwrite(fd, data[: sectors * 512], 512)
                     self.out(f"hidden data after the MBR restored ({sectors} sectors)")
                 else:
-                    self.out(f"hidden data after the MBR ({sectors} sectors) does not fit before the first partition; left out")
+                    self.out(
+                        f"hidden data after the MBR ({sectors} sectors) does not fit before the first partition; left out"
+                    )
             if os.path.exists(mbr):
                 with open(mbr, "rb") as f:
                     code = f.read(446)
@@ -866,33 +911,12 @@ class Installer:
 
     def _read_head(self, image, p):
         """Header and bitmap of a partition image (decompressed from its start)."""
-        class Enough(Exception):
-            pass
-
-        class Collect:
-            def __init__(self):
-                self.buf = bytearray()
-                self.need = None
-
-            def feed(self, data):
-                self.buf += data
-                if self.need is None and len(self.buf) >= clonezilla.HEADER_LEN:
-                    self.need = clonezilla.Header(self.buf).data_start
-                if self.need is not None and len(self.buf) >= self.need:
-                    raise Enough()
-
-            def state(self):
-                return {}
-
-        col = Collect()
-        st = clonezilla.Stream(col)
-        for name, _start, size in self._slices(p):
-            try:
-                for b in self.source.chunks(f"{image['path']}/{name}", 0, size):
-                    st.feed(b)
-            except Enough:
-                return bytes(col.buf[:col.need])
-        raise InstallError(f"{p['part']}: no partclone header")
+        head = clonezilla.read_head(
+            b for name, _start, size in self._slices(p) for b in self.source.chunks(f"{image['path']}/{name}", 0, size)
+        )
+        if head is None:
+            raise InstallError(f"{p['part']}: no partclone header")
+        return head
 
     def _write_part(self, disk, p):
         try:
@@ -918,7 +942,7 @@ class Installer:
                     head = self._read_head(image, p)
                     pc = clonezilla.Partclone(write, size=size, head=head, state=resume["stream"]["sink"])
                 st = clonezilla.Stream(pc, resume=resume["stream"])
-                self.out(f"{p['part']}: going on at {fmt_bytes(st.c)}")
+                self.out(f"{p['part']}: going on at {fmt.fmt_bytes(st.c)}")
             else:
                 pc = clonezilla.Raw(write, size=size) if raw else clonezilla.Partclone(write, size=size)
                 st = clonezilla.Stream(pc)
@@ -934,15 +958,29 @@ class Installer:
                         continue
                     a = max(fstart, st.c)
                     frag_no = frag_before + n_before + j + 1
-                    self.report("writing " + p["part"], name, st.c, frag_no,
-                                {"part": p["part"], "fs": p["fs"]}, phase="write", step_fraction=st.c / total)
+                    self.report(
+                        "writing " + p["part"],
+                        name,
+                        st.c,
+                        frag_no,
+                        {"part": p["part"], "fs": p["fs"]},
+                        phase="write",
+                        step_fraction=st.c / total,
+                    )
                     last = [time.monotonic()]
                     for chunk in self.frags.read(self.source, f"{image['path']}/{name}", a - start, fend - start):
                         st.feed(chunk)
                         if time.monotonic() - last[0] > 2:
                             last[0] = time.monotonic()
-                            self.report("writing " + p["part"], name, st.c, frag_no,
-                                        {"part": p["part"], "fs": p["fs"]}, phase="write", step_fraction=st.c / total)
+                            self.report(
+                                "writing " + p["part"],
+                                name,
+                                st.c,
+                                frag_no,
+                                {"part": p["part"], "fs": p["fs"]},
+                                phase="write",
+                                step_fraction=st.c / total,
+                            )
                         self.check_stop()
                     # on the disk, then the checkpoint
                     os.fsync(fd)
@@ -958,7 +996,7 @@ class Installer:
             self.state["data_crc"][p["part"]] = pc.data_crc
             self.state.setdefault("data_len", {})[p["part"]] = pc.header.data_bytes
             self.state["part"] = None
-            self.out(f"{p['part']}: {fmt_bytes(pc.header.data_bytes)} written ({pc.header.fs})")
+            self.out(f"{p['part']}: {fmt.fmt_bytes(pc.header.data_bytes)} written ({pc.header.fs})")
             self.mark("data:" + p["part"])
         finally:
             os.close(fd)
@@ -972,15 +1010,22 @@ class Installer:
             head = self.heads.get(p["part"]) or self._read_head(self.plan["image"], p)
             h = clonezilla.Header(head)
             block_size = h.block_size
-            runs = clonezilla.bitmap_runs(head[clonezilla.HEADER_LEN:clonezilla.HEADER_LEN + h.bitmap_len], h.total_blocks)
+            runs = clonezilla.bitmap_runs(
+                head[clonezilla.HEADER_LEN : clonezilla.HEADER_LEN + h.bitmap_len], h.total_blocks
+            )
         dev = self._part_dev(disk, p)
         fd = os.open(dev, os.O_RDONLY)
         crc = 0
         done = 0
         total = sum(n for _f, n in runs) * block_size or 1
         weight = self._part_bytes(p)
-        self.report("checking " + p["part"], None, phase="check", step_fraction=0.0,
-                    extra={"part": p["part"], "read": 0, "read_total": total})
+        self.report(
+            "checking " + p["part"],
+            None,
+            phase="check",
+            step_fraction=0.0,
+            extra={"part": p["part"], "read": 0, "read_total": total},
+        )
         last = time.monotonic()
         try:
             drop_cache(fd)  # read from the disk, not from the cache
@@ -997,9 +1042,14 @@ class Installer:
                     done += len(b)
                     if time.monotonic() - last > 2:
                         last = time.monotonic()
-                        self.report("checking " + p["part"], None, check=int(weight * done / total),
-                                    phase="check", step_fraction=done / total,
-                                    extra={"part": p["part"], "read": done, "read_total": total})
+                        self.report(
+                            "checking " + p["part"],
+                            None,
+                            check=int(weight * done / total),
+                            phase="check",
+                            step_fraction=done / total,
+                            extra={"part": p["part"], "read": done, "read_total": total},
+                        )
                     self.check_stop()
         finally:
             os.close(fd)
@@ -1072,7 +1122,7 @@ class Installer:
 
     def _os_name(self, root):
         rel = read_file(os.path.join(root, "etc", "os-release"), "") or ""
-        m = re.search(r'^PRETTY_NAME="?([^"\n]+)', rel, re.M)
+        m = re.search(r'^PRETTY_NAME="?([^"\n]+)', rel, re.MULTILINE)
         name = m.group(1).strip() if m else None
         image = (self.plan.get("image") or {}).get("name") or self.state.get("image_name") or ""
         desktop = next((d for d in ("MATE", "XFCE", "Cinnamon", "KDE", "LXQt") if d.upper() in image.upper()), None)
@@ -1141,7 +1191,9 @@ class Installer:
         prog = "pigz -d" if which("pigz") else "gzip -d"
         cmd = ["tar", f"--use-compress-program={prog}", "-xvf", "-", "-C", dest]
         self.out("$ " + " ".join(cmd) + f" < {item['name']}")
-        proc = subprocess.Popen(cmd, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, env=clean_env())
+        proc = subprocess.Popen(
+            cmd, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, env=clean_env()
+        )
         names = []
 
         def collect():
@@ -1153,16 +1205,30 @@ class Installer:
         pos = 0
         try:
             for a, b, frag_no in self._item_frags(item, 0):
-                self.report("unpacking", item["name"], pos, frag_no, {"lang": item["lang"]}, phase="content",
-                            step_fraction=pos / (item["size"] or 1))
+                self.report(
+                    "unpacking",
+                    item["name"],
+                    pos,
+                    frag_no,
+                    {"lang": item["lang"]},
+                    phase="content",
+                    step_fraction=pos / (item["size"] or 1),
+                )
                 last = time.monotonic()
                 for chunk in self.frags.read(self.source, item["path"], a, b):
                     proc.stdin.write(chunk)
                     pos += len(chunk)
                     if time.monotonic() - last > 2:
                         last = time.monotonic()
-                        self.report("unpacking", item["name"], pos, frag_no, {"lang": item["lang"]},
-                                    phase="content", step_fraction=pos / (item["size"] or 1))
+                        self.report(
+                            "unpacking",
+                            item["name"],
+                            pos,
+                            frag_no,
+                            {"lang": item["lang"]},
+                            phase="content",
+                            step_fraction=pos / (item["size"] or 1),
+                        )
                     self.check_stop()
             proc.stdin.close()
             rc = proc.wait()
@@ -1176,7 +1242,11 @@ class Installer:
         if rc != 0:
             raise InstallError(f"tar failed on {item['name']} (exit code {rc}): " + " / ".join(names[-3:]))
         # the archive's CRC was checked by pigz; every listed file is there
-        missing = [n for n in names if n and not n.startswith(("tar:", "pigz:", "gzip:")) and not os.path.lexists(os.path.join(dest, n))]
+        missing = [
+            n
+            for n in names
+            if n and not n.startswith(("tar:", "pigz:", "gzip:")) and not os.path.lexists(os.path.join(dest, n))
+        ]
         if missing:
             raise InstallError(f"{item['name']}: {len(missing)} files missing after unpacking, e.g. {missing[0]}")
         self.out(f"{item['name']}: {len(names)} files unpacked to Public/wikis/{item['lang']}")
@@ -1218,16 +1288,30 @@ class Installer:
                 os.ftruncate(fd, 0)
             pos = offset
             for a, b, frag_no in self._item_frags(item, offset):
-                self.report("copying", item["name"], pos, frag_no, {"lang": item["lang"]}, phase="content",
-                            step_fraction=pos / (item["size"] or 1))
+                self.report(
+                    "copying",
+                    item["name"],
+                    pos,
+                    frag_no,
+                    {"lang": item["lang"]},
+                    phase="content",
+                    step_fraction=pos / (item["size"] or 1),
+                )
                 last = time.monotonic()
                 for chunk in self.frags.read(self.source, item["path"], a, b):
                     os.pwrite(fd, chunk, pos)
                     pos += len(chunk)
                     if time.monotonic() - last > 2:
                         last = time.monotonic()
-                        self.report("copying", item["name"], pos, frag_no, {"lang": item["lang"]},
-                                    phase="content", step_fraction=pos / (item["size"] or 1))
+                        self.report(
+                            "copying",
+                            item["name"],
+                            pos,
+                            frag_no,
+                            {"lang": item["lang"]},
+                            phase="content",
+                            step_fraction=pos / (item["size"] or 1),
+                        )
                     self.check_stop()
                 os.fsync(fd)
                 self.state["file"] = {"path": item["path"], "offset": pos}
@@ -1302,7 +1386,9 @@ def link_info(server_ip):
     """How this laptop reaches the server: Wi-Fi band or cable speed."""
     info = {"kind": None}
     try:
-        r = subprocess.run(["ip", "route", "get", server_ip], capture_output=True, text=True, env=clean_env(), timeout=5)
+        r = subprocess.run(
+            ["ip", "route", "get", server_ip], capture_output=True, text=True, env=clean_env(), timeout=5
+        )
         m = re.search(r"\bdev (\S+)", r.stdout or "")
     except (OSError, subprocess.TimeoutExpired):
         m = None
@@ -1345,7 +1431,7 @@ def find_roots(top, depth=3):
     roots = set()
     top = os.path.abspath(top)
     for dirpath, dirnames, filenames in os.walk(top):
-        rel_depth = dirpath[len(top):].count(os.sep)
+        rel_depth = dirpath[len(top) :].count(os.sep)
         if content.is_image_dir(filenames):
             # GENERIC_images/<image> as on Labdoo's install disk; an image put
             # elsewhere: the folder that holds it
@@ -1357,12 +1443,17 @@ def find_roots(top, depth=3):
             roots.add(os.path.dirname(os.path.dirname(dirpath)))
         if rel_depth >= depth + 1:
             dirnames[:] = []
-        dirnames[:] = [d for d in dirnames if not d.startswith(".") and d not in ("System Volume Information", "$RECYCLE.BIN", "lost+found")]
+        dirnames[:] = [
+            d
+            for d in dirnames
+            if not d.startswith(".") and d not in ("System Volume Information", "$RECYCLE.BIN", "lost+found")
+        ]
     return sorted(r for r in roots if r.startswith(top))
 
 
 def scan_root(root):
     """Images and content lists of an install-disk root, as install plans."""
+
     def files_in(rel):
         d = os.path.join(root, *rel.split("/"))
         out = {}
@@ -1398,7 +1489,9 @@ def scan_root(root):
         if not fname.endswith(".txt"):
             continue
         try:
-            with open(os.path.join(root, *content.LISTS_DIR.split("/"), fname), encoding="utf-8", errors="replace") as f:
+            with open(
+                os.path.join(root, *content.LISTS_DIR.split("/"), fname), encoding="utf-8", errors="replace"
+            ) as f:
                 parsed = content.parse_list(f.read())
         except OSError:
             continue
@@ -1415,7 +1508,11 @@ def scan_media(exclude_disk=None):
     found = []
     m = mounts()
     for d in _walk(lsblk()):
-        if d.get("type") not in ("part", "disk") or not d.get("fstype") or d.get("fstype") in ("swap", "LVM2_member", "crypto_LUKS", "squashfs", "iso9660"):
+        if (
+            d.get("type") not in ("part", "disk")
+            or not d.get("fstype")
+            or d.get("fstype") in ("swap", "LVM2_member", "crypto_LUKS", "squashfs", "iso9660")
+        ):
             continue
         path = d.get("path") or f"/dev/{d.get('kname')}"
         disk = d.get("pkname") or d.get("kname")
@@ -1439,14 +1536,16 @@ def scan_media(exclude_disk=None):
             seen.update(os.path.join(root, i["path"]) for i in entry["images"])
             if not entry["images"] and not entry["lists"]:
                 continue
-            entry.update({
-                "device": path,
-                "disk": disk,
-                "label": d.get("label"),
-                "fstype": d.get("fstype"),
-                "usb_mbit": usb_speed(disk),
-                "rotational": read_file(f"/sys/block/{disk}/queue/rotational") == "1",
-            })
+            entry.update(
+                {
+                    "device": path,
+                    "disk": disk,
+                    "label": d.get("label"),
+                    "fstype": d.get("fstype"),
+                    "usb_mbit": usb_speed(disk),
+                    "rotational": read_file(f"/sys/block/{disk}/queue/rotational") == "1",
+                }
+            )
             found.append(entry)
     return found
 
@@ -1459,13 +1558,13 @@ def probe(server_ip=None, media=False, exclude_disk=None):
         "ram_free": mem_available(),
         "uefi": uefi(),
         "disks": [
-            {k: d.get(k) for k in ("name", "size_bytes", "size", "type", "model", "serial", "is_boot_device", "transport")}
+            {
+                k: d.get(k)
+                for k in ("name", "size_bytes", "size", "type", "model", "serial", "is_boot_device", "transport")
+            }
             for d in storage.list_disks(False)
         ],
     }
     if media:
         res["media"] = scan_media(exclude_disk)
     return res
-
-
-

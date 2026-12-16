@@ -37,9 +37,6 @@ LISTS_DIR = "wiki-archive/content_list"
 WIKIS_DIR = "wiki-archive/wikis"
 KIWIX_DIR = "wiki-archive/kiwix/wikis"
 
-# small files of an image directory, fetched before the partition data
-IMAGE_META = ("clonezilla-img", "disk", "parts", "MD5SUM", "efi-nvram.dat", "blkid.list", "dev-fs.list", "Info-img-id.txt")
-
 
 def _block(lines, head):
     """Lines of the block that starts with head, up to the first empty line
@@ -63,7 +60,7 @@ def parse_list(text):
     """{"langs": [{"lang", "wikis", "kiwix", "homepages"}], "info"}"""
     lines = (text or "").replace("\r\n", "\n").split("\n")
     langs = []
-    for n in sorted({int(m) for m in re.findall(r"^####lang_(\d+)\s*$", text or "", re.M)}):
+    for n in sorted({int(m) for m in re.findall(r"^####lang_(\d+)\s*$", text or "", re.MULTILINE)}):
         lang = (_block(lines, f"####lang_{n}") or [""])[0]
         if not lang:
             continue
@@ -85,7 +82,7 @@ def min_disk_gb(name):
 
 
 def list_name(filename):
-    return filename[:-4] if filename.endswith(".txt") else filename
+    return filename.removesuffix(".txt")
 
 
 def resolve_list(parsed, wiki_files, kiwix_files):
@@ -101,7 +98,15 @@ def resolve_list(parsed, wiki_files, kiwix_files):
         have = wiki_files.get(lang) or {}
         for name in entry["wikis"]:
             if name in have:
-                items.append({"kind": "wiki", "lang": lang, "name": name, "path": f"{WIKIS_DIR}/{lang}/{name}", "size": have[name]})
+                items.append(
+                    {
+                        "kind": "wiki",
+                        "lang": lang,
+                        "name": name,
+                        "path": f"{WIKIS_DIR}/{lang}/{name}",
+                        "size": have[name],
+                    }
+                )
             else:
                 missing.append(f"{lang}/{name}")
         have = kiwix_files.get(lang) or {}
@@ -112,7 +117,15 @@ def resolve_list(parsed, wiki_files, kiwix_files):
             if not found:
                 missing.append(f"{lang}/{pattern}")
             for name in found and [newest(found)]:
-                items.append({"kind": "kiwix", "lang": lang, "name": name, "path": f"{KIWIX_DIR}/{lang}/{name}", "size": have[name]})
+                items.append(
+                    {
+                        "kind": "kiwix",
+                        "lang": lang,
+                        "name": name,
+                        "path": f"{KIWIX_DIR}/{lang}/{name}",
+                        "size": have[name],
+                    }
+                )
         langs.append({"lang": lang, "homepages": entry["homepages"], "items": items})
     return langs, missing
 
@@ -121,7 +134,7 @@ DATE_RE = re.compile(r"(?<!\d)(\d{4})-(\d\d)(?!\d)")
 
 
 def version_stem(name):
-    """"wikipedia_en_all_mini_2026-06.zim" -> "wikipedia_en_all_mini_*.zim";
+    """ "wikipedia_en_all_mini_2026-06.zim" -> "wikipedia_en_all_mini_*.zim";
     the name itself when it has no date."""
     return DATE_RE.sub("*", name)
 
@@ -142,9 +155,9 @@ def image_boot(pt_sf):
     MBR: legacy BIOS (UEFI too with an EFI partition, type ef). GPT: UEFI
     with an EFI system partition, legacy BIOS with a BIOS boot partition."""
     text = pt_sf or ""
-    if not re.search(r"^/dev/\S+\s*:", text, re.M):
+    if not re.search(r"^/dev/\S+\s*:", text, re.MULTILINE):
         return None
-    m = re.search(r"^label:\s*(\w+)", text, re.M)
+    m = re.search(r"^label:\s*(\w+)", text, re.MULTILINE)
     table = m.group(1).lower() if m else "dos"  # old sfdisk dumps have no label line
     types = [t.upper() for t in re.findall(r"(?:type|Id)=\s*([0-9A-Fa-f-]+)", text)]
     if table == "gpt":
@@ -216,7 +229,11 @@ def image_plan(path, files, boot=None):
         "name": posixpath.basename(path.rstrip("/")),
         "path": path,
         "boot": boot,
-        "meta": [n for n in sorted(names) if n not in {s for p in parts.values() for s in p["slices"]} and files[n] < 4 * 1024 * 1024],
+        "meta": [
+            n
+            for n in sorted(names)
+            if n not in {s for p in parts.values() for s in p["slices"]} and files[n] < 4 * 1024 * 1024
+        ],
         "parts": [
             {"part": part, "fs": p["fs"], "slices": [{"name": s, "size": files[s]} for s in p["slices"]]}
             for part, p in sorted(parts.items())

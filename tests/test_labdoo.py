@@ -2,11 +2,10 @@ import copy
 import os
 
 import pytest
+from sample_report import SAMPLE
 
 from labdoo_rtk.server import firefox, labdoo, present
 from labdoo_rtk.server.db import Database
-
-from sample_report import SAMPLE
 
 ROW = (
     '["<!--{id} (comment)--><a href=/content/{id}>{id}</a>","{st}","Hub","","Germany","{sn}","no","{model}",'
@@ -59,7 +58,10 @@ def test_parse_and_match():
     assert len(ix.find("R91159G0")) == 2  # entered twice
     assert ix.find("UNKNOWN") == []  # placeholder
     assert labdoo.parse_page(PAGE, "000067212") == {
-        "id": "000067212", "serial": "C02NK77BG086", "model": "MacBookAir6,2", "status": "S1"
+        "id": "000067212",
+        "serial": "C02NK77BG086",
+        "model": "MacBookAir6,2",
+        "status": "S1",
     }
     with pytest.raises(labdoo.LabdooError):
         labdoo.parse_dashboard("<html>maintenance</html>")
@@ -102,7 +104,11 @@ def test_backend_takes_id_from_cache(tmp_path, monkeypatch):
     monkeypatch.setattr(labdoo.config, "config_dir", lambda: str(tmp_path))
     labdoo.download_list(get=lambda url, timeout=0: dashboard(LIST))
     db = Database(str(tmp_path / "d.sqlite3"))
-    be = Backend(type("C", (), {"bind": "127.0.0.1", "port": 0, "token": "t", "advertise": False, "labdoo_online": True}), db, lambda *a: None)
+    be = Backend(
+        type("C", (), {"bind": "127.0.0.1", "port": 0, "token": "t", "advertise": False, "labdoo_online": True}),
+        db,
+        lambda *a: None,
+    )
     db.touch("C02NK77BG086")
     be._labdoo_id_from_cache("C02NK77BG086")
     assert db.get("C02NK77BG086")["labdoo_id"] == "000067212"
@@ -129,8 +135,10 @@ def test_old_database_gets_columns(tmp_path):
 
     path = str(tmp_path / "old.sqlite3")
     c = sqlite3.connect(path)
-    c.execute("CREATE TABLE devices (serial TEXT PRIMARY KEY, hostname TEXT, ip TEXT, first_seen REAL, last_seen REAL,"
-              " stage TEXT, stage_detail TEXT, lost_during TEXT, report TEXT NOT NULL DEFAULT '{}')")
+    c.execute(
+        "CREATE TABLE devices (serial TEXT PRIMARY KEY, hostname TEXT, ip TEXT, first_seen REAL, last_seen REAL,"
+        " stage TEXT, stage_detail TEXT, lost_during TEXT, report TEXT NOT NULL DEFAULT '{}')"
+    )
     c.execute("INSERT INTO devices(serial, first_seen, last_seen) VALUES('OLD1', 1, 1)")
     c.commit()
     c.close()
@@ -142,7 +150,10 @@ def test_old_database_gets_columns(tmp_path):
 
 def test_parse_ids():
     assert labdoo.parse_ids("67212, 67213\n000067212; https://platform.labdoo.org/content/000000500") == [
-        "000067212", "000067213", "000000500"]
+        "000067212",
+        "000067213",
+        "000000500",
+    ]
     assert labdoo.parse_ids("  ") == []
     with pytest.raises(ValueError, match="abc"):
         labdoo.parse_ids("67212 abc")
@@ -170,6 +181,7 @@ def test_get_errors(monkeypatch):
     def fail(exc):
         def urlopen(*a, **k):
             raise exc
+
         monkeypatch.setattr(labdoo.urllib.request, "urlopen", urlopen)
         with pytest.raises(labdoo.LabdooError) as info:
             labdoo._get("https://platform.labdoo.org/x")

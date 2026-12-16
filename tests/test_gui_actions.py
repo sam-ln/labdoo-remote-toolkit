@@ -8,11 +8,12 @@ import pytest
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 QtWidgets = pytest.importorskip("PySide6.QtWidgets")
 
-from labdoo_rtk.server import gui, i18n, present  # noqa: E402
-from labdoo_rtk.server.db import Database  # noqa: E402
+from fakes import LaptopJobs, connect
+from sample_report import SAMPLE
 
-from fakes import LaptopJobs, connect  # noqa: E402
-from sample_report import SAMPLE  # noqa: E402
+from labdoo_rtk.common import version as versions
+from labdoo_rtk.server import devicelist, gui, i18n, markers, pickers, present
+from labdoo_rtk.server.db import Database
 
 
 class Backend(LaptopJobs):
@@ -216,7 +217,7 @@ def test_menu_delete_and_recheck(win, monkeypatch):
 
 def test_device_pick_dialog(win):
     w = win
-    d = gui.DevicePickDialog(None, w.db, "Export", "text", [("CSV", "csv"), ("JSON", "json")], ["OFF"])
+    d = pickers.DevicePickDialog(None, w.db, "Export", "text", [("CSV", "csv"), ("JSON", "json")], ["OFF"])
     assert d.selected() == ["OFF"] and d.count.text() == "1 of 3 selected"
     csv, json_ = d.choice_buttons
     d.table.clearSelection()
@@ -235,10 +236,10 @@ def test_wiped_column(win):
     m = w.model
     rows = {m.serial_at(r): r for r in range(m.rowCount())}
     UR = gui.Qt.UserRole
-    assert m.headerData(gui.WIPED_COL, gui.Qt.Horizontal) == "Wiped"
-    assert m.data(m.index(rows["WIPING"], gui.WIPED_COL), UR) == 2
-    assert m.data(m.index(rows["OFF"], gui.WIPED_COL), UR) == 0
-    assert m.data(m.index(rows["OFF"], gui.WIPED_COL), gui.Qt.ToolTipRole) is None
+    assert m.headerData(devicelist.WIPED_COL, gui.Qt.Horizontal) == "Wiped"
+    assert m.data(m.index(rows["WIPING"], devicelist.WIPED_COL), UR) == 2
+    assert m.data(m.index(rows["OFF"], devicelist.WIPED_COL), UR) == 0
+    assert m.data(m.index(rows["OFF"], devicelist.WIPED_COL), gui.Qt.ToolTipRole) is None
     w.grab()  # tick, spinner and empty cell drawn
 
 
@@ -256,16 +257,17 @@ def test_stage_details_translated():
         i18n.set_language("en")
 
 
-def test_version_tuple():
-    assert gui.version_tuple("v0.16.0") == (0, 16, 0)
-    assert gui.version_tuple("0.17.0-rc1") > gui.version_tuple("0.16.9")
-    assert gui.version_tuple("") == (0,)
-    assert gui.version_tuple("1.0") > gui.version_tuple("0.99.0")
+def test_update_check_versions():
+    assert versions.compare("v0.16.0", "0.16.0") == 0
+    assert versions.compare("0.16", "0.16.0") == 0
+    assert versions.compare("0.17.0-rc1", "0.16.9") == 1
+    assert versions.compare("", "0.16.0") is None
+    assert versions.compare("1.0", "0.99.0") == 1
 
 
 def test_marker_chips_spacing_and_height(app):
-    f = gui.MarkerField()
-    defs = [{"id": i, "name": f"Marker number {i}", "color": gui.MARKER_COLORS[i]} for i in range(5)]
+    f = markers.MarkerField()
+    defs = [{"id": i, "name": f"Marker number {i}", "color": markers.MARKER_COLORS[i]} for i in range(5)]
     f.set_markers(defs, [0])
     f.resize(500, f.flow.heightForWidth(500))
     f.show()
@@ -287,7 +289,7 @@ def test_marker_chips_spacing_and_height(app):
 
 def test_marker_filter_and_about_not_squeezed(win):
     w = win
-    w.db.seed_markers([("A very long marker name", gui.MARKER_COLORS[0])])
+    w.db.seed_markers([("A very long marker name", markers.MARKER_COLORS[0])])
     w.db.set_device_markers("IDLE", [w.db.markers()[0]["id"]])
     w.reload()
     QtWidgets.QApplication.processEvents()
@@ -430,8 +432,9 @@ def test_tasks_tab(win, monkeypatch):
     w.tasks.add("IDLE", "wipe", {"passes": 2})  # a second wipe is fine
     w.tasks.add("IDLE", "install", {"plan": {}})
     w.show_detail("IDLE")
-    assert tab_rows(tab.active) == [("Wipe drives - 1x random data", "Running 0 %")] or \
-        tab_rows(tab.active)[0][1].startswith("Running")
+    assert tab_rows(tab.active) == [("Wipe drives - 1x random data", "Running 0 %")] or tab_rows(tab.active)[0][
+        1
+    ].startswith("Running")
     assert [r[1] for r in tab_rows(tab.scheduled)] == ["Planned", "Planned"]
     assert tab.previous.isHidden() and tab.shutdown.isChecked() and tab.shutdown.isEnabled()
     assert tabs.tabText(tabs.indexOf(tab)) == "Tasks (3)"
@@ -453,8 +456,11 @@ def test_tasks_tab(win, monkeypatch):
     assert w.backend.sent[-1][:2] == ("IDLE", "pause") and w.backend.sent[-1][2]["job"] == job
     w.show_detail("IDLE")
     assert tab_rows(tab.active)[0][1] == "Pausing…" and not tab.btn_pause.isEnabled()
-    w.tasks.event("job", "IDLE", {"job": {"id": job, "kind": "wipe", "state": "paused", "origin": "server",
-                                          "checkpoint": {"disks": {}}}})
+    w.tasks.event(
+        "job",
+        "IDLE",
+        {"job": {"id": job, "kind": "wipe", "state": "paused", "origin": "server", "checkpoint": {"disks": {}}}},
+    )
     w.show_detail("IDLE")
     assert tab_rows(tab.active)[0][1] == "Paused" and tab.btn_resume.isVisibleTo(tab)
     assert "is paused" in tab.notice.text()
@@ -465,8 +471,19 @@ def test_tasks_tab(win, monkeypatch):
     # it fails: the list waits, the tab says so
     job = w.db.task(tid)["job"]
     w.tasks.event("output", "IDLE", {"id": job, "text": "sda: write error\n"})
-    w.tasks.event("job", "IDLE", {"job": {"id": job, "kind": "wipe", "state": "failed", "origin": "server",
-                                          "error": "one or more drives failed"}})
+    w.tasks.event(
+        "job",
+        "IDLE",
+        {
+            "job": {
+                "id": job,
+                "kind": "wipe",
+                "state": "failed",
+                "origin": "server",
+                "error": "one or more drives failed",
+            }
+        },
+    )
     w.show_detail("IDLE")
     assert "failed" in tab.notice.text() and "sda: write error" in tab.log.toPlainText()
     assert tabs.tabText(tabs.indexOf(tab)).endswith("!")
@@ -495,7 +512,9 @@ def test_tasks_tab(win, monkeypatch):
     cur = w.tasks.current("IDLE")
     tab.selected_id = cur["id"]
     tab.btn_cancel.click()  # an installation: no question
-    w.tasks.event("job", "IDLE", {"job": {"id": cur["job"], "kind": "install", "state": "cancelled", "origin": "server"}})
+    w.tasks.event(
+        "job", "IDLE", {"job": {"id": cur["job"], "kind": "install", "state": "cancelled", "origin": "server"}}
+    )
     assert not w.db.get("IDLE")["tasks_shutdown"]
     w.show_detail("IDLE")
     assert not tab.shutdown.isEnabled() and not tab.shutdown.isChecked()
@@ -601,7 +620,7 @@ def test_only_one_installation_per_laptop(win, monkeypatch):
 
 def test_serial_column_hidden_with_labdoo_data(win):
     w = win
-    col = [k for k, _l in gui.COLUMNS].index("serial")
+    col = [k for k, _l in devicelist.COLUMNS].index("serial")
     w._show_labdoo(True)
     assert w.table.isColumnHidden(col)
     w._show_labdoo(False)

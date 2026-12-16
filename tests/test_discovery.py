@@ -64,7 +64,8 @@ def test_only_reachable_adapters_advertised(monkeypatch):
 
 
 def test_client_tries_next_address(tmp_path, monkeypatch):
-    from labdoo_rtk.client import config, main as cmain
+    from labdoo_rtk.client import config
+    from labdoo_rtk.client import main as cmain
     from labdoo_rtk.server.backend import Backend
     from labdoo_rtk.server.db import Database
 
@@ -74,7 +75,14 @@ def test_client_tries_next_address(tmp_path, monkeypatch):
     be = Backend(Cfg, Database(str(tmp_path / "d.sqlite3")), lambda *a: None)
     be.start()
     cfg = config.load(str(tmp_path / "none.ini"))
-    cfg.host, cfg.port, cfg.token, cfg.discovery, cfg.wifi_ssid, cfg.retry_interval = "127.0.0.1", 47998, "tok", True, None, 1
+    cfg.host, cfg.port, cfg.token, cfg.discovery, cfg.wifi_ssid, cfg.retry_interval = (
+        "127.0.0.1",
+        47998,
+        "tok",
+        True,
+        None,
+        1,
+    )
     # first a dead address (nothing listens there), then the server
     monkeypatch.setattr(discovery, "discover_all", lambda t: [("127.0.0.1", 47997), ("127.0.0.1", 47998)])
     monkeypatch.setattr(cmain, "wait_for_network", lambda t: None)
@@ -94,7 +102,8 @@ def test_client_tries_next_address(tmp_path, monkeypatch):
 def test_rejected_by_discovered_server_falls_back_to_configured(tmp_path, monkeypatch):
     """Another server in the network (different token) answers first; the
     laptop goes on to the configured address and registers there."""
-    from labdoo_rtk.client import config, main as cmain
+    from labdoo_rtk.client import config
+    from labdoo_rtk.client import main as cmain
     from labdoo_rtk.server.backend import Backend
     from labdoo_rtk.server.db import Database
 
@@ -107,7 +116,14 @@ def test_rejected_by_discovered_server_falls_back_to_configured(tmp_path, monkey
     other = server(47994, "someone-else", "other")
     ours = server(47995, "tok", "ours")
     cfg = config.load(str(tmp_path / "none.ini"))
-    cfg.host, cfg.port, cfg.token, cfg.discovery, cfg.wifi_ssid, cfg.retry_interval = "127.0.0.1", 47995, "tok", True, None, 1
+    cfg.host, cfg.port, cfg.token, cfg.discovery, cfg.wifi_ssid, cfg.retry_interval = (
+        "127.0.0.1",
+        47995,
+        "tok",
+        True,
+        None,
+        1,
+    )
     monkeypatch.setattr(discovery, "discover_all", lambda t: [("127.0.0.1", 47994)])  # only the other one is announced
     monkeypatch.setattr(cmain, "wait_for_network", lambda t: None)
     monkeypatch.setattr(cmain.Client, "start_checks", lambda self, *a, **k: None)

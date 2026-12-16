@@ -28,7 +28,11 @@ def test_export_import_roundtrip(tmp_path):
     assert transfer.existing(b, data) == ["S2"]
     assert transfer.import_devices(b, data, overwrite=False) == (1, 0, 1)
     d = b.get("S1")
-    assert d["report"]["system"]["model"] == "ThinkPad" and d["labdoo_id"] == "000067212" and d["notes"] == "keyboard sticky"
+    assert (
+        d["report"]["system"]["model"] == "ThinkPad"
+        and d["labdoo_id"] == "000067212"
+        and d["notes"] == "keyboard sticky"
+    )
     assert d["manual"]["speakers"]["result"] == "ok"
     assert [x["name"] for x in b.markers()] == ["Needs power adapter"] and d["markers"] == [b.markers()[0]["id"]]
     assert b.get("S2")["notes"] == "mine"
@@ -52,7 +56,14 @@ def test_import_ignores_wrong_types(tmp_path):
         "format": transfer.FORMAT,
         "markers": "x",
         "devices": [
-            {"serial": "S1", "report": [1, 2], "manual": "ok", "first_seen": "yesterday", "notes": 5, "markers": "Broken"},
+            {
+                "serial": "S1",
+                "report": [1, 2],
+                "manual": "ok",
+                "first_seen": "yesterday",
+                "notes": 5,
+                "markers": "Broken",
+            },
             {"serial": "S2", "markers": ["Ok", 3, ""], "labdoo_id": "000000001"},
             {"serial": "  "},
             "S3",
@@ -70,8 +81,11 @@ def test_import_ignores_wrong_types(tmp_path):
 
 def test_import_odd_values(tmp_path):
     db = Database(str(tmp_path / "a.sqlite3"))
-    data = {"format": transfer.FORMAT, "markers": [{"name": "Bad", "color": "red; x"}],
-            "devices": [{"serial": " S9 ", "markers": ["Bad", "bad", "Bad"]}, {"serial": "S9"}]}
+    data = {
+        "format": transfer.FORMAT,
+        "markers": [{"name": "Bad", "color": "red; x"}],
+        "devices": [{"serial": " S9 ", "markers": ["Bad", "bad", "Bad"]}, {"serial": "S9"}],
+    }
     assert transfer.import_devices(db, data, overwrite=False) == (1, 0, 1)
     assert db.get("S9") and transfer.existing(db, data) == ["S9"]
     (marker,) = db.markers()

@@ -6,7 +6,6 @@ from labdoo_rtk.client import wifi
 class Cfg:
     wifi_ssid = "Labdoo WLAN"
     wifi_psk = "secret123"
-    wifi_interface = ""
 
 
 SERVICES = (
@@ -54,7 +53,15 @@ def _setup(monkeypatch, tmp_path, run):
     monkeypatch.setattr(wifi, "which", lambda n: "/usr/bin/" + n)
     monkeypatch.setattr(wifi, "wireless_interfaces", lambda: ["wlan0"])
     monkeypatch.setattr(wifi, "interface_info", lambda i: {"driver": "iwlwifi", "mac": "00:11:22:33:44:aa"})
-    monkeypatch.setattr(wifi, "read_file", lambda p, d=None: "00:11:22:33:44:aa" if p.endswith("/address") else (open(p).read().strip() if p.startswith(str(tmp_path)) and __import__("os").path.exists(p) else d))
+    monkeypatch.setattr(
+        wifi,
+        "read_file",
+        lambda p, d=None: (
+            "00:11:22:33:44:aa"
+            if p.endswith("/address")
+            else (open(p).read().strip() if p.startswith(str(tmp_path)) and __import__("os").path.exists(p) else d)
+        ),
+    )
     monkeypatch.setattr(wifi, "rfkill_state", lambda: {"soft": False, "hard": False})
     monkeypatch.setattr(wifi, "current_ssid", lambda i: None)
     monkeypatch.setattr(wifi, "ipv4_address", lambda i: None)
@@ -71,7 +78,7 @@ def test_connects_through_connman(monkeypatch, tmp_path):
     assert ["connmanctl", "connect", "wifi_0011223344aa_4c6162646f6f20574c414e_managed_psk"] in calls
     assert not any("wpa_supplicant" in " ".join(c) for c in calls)
     conf = (tmp_path / "labdoo-rtk.config").read_text()
-    assert "SSID=" + "Labdoo WLAN".encode().hex() in conf and "Passphrase=secret123" in conf
+    assert "SSID=" + b"Labdoo WLAN".hex() in conf and "Passphrase=secret123" in conf
 
 
 def test_wrong_password_is_reported(monkeypatch, tmp_path, caplog):
@@ -133,7 +140,11 @@ def test_broadcom_wl_loaded_when_no_interface(monkeypatch, tmp_path, caplog):
 
     def fake_run(cmd, timeout=30, **kw):
         if cmd[:2] == ["lspci", "-nn"]:
-            return 0, "02:00.0 Network controller [0280]: Broadcom Inc. and subsidiaries BCM43142 802.11b/g/n [14e4:4365] (rev 01)\n", ""
+            return (
+                0,
+                "02:00.0 Network controller [0280]: Broadcom Inc. and subsidiaries BCM43142 802.11b/g/n [14e4:4365] (rev 01)\n",
+                "",
+            )
         if cmd == ["modprobe", "wl"]:
             ifaces.append("wlan0")
             return 0, "", ""
@@ -158,7 +169,7 @@ def test_secure_boot_hint(monkeypatch, tmp_path, caplog):
         return 0, "", ""
 
     monkeypatch.setattr(wifi, "run", fake_run)
-    monkeypatch.setattr(wifi, "wireless_interfaces", lambda: [])
+    monkeypatch.setattr(wifi, "wireless_interfaces", list)
     with caplog.at_level(logging.INFO):
         assert wifi.ensure_connected(Cfg) is None
     assert "Secure Boot blocks the wl driver" in caplog.text

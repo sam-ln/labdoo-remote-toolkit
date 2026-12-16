@@ -2,11 +2,11 @@
 
 import copy
 
+from sample_report import SAMPLE
+
 from labdoo_rtk import __version__
 from labdoo_rtk.common import version
 from labdoo_rtk.server import firefox, present
-
-from sample_report import SAMPLE
 
 
 def test_version_compare():
@@ -49,7 +49,13 @@ def test_extra_and_missing_fields():
 
 
 def test_wrong_types_do_not_crash():
-    for bad in ({"cpu": "fast"}, {"storage": [1, 2]}, {"battery": {"batteries": "none"}}, {"system": None}, {"shred": "yes"}):
+    for bad in (
+        {"cpu": "fast"},
+        {"storage": [1, 2]},
+        {"battery": {"batteries": "none"}},
+        {"system": None},
+        {"shred": "yes"},
+    ):
         r = copy.deepcopy(SAMPLE)
         r.update(bad)
         dev = _dev(r)
@@ -64,6 +70,7 @@ def test_wrong_types_do_not_crash():
 def test_client_version_row():
     r = copy.deepcopy(SAMPLE)
     r["client_version"] = "0.1.0"
+
     def details(r):
         rows = {x["label"]: x for _, rs in present.info_sections(_dev(r), True) for x in rs}
         return {k: v for k, v, *_b in rows["Status"]["children"]}

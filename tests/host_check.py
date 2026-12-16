@@ -26,7 +26,9 @@ def main(exe):
     ]
     data = b"".join(struct.pack("=I", len(m)) + m for m in (json.dumps(x).encode() for x in msgs))
     env = dict(os.environ, LABDOO_RTK_HOST_SETTINGS=settings)
-    p = subprocess.run([exe, "manifest.json", "labdoo-remote-toolkit@sam-ln"], input=data, capture_output=True, env=env, timeout=120)
+    p = subprocess.run(
+        [exe, "manifest.json", "labdoo-remote-toolkit@sam-ln"], input=data, capture_output=True, env=env, timeout=120
+    )
     assert p.returncode == 0, p.stderr
     out = p.stdout
     answers = []
@@ -45,8 +47,13 @@ def main(exe):
 
     # Firefox closes: the connection ends, and the helper stops with its web server
     start = json.dumps({"cmd": "photo_start", "re": 1, "target": {"model": "Test"}}).encode()
-    p = subprocess.Popen([exe, "manifest.json", "labdoo-remote-toolkit@sam-ln"], stdin=subprocess.PIPE,
-                         stdout=subprocess.PIPE, stderr=subprocess.PIPE, env=env)
+    p = subprocess.Popen(
+        [exe, "manifest.json", "labdoo-remote-toolkit@sam-ln"],
+        stdin=subprocess.PIPE,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        env=env,
+    )
     p.stdin.write(struct.pack("=I", len(start)) + start)
     p.stdin.flush()
     (n,) = struct.unpack("=I", p.stdout.read(4))
