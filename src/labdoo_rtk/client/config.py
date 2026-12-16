@@ -12,7 +12,7 @@ import sys
 from dataclasses import dataclass
 
 from ..common import tls
-from ..common.protocol import DEFAULT_PORT
+from ..common.protocol import DEFAULT_PORT, STRESS_SECONDS
 
 log = logging.getLogger(__name__)
 
@@ -21,6 +21,7 @@ log = logging.getLogger(__name__)
 DEFAULTS = {
     "server": {
         "host": "192.168.1.10",
+        "hosts": "",
         "port": str(DEFAULT_PORT),
         "token": "",
         "fingerprint": "",
@@ -31,9 +32,10 @@ DEFAULTS = {
     "wifi": {
         "ssid": "",
         "psk": "",
+        "ssid_hex": "",
+        "psk_hex": "",
     },
     "checks": {
-        "stress_seconds": "60",
         "bluetooth_scan_seconds": "8",
         "assumed_load_watts": "10",
         "battery_update_interval": "60",
@@ -137,7 +139,6 @@ def _fat_partition_config():
 
 @dataclass
 class ClientConfig:
-    host: str
     port: int
     token: str
     discovery: bool
@@ -152,9 +153,30 @@ class ClientConfig:
     critical_temp_c: float
     shred_exclude_usb: bool
     source: str
+    # the server's addresses, best first
+    hosts: list = None
+    # stress test length set on the command line: the server's is not used
+    stress_fixed: bool = False
     # SHA-256 of the server certificate: only that server is accepted.
     # "" = any server (still encrypted). None = not readable: no connection.
     fingerprint: object = ""
+
+    @property
+    def host(self):
+        return self.hosts[0] if self.hosts else ""
+
+    @host.setter
+    def host(self, value):
+        self.hosts = [value]
+
+
+def _unhex(value):
+    """Values with spaces at the ends are written hex-encoded as well."""
+    try:
+        return bytes.fromhex(value).decode() if value else ""
+    except ValueError:
+        log.warning("invalid hex value %r in the configuration", value)
+        return ""
 
 
 def load(path=None):
@@ -213,17 +235,19 @@ def load(path=None):
             get("server", "fingerprint"),
         )
         fingerprint = None
+    hosts = [h.strip() for h in get("server", "hosts").replace(",", " ").split()] or [get("server", "host")]
     return ClientConfig(
         fingerprint=fingerprint,
-        host=get("server", "host"),
+        hosts=hosts,
         port=get("server", "port", "int"),
         token=get("server", "token"),
         discovery=get("server", "discovery", "bool"),
         discovery_timeout=get("server", "discovery_timeout", "float"),
         retry_interval=get("server", "retry_interval", "float"),
-        wifi_ssid=get("wifi", "ssid"),
-        wifi_psk=get("wifi", "psk"),
-        stress_seconds=get("checks", "stress_seconds", "int"),
+        wifi_ssid=_unhex(get("wifi", "ssid_hex")) or get("wifi", "ssid"),
+        wifi_psk=_unhex(get("wifi", "psk_hex")) or get("wifi", "psk"),
+        # the server sends its length; this one is for tests without a server
+        stress_seconds=STRESS_SECONDS,
         bluetooth_scan_seconds=get("checks", "bluetooth_scan_seconds", "int"),
         assumed_load_watts=get("checks", "assumed_load_watts", "float"),
         battery_update_interval=get("checks", "battery_update_interval", "int"),

@@ -10,14 +10,13 @@ Three kinds of targets:
   slot-file  /boot/labdoo-rtk/client.ini on a mounted FAT stick (Rufus "ISO mode")
 """
 
-import json
 import logging
 import os
-import subprocess
 import sys
 from dataclasses import dataclass, field
 
 from ..common import configslot
+from . import flash
 
 log = logging.getLogger(__name__)
 
@@ -75,9 +74,7 @@ def _ini_value(text, section, key):
 def _open(path, mode, raw=False, ask=False):
     # Raw devices need unbuffered, sector aligned I/O
     if raw:
-        from .flash import open_device
-
-        return open_device(path, mode, ask)
+        return flash.open_device(path, mode, ask)
     return open(path, mode)
 
 
@@ -157,67 +154,10 @@ def _iso_files(root, depth=2):
     return found
 
 
-def _usb_disks():
-    """(device path, description) of USB disks."""
-    disks = []
-    if IS_WINDOWS:
-        cmd = [
-            "powershell",
-            "-NoProfile",
-            "-Command",
-            "Get-Disk | Where-Object BusType -eq 'USB' | "
-            "Select-Object Number,FriendlyName,Size | ConvertTo-Json -Compress",
-        ]
-        try:
-            out = subprocess.run(
-                cmd,
-                capture_output=True,
-                text=True,
-                timeout=20,
-                creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
-            ).stdout
-            data = json.loads(out) if out.strip() else []
-            if isinstance(data, dict):
-                data = [data]
-            for d in data:
-                size = (d.get("Size") or 0) / 1e9
-                disks.append(
-                    (
-                        rf"\\.\PhysicalDrive{d['Number']}",
-                        f"disk {d['Number']} {d.get('FriendlyName') or ''} {size:.0f} GB",
-                    )
-                )
-        except Exception as exc:
-            log.debug("Get-Disk failed: %s", exc)
-    elif IS_MAC:
-        from . import flash
-
-        disks = [(d.path, d.describe()) for d in flash.usb_disks()]
-    elif sys.platform.startswith("linux"):
-        try:
-            out = subprocess.run(
-                ["lsblk", "-J", "-b", "-d", "-o", "NAME,TRAN,MODEL,SIZE,TYPE"],
-                capture_output=True,
-                text=True,
-                timeout=10,
-            ).stdout
-            for d in json.loads(out).get("blockdevices", []):
-                if d.get("type") == "disk" and d.get("tran") == "usb":
-                    size = int(d.get("size") or 0) / 1e9
-                    disks.append(
-                        (f"/dev/{d['name']}", f"/dev/{d['name']} {(d.get('model') or '').strip()} {size:.0f} GB")
-                    )
-        except Exception as exc:
-            log.debug("lsblk failed: %s", exc)
-    return disks
-
-
 def _mac_raw_target(dev, mp, usb):
     """macOS mounts the ISO 9660 volume of a stick the image was written to.
     Its slot file shows the current config; writing goes to the raw disk."""
-    from .flash import mac_whole_disk
-
-    whole = mac_whole_disk(dev or "")
+    whole = flash.mac_whole_disk(dev or "")
     path = f"/dev/r{whole}" if whole else None
     if path not in usb:
         return None
@@ -227,10 +167,12 @@ def _mac_raw_target(dev, mp, usb):
     return Target("raw-disk", path, usb[path], current=t.current, extra={"ask": True})
 
 
-def discover(extra_isos=()):
+def discover(extra_isos=(), disks=None):
+    """Labtix targets on mounted drives, USB disks (disks: flash.usb_disks()
+    if None) and the ISO files picked by hand."""
     targets = []
     seen = set()
-    usb = dict(_usb_disks())
+    usb = {d.path: d.describe() for d in (flash.usb_disks() if disks is None else disks)}
     raw_seen = set()
     for mp, fstype, dev in _mount_points():
         if fstype == "cd9660":  # macOS
@@ -262,6 +204,17 @@ def discover(extra_isos=()):
     return targets
 
 
+def on_disk(targets, disk):
+    """The targets on this disk: the disk itself (image written directly)
+    and the files on its mounted partitions."""
+
+    def inside(path, mount):
+        mount = os.path.normcase(mount)
+        return os.path.normcase(path).startswith(mount if mount.endswith(os.sep) else mount + os.sep)
+
+    return [t for t in targets if t.path == disk.path or any(inside(t.path, m) for m in disk.mounts)]
+
+
 # ------------------------------------------------------------------ write
 
 
@@ -284,8 +237,6 @@ def write(target, ini_text):
 
 
 def _write_mac_raw(target, ini_text):
-    from . import flash
-
     disk = "/dev/" + flash.mac_whole_disk(target.path)
     # macOS refuses raw writes while a volume of the disk is mounted
     flash._diskutil("unmountDisk", disk, check=True)
@@ -312,17 +263,9 @@ def is_admin():
 
 
 def relaunch_args(argv, extra=()):
-    """Arguments for the restarted process: the old ones without a previous
+    """Arguments for the restarted process: the old ones without
     --usb-dialog, plus extra."""
-    args, skip = [], False
-    for a in argv:
-        if skip:
-            skip = False
-        elif a == "--usb-dialog":
-            skip = True
-        elif not a.startswith("--usb-dialog="):
-            args.append(a)
-    return args + list(extra)
+    return [a for a in argv if a != "--usb-dialog"] + list(extra)
 
 
 def relaunch_as_admin(extra=()):

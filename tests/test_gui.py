@@ -12,7 +12,7 @@ QtWidgets = pytest.importorskip("PySide6.QtWidgets")
 from fakes import LaptopJobs, connect
 from sample_report import SAMPLE
 
-from labdoo_rtk.server import details, devicelist, gui, labdoodialogs, markers, pickers, usbdialog, widgets
+from labdoo_rtk.server import details, devicelist, gui, labdoodialogs, markers, pickers, widgets
 from labdoo_rtk.server.db import Database
 
 
@@ -166,134 +166,11 @@ def test_shred_dialog(app):
     assert p["pattern"] == "zeros" and p["zero_pass"] is False and p["secure_erase"] is True
 
 
-def test_usb_dialog(app, monkeypatch, tmp_path):
-    from labdoo_rtk.server import flash, stick
-
-    monkeypatch.setattr(flash, "usb_disks", lambda: [flash.Disk("/dev/sdz", -1, "Stick", 16_000_000_000)])
-    monkeypatch.setattr(stick, "discover", lambda extra=(): [stick.Target("raw-disk", "/dev/sdz", "Stick", current="")])
-    monkeypatch.setattr(flash, "can_install_ventoy", lambda: True)  # the tests also run on macOS
-    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path))
-    monkeypatch.setenv("APPDATA", str(tmp_path))
-
-    class C(Cfg):
-        path = str(tmp_path / "labdoo-server.ini")
-
-    d = usbdialog.UsbDialog(None, C())
-    d.refresh_all()
-    assert d.disk_combo.count() == 1 and d.btn_flash.isEnabled() and d.btn_eject.isEnabled()
-    # image and method are separate choices
-    d.src_file.setChecked(True)
-    d.m_ventoy.setChecked(True)
-    assert d.src_file.isChecked() and d.m_ventoy.isChecked() and not d.m_direct.isChecked()
-    d.m_direct.setChecked(True)
-    assert d.src_file.isChecked() and not d.m_ventoy.isChecked()
-    assert not d.disk_hint.isVisibleTo(d)
-
-    # a stick with Ventoy selects Ventoy and says nothing is erased
-    monkeypatch.setattr(flash, "usb_disks", lambda: [flash.Disk("/dev/sdz", -1, "Stick", 16_000_000_000, True)])
-    d.refresh_disks()
-    assert d.m_ventoy.isChecked() and d.disk_hint.isVisibleTo(d) and "nothing is erased" in d.disk_hint.text()
-    d.m_direct.setChecked(True)
-    assert "erases it" in d.disk_hint.text()
-    assert d.list.count() == 1 and d.btn_write.isEnabled()
-    assert not d.adv.isVisibleTo(d)
-
-    # without Ventoy (macOS) there is no method choice, even for a Ventoy stick
-    monkeypatch.setattr(flash, "can_install_ventoy", lambda: False)
-    d.refresh_disks()
-    assert not d.method_box.isVisibleTo(d) and d.m_direct.isChecked() and "erases it" in d.disk_hint.text()
-    monkeypatch.setattr(flash, "can_install_ventoy", lambda: True)
-    d.refresh_disks()
-    assert d.method_box.isVisibleTo(d)
-    d.adv_toggle.setChecked(True)
-    assert d.adv.isVisibleTo(d)
-
-    # a job runs in its thread and reports back
-    results = []
-    d._run(lambda progress, cancel: (progress("writing", 0.5), 42)[1], lambda r, e: results.append((r, e)), "test")
-    d.job.wait()
-    app.processEvents()
-    assert results == [(42, "")] and d.job is None
-
-
-def test_usb_dialog_writes_the_fingerprint(app, monkeypatch, tmp_path):
-    from labdoo_rtk.server import flash, stick
-
-    monkeypatch.setattr(flash, "usb_disks", lambda: [])
-    monkeypatch.setattr(stick, "discover", lambda extra=(): [])
-    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path))
-    monkeypatch.setenv("APPDATA", str(tmp_path))
-
-    class C(Cfg):
-        path = str(tmp_path / "labdoo-server.ini")
-        cert = type("Cert", (), {"fingerprint": "ef" * 32})()
-
-    d = gui.UsbDialog(None, C())
-    d.ssid.setText("Lab")
-    assert d.pin.isChecked()  # on by default
-    assert "fingerprint = " + "ef" * 32 in d._ini_text()
-    d.pin.setChecked(False)
-    assert "fingerprint = \n" in d._ini_text()
-    # the choice is remembered for the next dialog
-    assert not gui.UsbDialog(None, C()).pin.isChecked()
-    assert d.state()["pin"] is False
-
-
-def test_usb_dialog_state_after_restart(app, monkeypatch, tmp_path):
-    import json
-
-    from labdoo_rtk.server import flash, stick
-
-    disks = [flash.Disk("/dev/sdy", -1, "A", 8_000_000_000), flash.Disk("/dev/sdz", -1, "B", 16_000_000_000, True)]
-    monkeypatch.setattr(flash, "usb_disks", lambda: disks)
-    monkeypatch.setattr(
-        stick,
-        "discover",
-        lambda extra=(): [
-            stick.Target("raw-disk", "/dev/sdy", "A", current=""),
-            stick.Target("raw-disk", "/dev/sdz", "B", current=""),
-        ],
-    )
-    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path))
-    monkeypatch.setenv("APPDATA", str(tmp_path))
-
-    class C(Cfg):
-        path = str(tmp_path / "labdoo-server.ini")
-
-    d = usbdialog.UsbDialog(None, C())
-    d.refresh_all()
-    d.src_file.setChecked(True)
-    d.iso_path.setText("C:/x.iso")
-    d.disk_combo.setCurrentIndex(1)
-    d.m_direct.setChecked(True)  # Ventoy stick, but written directly
-    d.ssid.setText("Lab")
-    d.psk.setText("secret123")
-    d.stress.setValue(60)
-    d.adv_toggle.setChecked(True)
-    d.list.setCurrentRow(1)
-    path = tmp_path / "state.json"
-    path.write_text(json.dumps(d.state()))
-
-    st = usbdialog.load_usb_state(str(path))
-    assert not path.exists() and usbdialog.load_usb_state(str(path)) is None
-    e = usbdialog.UsbDialog(None, C(), state=st)
-    e.refresh_all()
-    assert e.src_file.isChecked() and e.iso_path.text() == "C:/x.iso"
-    assert e.disk_combo.currentIndex() == 1 and e.m_direct.isChecked()
-    assert (e.ssid.text(), e.psk.text(), e.stress.value()) == ("Lab", "secret123", 60)
-    assert e.adv_toggle.isChecked() and e.list.currentRow() == 1
-
-
 def test_relaunch_args():
     from labdoo_rtk.server import stick
 
-    assert stick.relaunch_args(["-c", "x.ini", "--usb-dialog", "old.json"], ["--usb-dialog", "new.json"]) == [
-        "-c",
-        "x.ini",
-        "--usb-dialog",
-        "new.json",
-    ]
-    assert stick.relaunch_args(["--usb-dialog=a", "-v"]) == ["-v"]
+    assert stick.relaunch_args(["-c", "x.ini", "--usb-dialog"], ["--usb-dialog"]) == ["-c", "x.ini", "--usb-dialog"]
+    assert stick.relaunch_args(["--usb-dialog", "-v"]) == ["-v"]
 
 
 def test_extension_link():

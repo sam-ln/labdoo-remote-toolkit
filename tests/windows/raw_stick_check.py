@@ -53,7 +53,7 @@ def main():
     assert t.usable, t.error
     print("found:", t.describe(), "offset", t.offset)
 
-    ini = clientconfig.render("192.168.1.10", 47810, "win-token-789", "Labdoo WLAN", "p%ss#w0rd", 60)
+    ini = clientconfig.render("192.168.1.10", 47810, "win-token-789", "Labdoo WLAN", "p%ss#w0rd")
     stick.write(t, ini)
     t2 = stick.probe_iso(dev, kind="raw-disk", label=f"disk {disk_no}", raw=True)
     print("after write:", t2.describe())
@@ -91,7 +91,7 @@ def main():
     assert stick.probe_iso(copy).current == ini
     print("ISO file:", stick.probe_iso(copy).describe())
 
-    print("USB disk listing runs:", stick._usb_disks(), flash.usb_disks())
+    print("USB disk listing runs:", flash.usb_disks())
 
     # Ventoy on the same disk
     tool = flash.ventoy_cached() or flash.fetch_ventoy()

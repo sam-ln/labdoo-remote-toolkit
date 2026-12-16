@@ -151,7 +151,7 @@ def test_mac_usb_disks():
                 "DeviceIdentifier": "disk4",
                 "Size": 16008609792,
                 "Partitions": [
-                    {"DeviceIdentifier": "disk4s1", "VolumeName": "Ventoy"},
+                    {"DeviceIdentifier": "disk4s1", "VolumeName": "Ventoy", "MountPoint": "/Volumes/Ventoy"},
                     {"DeviceIdentifier": "disk4s2", "VolumeName": "VTOYEFI"},
                 ],
             },
@@ -165,7 +165,10 @@ def test_mac_usb_disks():
         "disk6": {"BusProtocol": "USB", "TotalSize": 5e11},
     }
     disks = flash.mac_usb_disks(listing, info.get, boot={"disk6"})
-    assert [(d.path, d.name, d.size, d.ventoy) for d in disks] == [("/dev/rdisk4", "SanDisk Cruzer", 16008609792, True)]
+    assert [(d.path, d.name, d.size, d.ventoy, d.mounts) for d in disks] == [
+        ("/dev/rdisk4", "SanDisk Cruzer", 16008609792, True, ("/Volumes/Ventoy",)),
+        ("/dev/rdisk5", "", 4000000000, False, ()),  # SD cards count too
+    ]
     assert flash.mac_whole_disk("/dev/rdisk4") == "disk4"
     assert flash.mac_whole_disk("disk12s1") == "disk12"
 

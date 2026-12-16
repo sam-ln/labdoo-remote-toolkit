@@ -39,7 +39,7 @@ VENTOY_REPO = "ventoy/Ventoy"
 API = "https://api.github.com/repos/"
 CHUNK = 4 * 1024 * 1024
 SECTOR = 512
-BIG_DISK = 256e9  # warn: looks more like an external hard disk than a stick
+BIG_DISK = 128e9  # warn: looks more like an external hard disk or SSD than a stick
 NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0)
 
 
@@ -73,6 +73,7 @@ class Disk:
     name: str
     size: int
     ventoy: bool = False  # Ventoy is installed on it already
+    mounts: tuple = ()  # where its partitions are mounted (E:\\, /media/x/Ventoy, ...)
 
     def describe(self):
         size = f"{self.size / 1e9:.1f} GB" if self.size else "? GB"
@@ -147,23 +148,32 @@ def has_ventoy(disk):
         return False
 
 
+def _sd_card(name):
+    """Linux: an SD card (not the eMMC built into some laptops)."""
+    try:
+        with open(f"/sys/block/{name}/device/type") as f:
+            return f.read().strip() == "SD"
+    except OSError:
+        return False
+
+
 def usb_disks():
-    """USB disks that may be overwritten. The disk holding the running
-    system is never included."""
+    """USB disks and SD cards that may be overwritten. The disk holding
+    the running system is never included."""
     disks = []
     try:
         if IS_WINDOWS:
             rc, out, _ = ps(
-                "Get-Disk | Where-Object { $_.BusType -eq 'USB' -and -not $_.IsSystem -and -not $_.IsBoot } | "
-                "ForEach-Object { [pscustomobject]@{ Number = $_.Number; FriendlyName = $_.FriendlyName; Size = $_.Size; "
-                "Labels = @(Get-Partition -DiskNumber $_.Number -ErrorAction SilentlyContinue | "
-                "Get-Volume -ErrorAction SilentlyContinue | ForEach-Object { $_.FileSystemLabel }) } } | "
+                "Get-Disk | Where-Object { $_.BusType -in 'USB','SD' -and -not $_.IsSystem -and -not $_.IsBoot } | "
+                "ForEach-Object { $parts = @(Get-Partition -DiskNumber $_.Number -ErrorAction SilentlyContinue); "
+                "[pscustomobject]@{ Number = $_.Number; FriendlyName = $_.FriendlyName; Size = $_.Size; "
+                "Labels = @($parts | Get-Volume -ErrorAction SilentlyContinue | ForEach-Object { $_.FileSystemLabel }); "
+                "Letters = @($parts | ForEach-Object { [string]$_.DriveLetter } | Where-Object { $_ -match '^[A-Za-z]$' }) } } | "
                 "ConvertTo-Json -Compress -Depth 3",
                 timeout=30,
             )
             for d in _json_list(out):
-                labels = d.get("Labels") or []
-                labels = [labels] if isinstance(labels, str) else labels
+                labels, letters = ([v] if isinstance(v, str) else v or [] for v in (d.get("Labels"), d.get("Letters")))
                 disks.append(
                     Disk(
                         rf"\\.\PhysicalDrive{d['Number']}",
@@ -171,6 +181,7 @@ def usb_disks():
                         (d.get("FriendlyName") or "").strip(),
                         int(d.get("Size") or 0),
                         is_ventoy(labels),
+                        tuple(f"{x}:\\" for x in letters if x),
                     )
                 )
         elif IS_MAC:
@@ -187,13 +198,24 @@ def usb_disks():
                 timeout=10,
             ).stdout
             for d in json.loads(out).get("blockdevices", []):
-                if d.get("type") != "disk" or d.get("tran") != "usb":
+                if d.get("type") != "disk" or not (d.get("tran") == "usb" or _sd_card(d.get("name") or "")):
                     continue
                 mounts = [c.get("mountpoint") for c in [d] + (d.get("children") or [])]
                 if any(m in ("/", "/boot", "/boot/efi", "/usr", "/home") for m in mounts):
                     continue
                 name = " ".join(x.strip() for x in (d.get("vendor") or "", d.get("model") or "") if x and x.strip())
-                disks.append(Disk(f"/dev/{d['name']}", -1, name, int(d.get("size") or 0), is_ventoy(_linux_labels(d))))
+                if not name and (d.get("name") or "").startswith("mmcblk"):
+                    name = "SD card"
+                disks.append(
+                    Disk(
+                        f"/dev/{d['name']}",
+                        -1,
+                        name,
+                        int(d.get("size") or 0),
+                        is_ventoy(_linux_labels(d)),
+                        tuple(m for m in mounts if m),
+                    )
+                )
     except Exception as exc:
         log.warning("listing USB disks failed: %s", exc)
     return disks
@@ -232,11 +254,14 @@ def mac_usb_disks(listing, info, boot=()):
         if not ident or ident in boot:
             continue
         i = info(ident) or {}
-        if i.get("BusProtocol") != "USB" or i.get("Internal"):
+        usb = i.get("BusProtocol") == "USB" and not i.get("Internal")
+        if not (usb or i.get("BusProtocol") == "Secure Digital"):
             continue
-        labels = [d.get("VolumeName")] + [p.get("VolumeName") for p in d.get("Partitions") or []]
+        parts = [d] + list(d.get("Partitions") or [])
+        labels = [p.get("VolumeName") for p in parts]
         size = int(i.get("TotalSize") or i.get("Size") or d.get("Size") or 0)
-        disks.append(Disk(f"/dev/r{ident}", -1, (i.get("MediaName") or "").strip(), size, is_ventoy(labels)))
+        mounts = tuple(p["MountPoint"] for p in parts if p.get("MountPoint"))
+        disks.append(Disk(f"/dev/r{ident}", -1, (i.get("MediaName") or "").strip(), size, is_ventoy(labels), mounts))
     return disks
 
 

@@ -112,16 +112,12 @@ DE = {
     "Type SHRED to confirm:": "Zur Bestätigung SHRED eingeben:",
     "Wipe": "Löschen",
     # USB boot device dialog
-    "New access token created. Prepare a stick so the laptops can connect.": (
-        "Neuer Zugangsschlüssel erstellt. Einen Stick vorbereiten, damit sich die Laptops verbinden können."
-    ),
     "1. Flash image": "1. Image schreiben",
     "Download from GitHub (Labtix ISO for server {v})": "Von GitHub laden (Labtix-ISO für Server {v})",
     "ISO file:": "ISO-Datei:",
     "Browse…": "Durchsuchen…",
     "Image:": "Image:",
     "Write directly to the stick": "Direkt auf den Stick schreiben",
-    "Ventoy (the stick can hold other ISOs too)": "Ventoy (der Stick kann weitere ISOs enthalten)",
     "Method:": "Verfahren:",
     "Refresh": "Aktualisieren",
     "Eject": "Auswerfen",
@@ -134,34 +130,14 @@ DE = {
     "leave empty for an open network": "leer lassen bei offenem Netz",
     "show": "anzeigen",
     "Wi-Fi password:": "WLAN-Passwort:",
-    "Sticks found:": "Gefundene Sticks:",
     "Write configuration": "Konfiguration schreiben",
-    "Advanced": "Erweitert",
-    "Fallback address, used if the server is not found automatically": (
-        "Ersatzadresse, falls der Server nicht automatisch gefunden wird"
-    ),
     "Server address:": "Serveradresse:",
     "Server port:": "Serverport:",
-    "0 disables the stress test": "0 schaltet den Belastungstest ab",
-    "Stress test:": "Belastungstest:",
     "Token:": "Schlüssel:",
-    "Configure an ISO file…": "ISO-Datei einrichten…",
-    "Save as labdoo-client.ini…": "Als labdoo-client.ini speichern…",
     "Cancel": "Abbrechen",
-    "Restart as administrator": "Als Administrator neu starten",
     "Close": "Schließen",
     "ISO image (*.iso)": "ISO-Image (*.iso)",
-    "Ventoy found: the image is added next to the other ISOs, nothing is erased.": (
-        "Ventoy gefunden: Das Image kommt zu den anderen ISOs, nichts wird gelöscht."
-    ),
-    "Ventoy found: writing directly erases it and all its ISOs.": (
-        "Ventoy gefunden: Direktes Schreiben löscht Ventoy und alle ISOs darauf."
-    ),
-    "no USB stick found - plug one in and press Refresh": "kein USB-Stick gefunden - einstecken und Aktualisieren drücken",
     "Select an ISO file first.": "Zuerst eine ISO-Datei auswählen.",
-    'Needs administrator rights. Use "Restart as administrator".': (
-        'Braucht Administratorrechte. "Als Administrator neu starten" verwenden.'
-    ),
     "Needs root. Start the server with sudo.": "Braucht Root-Rechte. Den Server mit sudo starten.",
     "Add to Ventoy stick": "Zum Ventoy-Stick hinzufügen",
     "This Ventoy stick has a Labtix RTK image already:\n\n{files}\n\nReplace it, or keep it and add the new one next to it?": (
@@ -178,9 +154,6 @@ DE = {
         "Dieses Gerät löschen?\n\n    {disk}\n\nAlle Daten darauf gehen verloren."
     ),
     "\n\nThis includes Ventoy and its ISOs.": "\n\nDas betrifft auch Ventoy und seine ISOs.",
-    "\n\nLarger than 256 GB: is this really not an external hard disk?": (
-        "\n\nGrößer als 256 GB: Ist das wirklich keine externe Festplatte?"
-    ),
     "Erase USB stick": "USB-Stick löschen",
     "Erase and flash": "Löschen und schreiben",
     "Download Ventoy": "Ventoy herunterladen",
@@ -192,7 +165,6 @@ DE = {
     "ejecting": "wird ausgeworfen",
     "Flashing {disk}": "Schreibe auf {disk}",
     "Ejecting {disk}": "Werfe {disk} aus",
-    "Eject failed: {error}": "Auswerfen fehlgeschlagen: {error}",
     "{disk} can be removed now.": "{disk} kann jetzt entfernt werden.",
     "Flashing failed: {error}": "Schreiben fehlgeschlagen: {error}",
     "The stick is flashed. Now write the configuration (step 2).": (
@@ -200,20 +172,11 @@ DE = {
     ),
     "Cancelling …": "Wird abgebrochen …",
     "Cancelled.": "Abgebrochen.",
-    "No Labtix stick found. Flash one in step 1 or plug one in.": (
-        "Kein Labtix-Stick gefunden. In Schritt 1 einen beschreiben oder einen einstecken."
-    ),
     "This ISO has no configuration slot. Use the Labtix ISO from the release.": (
         "Diese ISO hat keinen Konfigurationsplatz. Die Labtix-ISO aus dem Release verwenden."
     ),
-    "Could not restart as administrator.": "Neustart als Administrator nicht möglich.",
     "Writing failed: {error}": "Schreiben fehlgeschlagen: {error}",
-    "Written to {target}. Eject the stick and boot the laptops from it.": (
-        "Auf {target} geschrieben. Stick auswerfen und die Laptops davon starten."
-    ),
-    "Save client config": "Client-Konfiguration speichern",
     "Could not write file: {error}": "Datei konnte nicht geschrieben werden: {error}",
-    "Saved {path}": "{path} gespeichert",
     "ISO file": "ISO-Datei",
     "USB stick (ISO written directly)": "USB-Stick (ISO direkt geschrieben)",
     "USB stick (files copied)": "USB-Stick (Dateien kopiert)",
@@ -222,8 +185,45 @@ DE = {
     "needs administrator rights": "braucht Administratorrechte",
     "needs root": "braucht Root-Rechte",
     "asks for your password": "fragt nach dem Passwort",
-    "Ventoy cannot be installed on macOS. Write the image directly, or use a stick that has Ventoy already.": "Ventoy lässt sich unter macOS nicht installieren. Das Abbild direkt schreiben oder einen Stick verwenden, auf dem Ventoy schon ist.",
     "read-only": "schreibgeschützt",
+    "\n\nLarger than 128 GB: is this really not an external hard disk?": "\n\nGrößer als 128 GB: Ist das wirklich keine externe Festplatte?",
+    "A USB stick is being prepared. Quitting stops it.": "Ein USB-Stick wird gerade vorbereitet. Beenden bricht das ab.",
+    "Add to Ventoy (allows multiple images)": "Zu Ventoy hinzufügen (mehrere Images möglich)",
+    "Cancel job": "Vorgang abbrechen",
+    "Configuration saved to {path}": "Konfiguration gespeichert unter {path}",
+    "Configure existing ISO file…": "Vorhandene ISO-Datei einrichten…",
+    "Configure to use with this server": "Für diesen Server einrichten",
+    "Continue job": "Vorgang fortsetzen",
+    "Download and install Ventoy (allows multiple images)": "Ventoy herunterladen und installieren (mehrere Images möglich)",
+    "Eject USB device after configuring": "USB-Gerät nach dem Einrichten auswerfen",
+    "Install Ventoy (allows multiple images)": "Ventoy installieren (mehrere Images möglich)",
+    "Larger than 128 GB: this may be a hard disk or SSD rather than a USB stick.": "Größer als 128 GB: Das ist vielleicht eine Festplatte oder SSD und kein USB-Stick.",
+    "Needs administrator rights.": "Braucht Administratorrechte.",
+    "Preparing USB sticks needs administrator rights.": "Zum Vorbereiten von USB-Sticks sind Administratorrechte nötig.",
+    "Safely eject it before using it to boot a laptop.": "Vor dem Starten eines Laptops davon sicher auswerfen.",
+    "Save configuration to file": "Konfiguration in Datei speichern",
+    "Save configuration to file…": "Konfiguration in Datei speichern…",
+    "Select target…": "Ziel auswählen…",
+    "Show job": "Vorgang anzeigen",
+    "The USB stick could not be ejected: {error}": "Der USB-Stick konnte nicht ausgeworfen werden: {error}",
+    "This drive contains no valid Labtix installation yet. Begin with Step 1.": "Auf diesem Laufwerk ist noch keine gültige Labtix-Installation. Mit Schritt 1 beginnen.",
+    "USB device has been configured successfully.": "Das USB-Gerät wurde erfolgreich eingerichtet.",
+    "USB stick": "USB-Stick",
+    "Use LAN only": "Nur LAN verwenden",
+    "Use the downloaded Labtix ISO for server {v}": "Heruntergeladene Labtix-ISO für Server {v} verwenden",
+    "Used if the server is not found automatically": "Wird verwendet, wenn der Server nicht automatisch gefunden wird",
+    "Writing to {target}": "Schreibe auf {target}",
+    "copying ISO": "ISO wird kopiert",
+    "image written directly": "Image direkt geschrieben",
+    "installing Ventoy": "Ventoy wird installiert",
+    "no USB stick found - plug one in": "kein USB-Stick gefunden - einen einstecken",
+    "verifying": "wird geprüft",
+    "writing": "wird geschrieben",
+    "{path} has been configured successfully.": "{path} wurde erfolgreich eingerichtet.",
+    "{target} is configured already. Replace its configuration?": "{target} ist schon eingerichtet. Die Konfiguration ersetzen?",
+    "Wi-Fi name (SSID) is required.": "WLAN-Name (SSID) fehlt.",
+    "The Wi-Fi name is longer than 32 bytes.": "Der WLAN-Name ist länger als 32 Byte.",
+    "Line breaks are not allowed.": "Zeilenumbrüche sind nicht erlaubt.",
     # command dialog
     "Run command": "Befehl ausführen",
     "Runs as root via /bin/sh on {n} device(s).": "Läuft als root über /bin/sh auf {n} Gerät(en).",

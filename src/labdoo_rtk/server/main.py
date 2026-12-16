@@ -103,7 +103,7 @@ def main(argv=None):
     ap.add_argument("-v", "--verbose", action="store_true")
     ap.add_argument("--version", action="version", version=__version__)
     # set by "Restart as administrator": reopen the USB dialog with these settings
-    ap.add_argument("--usb-dialog", help=argparse.SUPPRESS)
+    ap.add_argument("--usb-dialog", action="store_true", help=argparse.SUPPRESS)
     args = ap.parse_args(argv)
 
     cfg = config.load(args.config)
@@ -188,7 +188,7 @@ def main(argv=None):
     )
     content_server.start()
 
-    win = MainWindow(cfg, db, backend, bridge, usb_state=args.usb_dialog, store=store)
+    win = MainWindow(cfg, db, backend, bridge, open_usb=args.usb_dialog, store=store)
     win.show()
     # in front of the other windows, also when Windows opened it behind them;
     # again once the start (network, firewall question) has settled

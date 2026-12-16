@@ -245,6 +245,7 @@ class Backend:
                     version=__version__,
                     protocol=protocol.PROTOCOL_VERSION,
                     tested=skip,
+                    stress_seconds=protocol.STRESS_SECONDS,
                 )
             )
             log.info("%s connected from %s (client %s)", serial, peer, client_version or "unknown")

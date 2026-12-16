@@ -58,7 +58,7 @@ from ..common import version as versions
 from ..common.discovery import local_ipv4_addresses
 from . import config as server_config
 from . import content as content_store
-from . import contentgui, firefox, flash, i18n, labdoo, present, transfer
+from . import contentgui, firefox, flash, i18n, labdoo, present, stick, transfer
 from . import labels as labelsheet
 from . import tasks as _tasks
 from .details import DetailPanel
@@ -83,8 +83,8 @@ from .labdoodialogs import (
 from .markers import MarkerDelegate, MarkersDialog, example_markers, marker_icon, next_marker_color
 from .pickers import DevicePickDialog
 from .taskview import TasksMonitor
-from .usbdialog import UsbDialog, load_usb_state
-from .widgets import Job
+from .usbdialog import UsbDialog, elevation_icon, needs_elevation
+from .widgets import Job, bring_to_front
 
 log = logging.getLogger(__name__)
 
@@ -317,7 +317,7 @@ class IntroDialog(QDialog):
             lay.addLayout(box)
 
         self._open_usb = open_usb
-        usb = QPushButton(_("Prepare USB Boot Device…"))
+        usb = QPushButton(elevation_icon(), _("Prepare USB Boot Device…"))
         usb.clicked.connect(self._usb)
         step(
             1,
@@ -399,7 +399,7 @@ class CommandDialog(QDialog):
 
 
 class MainWindow(QMainWindow):
-    def __init__(self, cfg, db, backend, bridge, usb_state=None, store=None):
+    def __init__(self, cfg, db, backend, bridge, open_usb=False, store=None):
         super().__init__()
         self.cfg = cfg
         self.db = db
@@ -414,6 +414,7 @@ class MainWindow(QMainWindow):
         self.waiters = {}  # command id -> callback(result, error) for install_probe
         self.content_dialog = None
         self.tray = None
+        self.usb_dialog = None
         self.setWindowTitle(f"Labdoo Remote Toolkit Server {__version__}")
         self.resize(1400, 820)
 
@@ -492,6 +493,7 @@ class MainWindow(QMainWindow):
         top.addWidget(self.btn_labdoo_import)
         top.addWidget(self.btn_labels)
         self.btn_clientcfg = QPushButton(_("Prepare USB Boot Device…"))
+        self.btn_clientcfg.setIcon(elevation_icon())
         self.btn_clientcfg.clicked.connect(lambda: self.generate_client_config())
         top.addWidget(self.btn_clientcfg)
         ll.addLayout(top)
@@ -606,9 +608,8 @@ class MainWindow(QMainWindow):
         self._show_labdoo(bool(getattr(cfg, "labdoo_online", False)))
         self.reload()
         self._update_buttons()
-        state = load_usb_state(usb_state) if usb_state else None
-        if state is not None:
-            QTimer.singleShot(300, lambda: self.generate_client_config(state=state))
+        if open_usb:
+            QTimer.singleShot(300, self.generate_client_config)
         else:
             QTimer.singleShot(300, self._first_dialogs)
         QTimer.singleShot(500, self._startup_labdoo)
@@ -620,7 +621,7 @@ class MainWindow(QMainWindow):
         if getattr(self.cfg, "show_intro", False):
             self.show_intro()
         elif self.cfg.token_generated:
-            self.generate_client_config(first_start=True)
+            self.generate_client_config()
 
     def ask_labdoo_online(self):
         """Ask once (first start, or the first start of a version with this
@@ -648,9 +649,9 @@ class MainWindow(QMainWindow):
 
     def _menu(self):
         m = self.menuBar().addMenu(_("&File"))
-        a = QAction(_("Prepare USB Boot Device…"), self)
+        a = QAction(elevation_icon(), _("Prepare USB Boot Device…"), self)
         a.setShortcut(QKeySequence("Ctrl+G"))
-        a.triggered.connect(self.generate_client_config)
+        a.triggered.connect(lambda: self.generate_client_config())
         m.addAction(a)
         a = QAction(_("Educational Content Manager…"), self)
         a.triggered.connect(self.open_content_manager)
@@ -785,9 +786,7 @@ class MainWindow(QMainWindow):
             QDesktopServices.openUrl(QUrl(url))
 
     def show_intro(self):
-        dlg = IntroDialog(
-            self, lambda: self.generate_client_config(first_start=self.cfg.token_generated), self.get_extension
-        )
+        dlg = IntroDialog(self, self.generate_client_config, self.get_extension)
         dlg.dont_show.setChecked(not getattr(self.cfg, "show_intro", True))
         dlg.exec()
         show = not dlg.dont_show.isChecked()
@@ -1927,6 +1926,9 @@ class MainWindow(QMainWindow):
             self.statusBar().showMessage(_("Could not save the notes: {error}", error=str(exc)), 10000)
 
     def closeEvent(self, event):
+        if not self._confirm_quit_with_usb_job():
+            event.ignore()
+            return
         self.detail.save_notes()
         if self.monitor is not None:
             # a window of its own: closed and freed with the main window
@@ -1945,9 +1947,51 @@ class MainWindow(QMainWindow):
         self.reload()
         self.show_detail(None)
 
-    def generate_client_config(self, first_start=False, state=None):
-        dlg = UsbDialog(self, self.cfg, first_start, state)
-        dlg.exec()
+    def generate_client_config(self):
+        """Open the USB dialog; on Windows first restart with administrator
+        rights (UAC), which writing to sticks needs."""
+        if needs_elevation():
+            if stick.relaunch_as_admin(["--usb-dialog"]):
+                QApplication.instance().quit()
+            else:
+                self.statusBar().showMessage(_("Preparing USB sticks needs administrator rights."), 30000)
+            return
+        if self.usb_dialog is None:
+            self.usb_dialog = UsbDialog(self, self.cfg)
+            self.usb_dialog.background_done.connect(lambda text, failed: self._notify(_("USB stick"), text))
+        self.usb_dialog.show()
+        bring_to_front(self.usb_dialog)
+
+    def _confirm_quit_with_usb_job(self):
+        """Quitting while the USB dialog writes a stick: True to quit."""
+        dlg = self.usb_dialog
+        if dlg is None or not dlg.running():
+            return True
+        box = QMessageBox(
+            QMessageBox.Warning,
+            _("USB stick"),
+            _("A USB stick is being prepared. Quitting stops it."),
+            QMessageBox.NoButton,
+            self,
+        )
+        b_continue = box.addButton(_("Continue job"), QMessageBox.RejectRole)
+        b_cancel = box.addButton(_("Cancel job"), QMessageBox.DestructiveRole)
+        b_show = box.addButton(_("Show job"), QMessageBox.ActionRole)
+        box.setDefaultButton(b_continue)
+        box.exec()
+        clicked = box.clickedButton()
+        if clicked is b_cancel:
+            job = dlg.job
+            dlg.cancel_job()
+            QApplication.setOverrideCursor(Qt.WaitCursor)
+            try:
+                job.wait(60000)
+            finally:
+                QApplication.restoreOverrideCursor()
+            return True
+        if clicked is b_show:
+            self.generate_client_config()
+        return False
 
     def export(self):
         """Choose laptops (the selected ones preselected, else all), then

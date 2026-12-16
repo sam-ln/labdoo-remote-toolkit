@@ -7,7 +7,7 @@ from labdoo_rtk.client import config as client_config
 from labdoo_rtk.common import configslot
 from labdoo_rtk.server import clientconfig, stick
 
-INI = clientconfig.render("10.0.0.2", 47810, "tok", "Net 1", "pa%%ss#word", 30)
+INI = clientconfig.render("10.0.0.2", 47810, "tok", "Net 1", "pa%%ss#word")
 
 
 def test_slot_roundtrip():
@@ -84,8 +84,7 @@ def test_mac_finds_stick_by_its_labtix_volume(tmp_path, monkeypatch):
     (vol / "boot" / "labdoo-rtk").mkdir(parents=True)
     (vol / "boot" / "labdoo-rtk" / "client.ini").write_bytes(configslot.make_slot("[server]\nhost = 1.2.3.4\n"))
     monkeypatch.setattr(stick, "_mount_points", lambda: [(str(vol), "cd9660", "/dev/disk4s1")])
-    monkeypatch.setattr(stick, "_usb_disks", lambda: [("/dev/rdisk4", "/dev/rdisk4: SanDisk, 16.0 GB")])
     monkeypatch.setattr(stick, "probe_iso", lambda *a, **k: None)
-    [t] = stick.discover()
+    [t] = stick.discover(disks=[stick.flash.Disk("/dev/rdisk4", -1, "SanDisk", 16_000_000_000)])
     assert (t.kind, t.path, t.usable) == ("raw-disk", "/dev/rdisk4", True)
     assert "1.2.3.4" in t.current

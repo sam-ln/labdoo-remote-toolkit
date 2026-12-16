@@ -786,16 +786,20 @@ class Client:
         """Server addresses to try, best first: [(host, port)]."""
         if self.override:
             return [self.override]
-        configured = (self.cfg.host, self.cfg.port)
+        configured = [(h, self.cfg.port) for h in self.cfg.hosts or [] if h]
         if self.cfg.discovery:
             info_once(
                 log, "looking for the server on the network (mDNS and broadcast, %g s)", self.cfg.discovery_timeout
             )
             found = discovery.discover_all(self.cfg.discovery_timeout)
             if found:
-                return found + ([configured] if configured not in found and self.cfg.host else [])
-            info_once(log, "server not announced on this network, using configured address %s:%d", *configured)
-        return [configured]
+                return found + [c for c in configured if c not in found]
+            info_once(
+                log,
+                "server not announced on this network, using the configured %s",
+                ", ".join(f"{h}:{p}" for h, p in configured),
+            )
+        return configured
 
     async def run(self):
         from websockets.asyncio.client import connect
@@ -927,6 +931,9 @@ class Client:
             raise ValueError(f"unexpected answer {reply.get('type')!r}")
         self.registered = True
         log.info("registered with server as %s", self.serial)
+        stress = reply.get("stress_seconds")
+        if isinstance(stress, int) and not isinstance(stress, bool) and stress >= 0 and not self.cfg.stress_fixed:
+            self.cfg.stress_seconds = stress
         srv = reply.get("version")
         if versions.compare(srv, __version__) not in (None, 0):
             log.warning(
@@ -1244,13 +1251,15 @@ def main(argv=None):
     setup_logging(args.verbose)
     cfg = config.load(args.config)
     if args.no_stress:
-        cfg.stress_seconds = 0
+        cfg.stress_seconds, cfg.stress_fixed = 0, True
     log.info("%s", BANNER.strip("\n"), extra={"kind": "banner"})
     step(f"Labdoo Remote Toolkit Client {__version__}")
     log.info("config     %s", cfg.source)
     local = args.report or args.wifi_test  # no server involved
     if not local and cfg.token:
-        log.info("server     %s:%d, discovery %s", cfg.host, cfg.port, "on" if cfg.discovery else "off")
+        log.info(
+            "server     %s, port %d, discovery %s", ", ".join(cfg.hosts), cfg.port, "on" if cfg.discovery else "off"
+        )
     if not args.report:
         log.info("Wi-Fi      %s", repr(cfg.wifi_ssid) if cfg.wifi_ssid else "not configured")
     if not args.wifi_test:

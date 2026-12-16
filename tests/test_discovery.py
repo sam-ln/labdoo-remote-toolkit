@@ -113,6 +113,9 @@ def test_rejected_by_discovered_server_falls_back_to_configured(tmp_path, monkey
         b.start()
         return b
 
+    from labdoo_rtk.common import protocol
+
+    monkeypatch.setattr(protocol, "STRESS_SECONDS", 7)
     other = server(47994, "someone-else", "other")
     ours = server(47995, "tok", "ours")
     cfg = config.load(str(tmp_path / "none.ini"))
@@ -135,10 +138,11 @@ def test_rejected_by_discovered_server_falls_back_to_configured(tmp_path, monkey
     while time.monotonic() < end and not ours.is_online("FALLBACK1"):
         time.sleep(0.1)
     ok = ours.is_online("FALLBACK1") and not other.is_online("FALLBACK1")
+    stress = c.cfg.stress_seconds  # the server's, not the stick's
     stop()
     other.stop()
     ours.stop()
-    assert ok
+    assert ok and stress == 7
 
 
 def test_advertising_switched_while_running(tmp_path, monkeypatch):
@@ -170,3 +174,16 @@ def test_advertising_switched_while_running(tmp_path, monkeypatch):
         assert len(started) == 2 and started[1].on
     finally:
         be.stop()
+
+
+def test_all_configured_addresses_are_tried(tmp_path, monkeypatch):
+    from labdoo_rtk.client import config
+    from labdoo_rtk.client import main as cmain
+
+    p = tmp_path / "c.ini"
+    p.write_text("[server]\nhost = 10.0.0.1\nhosts = 10.0.0.1, 192.168.5.5\nport = 4000\ntoken = t\n")
+    cfg = config.load(str(p))
+    monkeypatch.setattr(discovery, "discover_all", lambda t: [("192.168.5.5", 4000), ("10.1.1.1", 4000)])
+    assert cmain.Client(cfg).resolve_server() == [("192.168.5.5", 4000), ("10.1.1.1", 4000), ("10.0.0.1", 4000)]
+    cfg.discovery = False
+    assert cmain.Client(cfg).resolve_server() == [("10.0.0.1", 4000), ("192.168.5.5", 4000)]

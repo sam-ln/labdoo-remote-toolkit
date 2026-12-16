@@ -54,10 +54,9 @@ def main():
     print("written and verified")
 
     # the server finds a flashed stick through the ISO volume macOS mounts
-    stick._usb_disks = lambda: [(raw, disk.describe())]
     t = None
     for _ in range(15):
-        t = next((x for x in stick.discover() if x.path == raw), None)
+        t = next((x for x in stick.discover(disks=[disk]) if x.path == raw), None)
         if t:
             break
         sh("diskutil", "mountDisk", dev)
@@ -66,12 +65,13 @@ def main():
     assert t is not None, "flashed stick not found"
     print("found:", t.describe())
 
-    ini = clientconfig.render("192.168.1.10", 47810, "mac-token", "Labdoo WLAN", "p%ss#w0rd", 60)
+    ini = clientconfig.render("192.168.1.10", 47810, "mac-token", "Labdoo WLAN", "p%ss#w0rd")
     stick.write(t, ini)
     with open(raw, "rb", buffering=0) as f:
         off = configslot.find_slot(f)
         assert configslot.read_slot_at(f, off) == ini
-    print("config written:", stick.discover()[0].describe() if stick.discover() else "(volume not mounted again)")
+    found = stick.discover(disks=[disk])
+    print("config written:", found[0].describe() if found else "(volume not mounted again)")
 
     # authopen passes a descriptor back (as root it does not ask)
     result = {}

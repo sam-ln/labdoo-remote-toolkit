@@ -17,9 +17,11 @@ os.makedirs(OUT, exist_ok=True)
 app, db, backend, cfg = build()
 gui.flash.usb_disks = lambda: [gui.flash.Disk(r"\\.\PhysicalDrive2", 2, "SanDisk Ultra USB 3.0", 32_000_000_000)]
 CURRENT = "[server]\nhost = 192.168.0.35\nport = 47810\ntoken = x\n[wifi]\nssid = Labdoo-Hub\npsk = x\n"
-usbdialog.stick.discover = lambda extra=None: [
+usbdialog.stick.discover = lambda extra=(), disks=None: [
     usbdialog.stick.Target("raw-disk", r"\\.\PhysicalDrive2", "disk 2: SanDisk Ultra USB 3.0, 32.0 GB", current=CURRENT)
 ]
+usbdialog.local_ipv4_addresses = lambda: ["192.168.0.35"]
+gui.server_config.save_client_defaults = lambda c, v: None
 gui.server_config.load_client_defaults = lambda c: {
     "ssid": "Labdoo-Hub",
     "psk": "a-wifi-password",
@@ -113,11 +115,11 @@ cd = gui.CommandDialog(w, 2)
 cd.cmd.setText("lsusb; uptime")
 save(cd, "command.png")
 
-# USB dialog with Advanced open
+# USB dialog for another server
 ud = usbdialog.UsbDialog(w, cfg)
-ud.adv_toggle.setChecked(True)
+ud.this_server.setChecked(False)
 ud.refresh_all()
-ud.resize(760, 760)
+ud.resize(760, ud.sizeHint().height())
 app.processEvents()
 time.sleep(0.1)
 save(ud, "usb-advanced.png")

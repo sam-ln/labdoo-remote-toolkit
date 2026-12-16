@@ -200,3 +200,20 @@ def test_wl_built_on_the_laptop_when_missing(monkeypatch, tmp_path, caplog):
     with caplog.at_level(logging.INFO):
         assert wifi.try_load_driver() == ["wlan0"]
     assert built and built[0][2] == "broadcom-sta/6.30.223.271"
+
+
+def test_passphrase_survives_connman_key_file(tmp_path, monkeypatch):
+    """Spaces at the ends and backslashes reach connman unchanged."""
+    path = tmp_path / "labdoo-rtk.config"
+    monkeypatch.setattr(wifi, "CONNMAN_CONFIG", str(path))
+    monkeypatch.setattr(wifi.time, "sleep", lambda s: None)
+    wifi.write_connman_config("Net", " pa\\ss word ")
+    line = [x for x in path.read_text().splitlines() if x.startswith("Passphrase=")][0]
+    assert line == "Passphrase=\\spa\\\\ss\\sword\\s"
+    try:
+        from gi.repository import GLib  # how connman reads it
+    except ImportError:
+        return
+    kf = GLib.KeyFile()
+    kf.load_from_file(str(path), GLib.KeyFileFlags.NONE)
+    assert kf.get_string("service_labdoo", "Passphrase") == " pa\\ss word "

@@ -292,13 +292,19 @@ def service_interface(service):
     return ifaces[0] if ifaces else None
 
 
+def keyfile_escape(value):
+    """connman reads its files as GLib key files: a backslash starts an
+    escape and spaces at the ends would be lost."""
+    return value.replace("\\", "\\\\").replace(" ", "\\s").replace("\t", "\\t")
+
+
 def write_connman_config(ssid, psk):
     # connman connects on its own to networks it has a provisioning file
     # for and re-reads the directory when the file changes. The SSID is
     # given in hex so special characters cannot break the file.
     lines = ["[global]", "Name=labdoo-rtk", "", "[service_labdoo]", "Type=wifi", f"SSID={ssid.encode().hex()}"]
     if psk:
-        lines.append(f"Passphrase={psk}")
+        lines.append(f"Passphrase={keyfile_escape(psk)}")
     lines += ["IPv4=dhcp", ""]
     text = "\n".join(lines)
     if read_file(CONNMAN_CONFIG) == text.strip():

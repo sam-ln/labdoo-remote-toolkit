@@ -30,8 +30,9 @@ client -> server
                                                     cmd_output)
 
 server -> client
-    welcome         {version, protocol, tested}     tested: only read the
-                                                    information
+    welcome         {version, protocol, tested,     tested: only read the
+                     stress_seconds}                information; stress_seconds:
+                                                    length of the stress test
 
 Both sides ignore message types and fields they do not know and use
 defaults for missing ones, so different versions keep working together.
@@ -66,6 +67,9 @@ defaults for missing ones, so different versions keep working together.
 import json
 
 PROTOCOL_VERSION = 1
+
+# Stress test length the server sends; a client without a server uses it too.
+STRESS_SECONDS = 60
 
 # Default TCP port of the WebSocket server.
 DEFAULT_PORT = 47810
