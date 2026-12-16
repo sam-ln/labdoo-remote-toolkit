@@ -10,6 +10,7 @@ sys.path[:0] = [os.path.join(REPO, "src"), os.path.join(REPO, "tests")]
 
 from PySide6.QtWidgets import QApplication  # noqa: E402
 
+from labdoo_rtk.common import jobs as J  # noqa: E402
 from labdoo_rtk.server import gui, i18n  # noqa: E402
 from labdoo_rtk.server import main as smain  # noqa: E402
 from labdoo_rtk.server.db import Database  # noqa: E402
@@ -193,6 +194,18 @@ def build():
 
         def is_online(self, s):
             return s in self.online()
+
+        # what runs on the laptops: a wipe and the tests
+        jobs = {
+            "5CG7231ZQX": [{"id": "1", "kind": J.WIPE, "state": J.RUNNING}],
+            "NXMV9EV0075": [{"id": "auto:1", "kind": J.TESTS, "state": J.RUNNING}],
+        }
+
+        def running_jobs(self, s):
+            return list(self.jobs.get(s, []))
+
+        def doing(self, s, kind):
+            return any(j["kind"] == kind for j in self.running_jobs(s))
 
     class C:
         token_generated = False

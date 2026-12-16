@@ -213,8 +213,28 @@ plan_list = {
         }
     ],
 }
-store.local_images = lambda: [{"name": IMG}]
-store.local_lists = lambda: [{"name": "EN_250", "parsed": {"langs": [], "info": ""}, "missing": []}]
+store.local_images = lambda: [
+    {
+        "name": IMG,
+        "path": plan_image["path"],
+        "size": int(9.8 * GB),
+        "plan": {"boot": {"uefi": True, "bios": False, "table": "gpt"}},
+        "parts": {},
+        "manual": False,
+        "problem": None,
+    }
+]
+store.local_lists = lambda: [
+    {
+        "name": "EN_250",
+        "parsed": {"langs": [], "info": ""},
+        "langs": plan_list["langs"],
+        "missing": [],
+        "size": int(41.2 * GB),
+        "complete": True,
+        "manual": False,
+    }
+]
 store.plan = lambda image=None, lst=None: {
     "image": plan_image if image else None,
     "content": plan_list if lst else None,
