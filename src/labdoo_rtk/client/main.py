@@ -815,7 +815,7 @@ class Client:
             await asyncio.Event().wait()
         if self.cfg.fingerprint is None:
             log.error(
-                "the server fingerprint in the configuration is not valid: write the configuration onto the stick again"
+                "the server fingerprint in the configuration is not valid: write the configuration onto the USB drive again"
             )
             await asyncio.Event().wait()
         ssl_context = tls.client_context(self.cfg.fingerprint)
@@ -878,7 +878,7 @@ class Client:
                     if ws is not None:
                         await ws.close()
                     if _wrong_server(exc):
-                        log.warning("%s is not this stick's server (other certificate), skipped", url)
+                        log.warning("%s is not this USB drive's server (other certificate), skipped", url)
                         rejected += 1
                     else:
                         log.warning("connection to %s failed: %s", url, exc or type(exc).__name__)
@@ -1025,10 +1025,10 @@ def _origin(job_id):
     return "laptop" if str(job_id).startswith("local:") else "server"
 
 
-NOT_CONFIGURED_SHORT = "this stick is not set up for a server; the client works only on this laptop"
+NOT_CONFIGURED_SHORT = "this USB drive is not set up for a server; the client works only on this laptop"
 NOT_CONFIGURED = (
     "Not set up for a server: this client works only on this laptop.",
-    "To use the server, set up the stick in the server: Prepare USB Boot Device,",
+    "To use the server, set up the USB drive in the server: Prepare USB Boot Device,",
     'step 2 "Configure client".',
 )
 

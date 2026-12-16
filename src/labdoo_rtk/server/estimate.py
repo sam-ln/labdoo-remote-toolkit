@@ -70,8 +70,8 @@ def usb_rate(media):
     if mbit is None:
         return (100 * MB if hdd else 300 * MB), (_("internal hard disk") if hdd else _("internal SSD"))
     if mbit <= 480:
-        return 30 * MB, _("USB 2") + " - " + (_("hard disk") if hdd else _("SSD or stick"))
-    return (100 * MB if hdd else 300 * MB), _("USB 3") + " - " + (_("hard disk") if hdd else _("SSD or stick"))
+        return 30 * MB, _("USB 2") + " - " + (_("hard disk") if hdd else _("SSD or USB drive"))
+    return (100 * MB if hdd else 300 * MB), _("USB 3") + " - " + (_("hard disk") if hdd else _("SSD or USB drive"))
 
 
 def disk_rate(disk, report):

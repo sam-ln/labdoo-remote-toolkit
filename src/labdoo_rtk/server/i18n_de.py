@@ -87,7 +87,7 @@ DE = {
     ", built-in erase on SSDs": ", SSD-internes Löschen",
     # wipe dialog
     "Wipe drives": "Laufwerke löschen",
-    "All drives except the boot USB stick will be wiped on:": "Alle Laufwerke außer dem USB-Bootmedium werden gelöscht auf:",
+    "All drives except the boot USB drive will be wiped on:": "Alle Laufwerke außer dem USB-Bootmedium werden gelöscht auf:",
     "Method": "Verfahren",
     "Passes:": "Durchgänge:",
     "Random data": "Zufallsdaten",
@@ -161,7 +161,7 @@ DE = {
     "Copying to {disk}": "Kopiere auf {disk}",
     "Ejecting {disk}": "Werfe {disk} aus",
     "{disk} can be removed now.": "{disk} kann jetzt entfernt werden.",
-    "Flashing failed: {error}": "Schreiben fehlgeschlagen: {error}",
+    "Copying failed: {error}": "Kopieren fehlgeschlagen: {error}",
     "Copy complete. Now write the configuration in step 2.": (
         "Kopieren abgeschlossen. Jetzt in Schritt 2 die Konfiguration schreiben."
     ),
@@ -172,8 +172,8 @@ DE = {
     "Writing failed: {error}": "Schreiben fehlgeschlagen: {error}",
     "Could not save: {error}": "Speichern fehlgeschlagen: {error}",
     "ISO file": "ISO-Datei",
-    "USB stick (ISO written directly)": "USB-Stick (ISO direkt geschrieben)",
-    "USB stick (files copied)": "USB-Stick (Dateien kopiert)",
+    "USB drive (ISO written directly)": "USB-Laufwerk (ISO direkt geschrieben)",
+    "USB drive (files copied)": "USB-Laufwerk (Dateien kopiert)",
     "configured (Wi-Fi: {ssid})": "eingerichtet (WLAN: {ssid})",
     "not configured": "nicht eingerichtet",
     "needs administrator rights": "braucht Administratorrechte",
@@ -217,9 +217,9 @@ DE = {
     "Enter a Wi-Fi name or tick Use LAN only.": "WLAN-Namen eingeben oder „Nur LAN verwenden“ ankreuzen.",
     "The Wi-Fi name is too long.": "Der WLAN-Name ist zu lang.",
     "Line breaks are not allowed.": "Zeilenumbrüche sind nicht erlaubt.",
-    "This Labtix ISO has no Remote Toolkit, so the laptops won't connect. Flash anyway?": "Diese Labtix-ISO hat kein Remote Toolkit, die Laptops verbinden sich also nicht. Trotzdem schreiben?",
-    "This is not a Labtix ISO. Flash anyway?": "Das ist keine Labtix-ISO. Trotzdem schreiben?",
-    "Flash image": "Image schreiben",
+    "This Labtix ISO has no Remote Toolkit, so the laptops won't connect. Copy anyway?": "Diese Labtix-ISO hat kein Remote Toolkit, die Laptops verbinden sich also nicht. Trotzdem kopieren?",
+    "This is not a Labtix ISO. Copy anyway?": "Das ist keine Labtix-ISO. Trotzdem kopieren?",
+    "Copy image": "Image kopieren",
     "The USB drive has changed. Verify your selected device.": "Das USB-Laufwerk hat sich geändert. Bitte das ausgewählte Gerät prüfen.",
     # command dialog
     "Run command": "Befehl ausführen",
@@ -366,20 +366,20 @@ DE = {
     # introduction
     "Welcome to the Labdoo Remote Toolkit": "Willkommen beim Labdoo Remote Toolkit",
     "Check, wipe and register donated laptops in three steps.": "Gespendete Laptops in drei Schritten prüfen, löschen und erfassen.",
-    "Flash and configure a USB stick with Labtix": "USB-Stick mit Labtix beschreiben und einrichten",
-    "Plug a USB stick into this computer and click the button. Labtix (the system the laptops start from) "
-    "and your Wi-Fi name and password are written to it. Everything on the stick is erased. "
-    "One stick is enough for any number of laptops.": (
-        "Einen USB-Stick an diesen Computer stecken und auf den Knopf klicken. Labtix (das System, von dem die Laptops "
-        "starten) sowie WLAN-Name und Passwort werden darauf geschrieben. Alles auf dem Stick wird gelöscht. "
-        "Ein Stick reicht für beliebig viele Laptops."
+    "Copy Labtix to a USB drive and configure it": "Labtix auf ein USB-Laufwerk kopieren und einrichten",
+    "Plug a USB drive into this computer and click the button. Labtix (the system the laptops start from) "
+    "and your Wi-Fi name and password are written to it. Everything on the drive is erased. "
+    "One drive is enough for any number of laptops.": (
+        "Ein USB-Laufwerk an diesen Computer anschließen und auf den Knopf klicken. Labtix (das System, von dem die Laptops "
+        "starten) sowie WLAN-Name und Passwort werden darauf geschrieben. Alles auf dem Laufwerk wird gelöscht. "
+        "Ein Laufwerk reicht für beliebig viele Laptops."
     ),
     "Collect laptop information and shred the data": "Laptopdaten erfassen und Daten löschen",
-    "Start a laptop from the stick: switch it on and press the boot menu key (often F12, F9 or Esc). "
+    "Start a laptop from the USB drive: switch it on and press the boot menu key (often F12, F9 or Esc). "
     "The laptop connects to this computer by itself and shows up in the list with its test results. "
     "This computer and the laptops must be in the same Wi-Fi. "
     "When the tests are done, select the laptop and click <b>Wipe drives…</b> to erase its disks.": (
-        "Einen Laptop vom Stick starten: einschalten und die Taste für das Bootmenü drücken (oft F12, F9 oder Esc). "
+        "Einen Laptop vom USB-Laufwerk starten: einschalten und die Taste für das Bootmenü drücken (oft F12, F9 oder Esc). "
         "Der Laptop verbindet sich von selbst mit diesem Computer und erscheint mit seinen Testergebnissen in der Liste. "
         "Dieser Computer und die Laptops müssen im selben WLAN sein. "
         "Wenn die Tests fertig sind, den Laptop auswählen und auf <b>Laufwerke löschen…</b> klicken."
@@ -804,7 +804,7 @@ DE = {
     "Resizing the partitions": "Partitionen anpassen",
     "Resume": "Fortsetzen",
     "Resume installation": "Installation fortsetzen",
-    "SSD or stick": "SSD oder Stick",
+    "SSD or USB drive": "SSD oder USB-Laufwerk",
     "Search again": "Erneut suchen",
     "Searching the laptop's drives…": "Durchsuche die Laufwerke des Laptops…",
     "Select an image or language package to see what it holds.": "Ein Image oder Sprachpaket auswählen, um den Inhalt zu sehen.",
@@ -815,7 +815,7 @@ DE = {
     "Size": "Größe",
     "Source:": "Quelle:",
     "Source: drive on the laptop ({what})": "Quelle: Laufwerk am Laptop ({what})",
-    "The stick has client {client}, which cannot install this image. Update the stick to {server}.": "Der Stick hat Client {client}, der dieses Image nicht installieren kann. Den Stick auf {server} aktualisieren.",
+    "The USB drive has client {client}, which cannot install this image. Update the USB drive to {server}.": "Das USB-Laufwerk hat Client {client}, der dieses Image nicht installieren kann. Das USB-Laufwerk auf {server} aktualisieren.",
     "{name}: cannot write to the content folder ({error})": "{name}: Kann nicht in den Inhaltsordner schreiben ({error})",
     "Could not write {path}": "Konnte {path} nicht schreiben",
     "Could not start printing.": "Drucken konnte nicht gestartet werden.",
@@ -832,7 +832,7 @@ DE = {
     "Ends the running tests; the laptop stays untested": "Beendet die laufenden Tests; der Laptop bleibt ungetestet",
     "Automatically test untested laptops": "Ungetestete Laptops automatisch testen",
     'Off: laptops only send their information; "Re-run checks" tests them.': "Aus: Laptops senden nur ihre Informationen; „Tests wiederholen“ testet sie.",
-    "Started in legacy BIOS mode; the image needs UEFI. Switch the BIOS to UEFI and start the stick again.": "Im Legacy-BIOS-Modus gestartet; das Image braucht UEFI. Im BIOS auf UEFI umstellen und den Stick neu starten.",
+    "Started in legacy BIOS mode; the image needs UEFI. Switch the BIOS to UEFI and start from the USB drive again.": "Im Legacy-BIOS-Modus gestartet; das Image braucht UEFI. Im BIOS auf UEFI umstellen und erneut vom USB-Laufwerk starten.",
     "Starting": "Startet",
     "Stop": "Stopp",
     "Stop installation": "Installation abbrechen",
@@ -894,7 +894,7 @@ DE = {
     "Reboot anyway": "Trotzdem neu starten",
     "Shut down anyway": "Trotzdem herunterfahren",
     "Only the others": "Nur die anderen",
-    "The stick was started in legacy BIOS mode: no UEFI boot entry can be set, so the laptop will start the system only in legacy mode (CSM). For UEFI, start the stick in UEFI mode.": "Der Stick wurde im Legacy-BIOS-Modus gestartet: Es kann kein UEFI-Booteintrag gesetzt werden, der Laptop startet das System dann nur im Legacy-Modus (CSM). Für UEFI den Stick im UEFI-Modus starten.",
+    "The USB drive was started in legacy BIOS mode: no UEFI boot entry can be set, so the laptop will start the system only in legacy mode (CSM). For UEFI, start the USB drive in UEFI mode.": "Das USB-Laufwerk wurde im Legacy-BIOS-Modus gestartet: Es kann kein UEFI-Booteintrag gesetzt werden, der Laptop startet das System dann nur im Legacy-Modus (CSM). Für UEFI das USB-Laufwerk im UEFI-Modus starten.",
     "Step {n} of {total}: {step}": "Schritt {n} von {total}: {step}",
     "Writing the boot code": "Bootcode schreiben",
     "{drive} ({fs}): {root} - {n} item(s)": "{drive} ({fs}): {root} - {n} Einträge",
@@ -1014,11 +1014,11 @@ DE = {
     "Show tasks": "Aufgaben zeigen",
     "Start tasks immediately": "Aufgaben sofort starten",
     "Devices can find this server automatically (mDNS)": "Geräte können diesen Server automatisch finden (mDNS)",
-    "Announces the server on the network (mDNS and broadcast). Off: laptops use the server address on the stick.": "Kündigt den Server im Netzwerk an (mDNS und Broadcast). Aus: Laptops nutzen die Serveradresse auf dem Stick.",
+    "Announces the server on the network (mDNS and broadcast). Off: laptops use the server address on the USB drive.": "Kündigt den Server im Netzwerk an (mDNS und Broadcast). Aus: Laptops nutzen die Serveradresse auf dem USB-Laufwerk.",
     "Only allow connections to this server (recommended in shared networks)": "Nur Verbindungen zu diesem Server erlauben (empfohlen in geteilten Netzwerken)",
     "If enabled, the laptop will refuse connections to any other server.": "Wenn aktiviert, verweigert der Laptop Verbindungen zu jedem anderen Server.",
     "Authenticate connecting devices (recommended in shared networks)": "Verbindende Geräte authentifizieren (empfohlen in geteilten Netzwerken)",
-    "Laptops need the token from the stick configuration. Off: any device on the network can connect as a laptop.": "Laptops brauchen den Schlüssel aus der Stick-Konfiguration. Aus: Jedes Gerät im Netzwerk kann sich als Laptop verbinden.",
+    "Laptops need the token from the USB drive's configuration. Off: any device on the network can connect as a laptop.": "Laptops brauchen den Schlüssel aus der Konfiguration des USB-Laufwerks. Aus: Jedes Gerät im Netzwerk kann sich als Laptop verbinden.",
     "Started": "Gestartet",
     'Starts the scheduled tasks (setting "Start tasks immediately" is off)': "Startet die geplanten Aufgaben (Einstellung „Aufgaben sofort starten“ ist aus)",
     "Tasks Monitor": "Aufgabenübersicht",

@@ -3,7 +3,7 @@
 ## Release files
 
 - `labdoo-rtk-server-*-windows-x64.exe`, `…-macos-arm64.zip`, `…-macos-x86_64.zip`, `…-linux-x86_64`: server
-- `Labtix_*_labdoo-rtk-*.iso`: Labtix with the client, boots to RAM (the server downloads and flashes it)
+- `Labtix_*_labdoo-rtk-*.iso`: Labtix with the client, boots to RAM (the server downloads and copies it to the USB drive)
 - `labdoo-rtk-firefox-*.xpi`: Firefox extension, signed by Mozilla
 - `labdoo-rtk-client-*-linux-x86_64.tar.gz`, `…-linux-i686.tar.gz`: client for existing antiX systems
 
@@ -28,10 +28,10 @@ The client uses connman for Wi-Fi. With `exclude_usb = no` under `[shred]` it al
 
 ## Client configuration
 
-The ISO contains a fixed-size file `/boot/labdoo-rtk/client.ini`. The server overwrites it in place inside the ISO file or on the stick, without rebuilding the image. The client reads, in this order:
+The ISO contains a fixed-size file `/boot/labdoo-rtk/client.ini`. The server overwrites it in place inside the ISO file or on the USB drive, without rebuilding the image. The client reads, in this order:
 
 1. that file (`/live/to-ram/boot/labdoo-rtk/client.ini` after booting to RAM)
-2. `labdoo-client.ini` on the Ventoy or FAT partition of the stick
+2. `labdoo-client.ini` on the Ventoy or FAT partition of the USB drive
 3. `/etc/labdoo-rtk/labdoo-client.ini`
 
 Invalid values fall back to the defaults with a warning in the log.

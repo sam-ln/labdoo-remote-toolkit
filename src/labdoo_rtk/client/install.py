@@ -102,7 +102,7 @@ class HttpSource:
             return self.opener.open(req, timeout=30)
         except urllib.error.URLError as exc:
             if isinstance(getattr(exc, "reason", None), tls.WrongServer):
-                raise InstallError("the content server is not this stick's server (other certificate)") from None
+                raise InstallError("the content server is not this USB drive's server (other certificate)") from None
             raise
 
     def read(self, rel):
@@ -662,7 +662,7 @@ class Installer:
         boot = self.boot = self._boot()
         if not uefi() and not boot["bios"]:
             raise InstallError(
-                "the laptop started in legacy BIOS mode; this image needs UEFI (switch the BIOS to UEFI and start the stick again)"
+                "the laptop started in legacy BIOS mode; this image needs UEFI (switch the BIOS to UEFI and start from the USB drive again)"
             )
         if uefi() and not boot["uefi"]:
             self.out(
@@ -670,8 +670,8 @@ class Installer:
             )
         if not uefi() and boot["uefi"]:
             self.out(
-                "the stick was started in legacy BIOS mode: no UEFI boot entry can be set, the laptop will "
-                "start the system only in legacy mode (CSM). For UEFI, start the stick in UEFI mode."
+                "the USB drive was started in legacy BIOS mode: no UEFI boot entry can be set, the laptop will "
+                "start the system only in legacy mode (CSM). For UEFI, start the USB drive in UEFI mode."
             )
         if not self.done("partition"):
             self.report("partition table", phase="partition")
@@ -812,7 +812,7 @@ class Installer:
         expand = "ocs-expand-gpt-pt" if gpt else "ocs-expand-mbr-pt"
         for tool in (expand, "sfdisk", "parted"):
             if not which(tool):
-                raise InstallError(f"{tool} not found; start the laptop from the Labdoo RTK stick")
+                raise InstallError(f"{tool} not found; start the laptop from the Labdoo RTK USB drive")
         release_disk(disk, out)
         # as Clonezilla: clean the MBR, a label of the image's kind, then the
         # proportional partition table (-k1, -icds)
@@ -1078,7 +1078,7 @@ class Installer:
 
     def _efi(self, disk):
         if not which("update-efi-nvram-boot-entry"):
-            raise InstallError("update-efi-nvram-boot-entry not found; start the laptop from the Labdoo RTK stick")
+            raise InstallError("update-efi-nvram-boot-entry not found; start the laptop from the Labdoo RTK USB drive")
         info = os.path.join(self.meta_dir, "efi_info")
         args = ["update-efi-nvram-boot-entry"]
         nvram = os.path.join(self.meta_dir, "efi-nvram.dat")

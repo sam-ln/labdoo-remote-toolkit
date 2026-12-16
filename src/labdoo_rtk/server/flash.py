@@ -295,7 +295,7 @@ def _authopen(path, flags):
     except subprocess.TimeoutExpired:
         p.kill()
     if not fds:
-        raise FlashError("no access to the stick (password not entered)")
+        raise FlashError("no access to the USB drive (password not entered)")
     return fds[0]
 
 
@@ -675,12 +675,12 @@ def eject(disk):
         result = (out or "").strip().splitlines()[-1:] or [err.strip()]
         if result[0] != "ok":
             raise FlashError(
-                f"Windows did not eject the stick: {result[0] or 'unknown error'}. Close programs and windows that use it and try again."
+                f"Windows did not eject the USB drive: {result[0] or 'unknown error'}. Close programs and windows that use it and try again."
             )
         return
     if IS_MAC:
         if not _diskutil("eject", "/dev/" + mac_whole_disk(disk.path)):
-            raise FlashError("macOS did not eject the stick. Close programs and windows that use it and try again.")
+            raise FlashError("macOS did not eject the USB drive. Close programs and windows that use it and try again.")
         return
     subprocess.run(["sync"])
     unmount_all(disk)
@@ -690,7 +690,7 @@ def eject(disk):
                 return
         except (OSError, subprocess.TimeoutExpired):
             continue
-    raise FlashError("could not eject the stick; it is unmounted and can be removed")
+    raise FlashError("could not eject the USB drive; it is unmounted and can be removed")
 
 
 def unmount_all(disk):
@@ -716,7 +716,7 @@ def _open_disk(disk, mode):
         return open_device(disk.path, mode)
     except PermissionError as exc:
         raise FlashError(
-            "no permission to write the stick: " + ("run as administrator" if IS_WINDOWS else "run as root")
+            "no permission to write the USB drive: " + ("run as administrator" if IS_WINDOWS else "run as root")
         ) from exc
 
 
@@ -766,7 +766,9 @@ def write_image(iso, disk, progress=None, cancel=None, verify=True, prepare=True
                     if progress:
                         progress("verifying", done / size)
                 if v.digest() != h.digest():
-                    raise FlashError("verification failed: the stick does not contain what was written (faulty stick?)")
+                    raise FlashError(
+                        "verification failed: the USB drive does not contain what was written (faulty drive?)"
+                    )
     finally:
         if prepare:
             _finish(disk)

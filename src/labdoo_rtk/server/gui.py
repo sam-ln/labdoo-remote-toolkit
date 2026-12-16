@@ -190,7 +190,7 @@ class ShredDialog(QDialog):
         super().__init__(parent)
         self.setWindowTitle(_("Wipe drives"))
         lay = QVBoxLayout(self)
-        txt = [_("All drives except the boot USB stick will be wiped on:")]
+        txt = [_("All drives except the boot USB drive will be wiped on:")]
         for serial, model, disks in targets:
             txt.append(f"\n• {serial}  {model or ''}")
             for d in disks:
@@ -321,11 +321,11 @@ class IntroDialog(QDialog):
         usb.clicked.connect(self._usb)
         step(
             1,
-            _("Flash and configure a USB stick with Labtix"),
+            _("Copy Labtix to a USB drive and configure it"),
             _(
-                "Plug a USB stick into this computer and click the button. Labtix (the system the laptops start from) "
-                "and your Wi-Fi name and password are written to it. Everything on the stick is erased. "
-                "One stick is enough for any number of laptops."
+                "Plug a USB drive into this computer and click the button. Labtix (the system the laptops start from) "
+                "and your Wi-Fi name and password are written to it. Everything on the drive is erased. "
+                "One drive is enough for any number of laptops."
             ),
             usb,
         )
@@ -333,7 +333,7 @@ class IntroDialog(QDialog):
             2,
             _("Collect laptop information and shred the data"),
             _(
-                "Start a laptop from the stick: switch it on and press the boot menu key (often F12, F9 or Esc). "
+                "Start a laptop from the USB drive: switch it on and press the boot menu key (often F12, F9 or Esc). "
                 "The laptop connects to this computer by itself and shows up in the list with its test results. "
                 "This computer and the laptops must be in the same Wi-Fi. "
                 "When the tests are done, select the laptop and click <b>Wipe drives…</b> to erase its disks."
@@ -710,7 +710,7 @@ class MainWindow(QMainWindow):
         )
         self.act_authenticate.setToolTip(
             _(
-                "Laptops need the token from the stick configuration. Off: any device on the network can connect as a laptop."
+                "Laptops need the token from the USB drive's configuration. Off: any device on the network can connect as a laptop."
             )
         )
         self.act_authenticate.setChecked(bool(getattr(self.cfg, "authenticate", True)))
@@ -719,7 +719,7 @@ class MainWindow(QMainWindow):
         self.act_advertise = QAction(_("Devices can find this server automatically (mDNS)"), self, checkable=True)
         self.act_advertise.setToolTip(
             _(
-                "Announces the server on the network (mDNS and broadcast). Off: laptops use the server address on the stick."
+                "Announces the server on the network (mDNS and broadcast). Off: laptops use the server address on the USB drive."
             )
         )
         self.act_advertise.setChecked(bool(getattr(self.cfg, "advertise", True)))

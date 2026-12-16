@@ -122,7 +122,7 @@ ud.refresh_all()
 ud.resize(760, ud.sizeHint().height())
 app.processEvents()
 time.sleep(0.1)
-save(ud, "usb-advanced.png")
+save(ud, "usb-other-server.png")
 
 # educational content: made-up downloads, no FTP server
 from labdoo_rtk.server import contentgui  # noqa: E402

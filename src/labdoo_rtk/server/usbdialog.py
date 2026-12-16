@@ -556,7 +556,7 @@ class UsbDialog(QDialog):
 
             def done(found, error):
                 if error:
-                    self._message(_("Flashing failed: {error}", error=error), error=True)
+                    self._message(_("Copying failed: {error}", error=error), error=True)
                     return
                 ok, replace = self._ask_ventoy(disk, found or [])
                 if ok:
@@ -595,10 +595,10 @@ class UsbDialog(QDialog):
         if kind == "rtk":
             return True
         if kind == "antix":
-            text = _("This Labtix ISO has no Remote Toolkit, so the laptops won't connect. Flash anyway?")
+            text = _("This Labtix ISO has no Remote Toolkit, so the laptops won't connect. Copy anyway?")
         else:
-            text = _("This is not a Labtix ISO. Flash anyway?")
-        answer = QMessageBox.question(self, _("Flash image"), text, QMessageBox.Yes | QMessageBox.Cancel)
+            text = _("This is not a Labtix ISO. Copy anyway?")
+        answer = QMessageBox.question(self, _("Copy image"), text, QMessageBox.Yes | QMessageBox.Cancel)
         return answer == QMessageBox.Yes
 
     def _still_there(self, disk):
@@ -690,7 +690,7 @@ class UsbDialog(QDialog):
             self.extra_isos.append(result)
         self.refresh_all()
         if error:
-            self._message(_("Flashing failed: {error}", error=error), error=True)
+            self._message(_("Copying failed: {error}", error=error), error=True)
         else:
             self._message(_("Copy complete. Now write the configuration in step 2."))
 

@@ -44,8 +44,8 @@ class Target:
 
         kind = {
             "iso-file": _("ISO file"),
-            "raw-disk": _("USB stick (ISO written directly)"),
-            "slot-file": _("USB stick (files copied)"),
+            "raw-disk": _("USB drive (ISO written directly)"),
+            "slot-file": _("USB drive (files copied)"),
         }[self.kind]
         state = ""
         if self.extra.get("ask") and self.current is None:
@@ -261,7 +261,7 @@ def _write_mac_raw(target, ini_text):
         with _open(target.path, "r+b", raw=True, ask=True) as f:
             off = configslot.find_slot(f)
             if off is None:
-                raise configslot.SlotError("no Labtix image on this stick")
+                raise configslot.SlotError("no Labtix image on this USB drive")
             configslot.write_slot_at(f, off, ini_text)
     finally:
         flash._diskutil("mountDisk", disk)

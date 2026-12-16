@@ -825,7 +825,7 @@ class InstallDialog(QDialog):
                 warnings.append(
                     name
                     + _(
-                        "The stick has client {client}, which cannot install this image. Update the stick to {server}.",
+                        "The USB drive has client {client}, which cannot install this image. Update the USB drive to {server}.",
                         client=cv,
                         server=__version__,
                     )
@@ -834,15 +834,15 @@ class InstallDialog(QDialog):
                 warnings.append(
                     name
                     + _(
-                        "Started in legacy BIOS mode; the image needs UEFI. Switch the BIOS to UEFI and start the stick again."
+                        "Started in legacy BIOS mode; the image needs UEFI. Switch the BIOS to UEFI and start from the USB drive again."
                     )
                 )
             if img and pr.get("uefi") is False and boot and boot.get("bios") and boot.get("uefi"):
                 warnings.append(
                     name
                     + _(
-                        "The stick was started in legacy BIOS mode: no UEFI boot entry can be set, so the "
-                        "laptop will start the system only in legacy mode (CSM). For UEFI, start the stick in UEFI mode."
+                        "The USB drive was started in legacy BIOS mode: no UEFI boot entry can be set, so the "
+                        "laptop will start the system only in legacy mode (CSM). For UEFI, start the USB drive in UEFI mode."
                     )
                 )
             if img and pr.get("uefi") and boot and boot.get("bios") and not boot.get("uefi"):
