@@ -337,6 +337,9 @@ def test_auto_test_menu(win, monkeypatch):
     assert w.act_authenticate.isChecked()  # on by default
     w.act_authenticate.setChecked(False)
     assert saved[-1] == ("authenticate", "no") and w.cfg.authenticate is False
+    w.act_advertise.setChecked(True)
+    w.act_advertise.setChecked(False)
+    assert saved[-1] == ("advertise", "no") and w.cfg.advertise is False
 
 
 def test_wipe_during_installation_asks(win, monkeypatch):

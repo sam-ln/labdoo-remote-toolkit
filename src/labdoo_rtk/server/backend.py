@@ -54,9 +54,18 @@ class Backend:
         self.ready.wait(10)
         if self.error:
             raise RuntimeError(self.error)
-        if self.cfg.advertise:
+        self.set_advertise(self.cfg.advertise)
+
+    def set_advertise(self, on):
+        """Announce the server on the network (mDNS and UDP broadcast) or
+        stop announcing it; the laptops then use the address on the stick."""
+        self.cfg.advertise = bool(on)
+        if on and self.advertiser is None:
             self.advertiser = Advertiser(self.cfg.port)
             self.advertiser.start()
+        elif not on and self.advertiser is not None:
+            self.advertiser.stop()
+            self.advertiser = None
 
     def stop(self):
         if self.advertiser:

@@ -1023,6 +1023,8 @@ DE = {
     "Schedules the task again with the same settings": "Plant die Aufgabe noch einmal mit denselben Einstellungen",
     "Show tasks": "Aufgaben zeigen",
     "Start tasks immediately": "Aufgaben sofort starten",
+    "Devices can find this server automatically (mDNS)": "Geräte können diesen Server automatisch finden (mDNS)",
+    "Announces the server on the network (mDNS and broadcast). Off: laptops use the server address on the stick.": "Kündigt den Server im Netzwerk an (mDNS und Broadcast). Aus: Laptops nutzen die Serveradresse auf dem Stick.",
     "Only allow connections to this server (recommended in shared networks)": "Nur Verbindungen zu diesem Server erlauben (empfohlen in geteilten Netzwerken)",
     "The laptops check the server's certificate before they send anything. Off: they also connect to another server that answers on the network.": "Die Laptops prüfen das Zertifikat des Servers, bevor sie etwas senden. Aus: Sie verbinden sich auch mit einem anderen Server, der im Netzwerk antwortet.",
     "Authenticate connecting devices (recommended in shared networks)": "Verbindende Geräte authentifizieren (empfohlen in geteilten Netzwerken)",
