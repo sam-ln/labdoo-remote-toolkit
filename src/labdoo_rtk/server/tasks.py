@@ -69,7 +69,9 @@ def _stamp():
 
 
 class TaskQueue:
-    def __init__(self, db, backend, notify=None):
+    def __init__(self, db, backend, notify=None, recover=True):
+        """recover=False: the owner calls recover() once it is sure to be the
+        only server on this database (Backend: when it holds the port)."""
         self.db = db
         self.backend = backend
         self.notify = notify or (lambda kind, serial, payload: None)
@@ -81,7 +83,8 @@ class TaskQueue:
         self.ended_unsynced = set()  # laptops with a task done while their list of jobs is read
         self.halts = {}  # command id of a pause/cancel -> (task id, "pause"|"cancel")
         self.seen = set()  # laptops with tasks in this session of the server (Tasks Monitor)
-        self._lost_at_start()
+        if recover:
+            self.recover()
 
     # ------------------------------------------------------------ worker
 
@@ -104,7 +107,7 @@ class TaskQueue:
         else:
             self.events.put((kind, serial, payload or {}))
 
-    def _lost_at_start(self):
+    def recover(self):
         """Tasks that ran when the server closed: the laptop tells how they
         went when it connects again."""
         for t in self.db.tasks_in_state(RUNNING):

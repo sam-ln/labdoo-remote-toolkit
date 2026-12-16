@@ -394,3 +394,85 @@ def test_auto_test_setting(tmp_path):
     cfg.auto_test = False
     assert be.skip_tests("NEW")
     assert config.load(str(tmp_path / "s.ini")).auto_test  # on by default
+
+
+def _free_port():
+    import socket
+
+    with socket.socket() as s:
+        s.bind(("127.0.0.1", 0))
+        return s.getsockname()[1]
+
+
+def test_second_backend_leaves_the_running_tasks_alone(tmp_path):
+    """A second server on the same database stops at the port before it
+    touches the tasks of the first one."""
+    import pytest
+
+    from labdoo_rtk.server.backend import Backend, PortInUse
+
+    db = Database(str(tmp_path / "d.sqlite3"))
+    db.touch("A")
+    tid = db.add_task("A", "wipe", {}, state="running", job="j1")
+    cfg = type("C", (), {"advertise": False, "bind": "127.0.0.1", "port": _free_port()})()
+    first = Backend(cfg, db, lambda *a: None)
+    first.start()
+    try:
+        assert db.task(tid)["state"] == "lost"  # the first server's own start: the laptop tells later
+        db.update_task(tid, state="running")
+        second = Backend(cfg, Database(str(tmp_path / "d.sqlite3")), lambda *a: None)
+        second.BIND_ATTEMPTS = 1
+        with pytest.raises(PortInUse) as err:
+            second.start()
+        assert err.value.port == cfg.port
+        assert db.task(tid)["state"] == "running"
+    finally:
+        first.stop()
+
+
+SECOND_START = """
+import sys
+from PySide6.QtWidgets import QMessageBox
+from labdoo_rtk.server import backend, main
+
+backend.Backend.BIND_ATTEMPTS = 1
+QMessageBox.critical = staticmethod(lambda parent, title, text, *a, **k: print("DIALOG", text, flush=True))
+rc = main.main(["-c", sys.argv[1]])
+print("RC", rc, flush=True)
+"""
+
+
+def test_second_server_start(tmp_path):
+    """The whole start of a second server while one runs: a plain message,
+    exit code 1, and the running tasks keep their state."""
+    import os
+    import subprocess
+    import sys
+
+    from labdoo_rtk.server import config
+    from labdoo_rtk.server.backend import Backend
+
+    ini = tmp_path / "labdoo-server.ini"
+    cfg = config.load(str(ini))
+    port = _free_port()
+    config.set_value(str(ini), "port", port)
+    config.set_value(str(ini), "bind", "127.0.0.1")
+    config.set_value(str(ini), "advertise", "no")
+    config.set_value(str(ini), "content_dir", str(tmp_path / "content"))
+    config.set_value(str(ini), "content_port", _free_port())
+    cfg = config.load(str(ini))
+    db = Database(cfg.db_path)
+    first = Backend(cfg, db, lambda *a: None)
+    first.start()
+    try:
+        tid = db.add_task("A", "wipe", {}, state="running", job="j1")
+        env = dict(os.environ, QT_QPA_PLATFORM="offscreen", HOME=str(tmp_path), XDG_CONFIG_HOME=str(tmp_path), LANG="C")
+        env["PYTHONPATH"] = os.pathsep.join(p for p in sys.path if p)
+        out = subprocess.run(
+            [sys.executable, "-c", SECOND_START, str(ini)], env=env, capture_output=True, text=True, timeout=60
+        ).stdout
+        assert f"DIALOG Port {port} is in use. Is the server already running?" in out, out
+        assert "RC 1" in out
+        assert db.task(tid)["state"] == "running"
+    finally:
+        first.stop()

@@ -6,6 +6,7 @@ methods from its own thread; events go back through the notify callback
 """
 
 import asyncio
+import errno
 import hmac
 import logging
 import threading
@@ -22,7 +23,21 @@ from .tasks import TaskQueue
 log = logging.getLogger(__name__)
 
 
+# "address already in use" on Linux/macOS and from Winsock
+ADDRESS_IN_USE = {errno.EADDRINUSE, 10048}
+
+
+class PortInUse(RuntimeError):
+    """Another program, usually a server already running, holds the port."""
+
+    def __init__(self, port):
+        super().__init__(f"port {port} is in use")
+        self.port = port
+
+
 class Backend:
+    BIND_ATTEMPTS = 10  # one second apart
+
     def __init__(self, cfg, db, notify):
         self.cfg = cfg
         self.db = db
@@ -35,7 +50,7 @@ class Backend:
         self.progress = {}  # serial -> shred progress 0..1, None if unknown
         self.eta = {}  # serial -> estimated seconds left of the shred or installation, None if unknown
         self.install = {}  # serial -> details of the running installation (item, fragments, rate)
-        self.tasks = TaskQueue(db, self, notify)
+        self.tasks = TaskQueue(db, self, notify, recover=False)
         self.advertiser = None
         self.ready = threading.Event()
         self.error = None
@@ -47,6 +62,8 @@ class Backend:
         self.thread = threading.Thread(target=self._run, name="backend", daemon=True)
         self.thread.start()
         self.ready.wait(10)
+        if isinstance(self.error, PortInUse):
+            raise self.error
         if self.error:
             raise RuntimeError(self.error)
         if self.cfg.advertise:
@@ -65,8 +82,10 @@ class Backend:
         try:
             self.loop.run_until_complete(self._serve())
         except Exception as exc:
-            self.error = f"cannot listen on {self.cfg.bind}:{self.cfg.port}: {exc}"
-            log.error(self.error)
+            log.error("cannot listen on %s:%d: %s", self.cfg.bind, self.cfg.port, exc)
+            self.error = (
+                exc if isinstance(exc, PortInUse) else f"cannot listen on {self.cfg.bind}:{self.cfg.port}: {exc}"
+            )
             self.ready.set()
             return
         self.ready.set()
@@ -93,10 +112,16 @@ class Backend:
                     max_size=2**24,
                 )
                 break
-            except OSError:
-                if attempt == 9:
+            except OSError as exc:
+                if attempt == self.BIND_ATTEMPTS - 1:
+                    if exc.errno in ADDRESS_IN_USE:
+                        raise PortInUse(self.cfg.port) from exc
                     raise
                 await asyncio.sleep(1)
+        # The port is ours, so no other server uses this database: tasks that
+        # ran when the server closed are lost now. No await before this, so no
+        # laptop reaches the task list first.
+        self.tasks.recover()
         log.info("listening on %s:%d", self.cfg.bind, self.cfg.port)
 
     # ------------------------------------------------------------ public API (any thread)

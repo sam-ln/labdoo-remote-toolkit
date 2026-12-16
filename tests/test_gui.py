@@ -95,7 +95,9 @@ def test_main_window(app, tmp_path, monkeypatch):
     # a rebuild keeps the row expanded
     w.detail.signature = None
     w.show_detail("PF0ABCDE")
-    cpu = next(r for r in w.detail.findChildren(details.ExpandableRow) if r.key == "info:Hardware:CPU" and r.isVisibleTo(w))
+    cpu = next(
+        r for r in w.detail.findChildren(details.ExpandableRow) if r.key == "info:Hardware:CPU" and r.isVisibleTo(w)
+    )
     assert cpu.box.isVisibleTo(cpu)
     assert any(r.key == "test:drives" for r in w.detail.findChildren(details.ExpandableRow))
 
@@ -447,7 +449,9 @@ def test_labdoo_import_dialog(app, tmp_path, monkeypatch):
 def test_labdoo_error_text():
     from labdoo_rtk.server import labdoo
 
-    t = labdoodialogs.labdoo_error_text(labdoo.LabdooError("cannot reach labdoo.org: x", "offline"), "cannot reach labdoo.org: x")
+    t = labdoodialogs.labdoo_error_text(
+        labdoo.LabdooError("cannot reach labdoo.org: x", "offline"), "cannot reach labdoo.org: x"
+    )
     assert t.startswith("Could not load the data from labdoo.org.") and "internet connection" in t
     assert "error 503" in labdoodialogs.labdoo_error_text(labdoo.LabdooError("x", "http", 503))
     assert "broke off" in labdoodialogs.labdoo_error_text(labdoo.LabdooError("x", "broken"))

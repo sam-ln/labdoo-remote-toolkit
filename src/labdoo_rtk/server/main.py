@@ -9,9 +9,11 @@ import time
 
 from .. import __version__
 from . import config, i18n
-from .backend import Backend
+from .backend import Backend, PortInUse
 from .db import Database
 from .i18n import _
+
+log = logging.getLogger(__name__)
 
 LABDOO_ORANGE = "#f14e00"
 
@@ -28,7 +30,7 @@ def _load_qt_translation(app, lang):
             app.installTranslator(tr)
             app._qt_translator = tr  # keep a reference
     except Exception:
-        logging.exception("could not load the Qt translation")
+        log.exception("could not load the Qt translation")
 
 
 def set_accent(app):
@@ -74,7 +76,7 @@ def open_database(path):
         error = exc
     except sqlite3.DatabaseError as exc:
         error = exc
-    logging.error("cannot open %s: %s", path, error)
+    log.error("cannot open %s: %s", path, error)
     answer = QMessageBox.question(
         None,
         title,
@@ -88,7 +90,7 @@ def open_database(path):
         return None
     try:
         kept = set_aside(path)
-        logging.warning("damaged database kept as %s", kept)
+        log.warning("damaged database kept as %s", kept)
         return Database(path)
     except (OSError, sqlite3.DatabaseError) as exc:
         QMessageBox.critical(None, title, str(exc))
@@ -133,7 +135,7 @@ def main(argv=None):
 
         app.setWindowIcon(app_icon())
     except Exception:
-        logging.exception("could not load the icon")
+        log.exception("could not load the icon")
 
     db = open_database(cfg.db_path)
     if db is None:
@@ -143,16 +145,23 @@ def main(argv=None):
 
         firefox.register(cfg.db_path)
     except Exception:  # the extension is optional, never block the server
-        logging.exception("could not register the Firefox helper")
+        log.exception("could not register the Firefox helper")
     bridge = Bridge()
     backend = Backend(cfg, db, bridge.notify)
     try:
         backend.start()
+    except PortInUse as exc:
+        QMessageBox.critical(
+            None,
+            "Labdoo Remote Toolkit Server",
+            _("Port {port} is in use. Is the server already running?", port=exc.port),
+        )
+        return 1
     except RuntimeError as exc:
         QMessageBox.critical(None, "Labdoo Remote Toolkit Server", str(exc))
         return 1
     if cfg.token_generated:
-        logging.info("generated a new token in %s", cfg.path)
+        log.info("generated a new token in %s", cfg.path)
 
     # educational content: the store and the web server the laptops install from
     from .content import ContentServer, Store
