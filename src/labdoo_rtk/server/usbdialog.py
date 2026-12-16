@@ -400,7 +400,7 @@ class UsbDialog(QDialog):
             notice = _(targets[0].error)
         self.write_notice.setText(notice)
         self.write_notice.setVisible(bool(notice))
-        self.btn_write.setText(_("Select target…") if len(usable) > 1 else _("Write configuration"))
+        self.btn_write.setText(_("Select target…") if len(usable) > 1 else _("Write configuration to USB drive"))
         self.btn_write.setEnabled(bool(usable))
         self.btn_flash.setEnabled(d is not None)
         self.btn_eject.setEnabled(d is not None)

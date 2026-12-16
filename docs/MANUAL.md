@@ -51,7 +51,7 @@ On macOS you are asked for your password, and there is no Ventoy install (adding
 - **Configure server connection manually:** off by default, so the addresses of this computer, its port and its token are written. Tick it to enter another server's address, port and token.
 - **Eject USB device after configuring:** on by default.
 
-Click **Write configuration**. If the drive holds more than one Labtix image (Ventoy), the button reads **Select target…** and lists them. A configured drive asks before its configuration is replaced. The line at the bottom confirms it. You can write a new configuration at any time, for example for another Wi-Fi, without copying the image again. Drives made with other tools (Rufus in DD mode, Etcher, an existing Ventoy drive with the Labtix ISO on it) work too.
+Click **Write configuration to USB drive**. If the drive holds more than one Labtix image (Ventoy), the button reads **Select target…** and lists them. A configured drive asks before its configuration is replaced. The line at the bottom confirms it. You can write a new configuration at any time, for example for another Wi-Fi, without copying the image again. Drives made with other tools (Rufus in DD mode, Etcher, an existing Ventoy drive with the Labtix ISO on it) work too.
 
 ![Settings for another server](manual/usb-other-server.png)
 
@@ -359,7 +359,7 @@ At the first start the server asks whether to load information from labdoo.org; 
 ## Troubleshooting
 
 **The laptop does not appear in the list.** Look at the laptop's screen:
-- *Wi-Fi not connected* — check name and password (Write configuration again), and that the network is in range. Some old laptops only support 2.4 GHz.
+- *Wi-Fi not connected* — check name and password (write the configuration again), and that the network is in range. Some old laptops only support 2.4 GHz.
 - *No Wi-Fi interface / no driver* — connect a network cable instead; the laptop then uses the cable.
 - *Server not found / connection timed out* — the server computer and the laptop must be in the same network. Guest networks often block devices from seeing each other. On Windows, check that the firewall allows the server (private network, TCP port 47810).
 - *Server rejected us* — the USB drive was configured by another server. Write the configuration again from this server.
