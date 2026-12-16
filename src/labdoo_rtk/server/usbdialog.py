@@ -186,12 +186,12 @@ class UsbDialog(QDialog):
         f1.addRow(_("Method:"), self.method_box)
         l1.addLayout(f1)
         l1.addSpacing(8)
-        self.btn_flash = QPushButton(_("Copy…"))
+        self.btn_flash = QPushButton(_("Write to USB drive"))
         l1.addWidget(self.btn_flash)
         body.addWidget(p1)
 
         # step 2
-        body.addWidget(_headline(_("2. Configure client")))
+        body.addWidget(_headline(_("2. Configure image")))
         p2 = _panel()
         l2 = QVBoxLayout(p2)
         self.lan_only = QCheckBox(_("Use LAN only"))
@@ -216,9 +216,9 @@ class UsbDialog(QDialog):
         l2.addWidget(self.pin)
 
         l2.addSpacing(8)
-        self.this_server = QCheckBox(_("Configure to use with this server"))
-        self.this_server.setChecked(_yes(st.get("this_server"), True))
-        l2.addWidget(self.this_server)
+        self.manual_server = QCheckBox(_("Configure server connection manually"))
+        self.manual_server.setChecked(_yes(st.get("manual_server"), False))
+        l2.addWidget(self.manual_server)
         self.server_box = QWidget()
         fs = QFormLayout(self.server_box)
         fs.setContentsMargins(16, 0, 0, 0)
@@ -281,7 +281,7 @@ class UsbDialog(QDialog):
         bottom.addWidget(self.btn_close)
         lay.addLayout(bottom)
         self._lan_changed(self.lan_only.isChecked())
-        self._this_server_changed(self.this_server.isChecked())
+        self._manual_server_changed(self.manual_server.isChecked())
         self._update_labels()
 
     def _connect(self):
@@ -297,7 +297,7 @@ class UsbDialog(QDialog):
         self.btn_cancel.clicked.connect(self.cancel_job)
         self.btn_close.clicked.connect(self.close)
         self.lan_only.toggled.connect(self._lan_changed)
-        self.this_server.toggled.connect(self._this_server_changed)
+        self.manual_server.toggled.connect(self._manual_server_changed)
         self.pin.toggled.connect(self._pin_toggled)
         self.show_psk.toggled.connect(lambda on: self.psk.setEchoMode(QLineEdit.Normal if on else QLineEdit.Password))
 
@@ -313,7 +313,7 @@ class UsbDialog(QDialog):
             "ssid": self.ssid.text(),
             "psk": self.psk.text(),
             "pin": yes(self._pin_choice),
-            "this_server": yes(self.this_server.isChecked()),
+            "manual_server": yes(self.manual_server.isChecked()),
             "host": self.host.currentText().strip(),
             "port": self.port.value(),
             "token": self.token.text().strip(),
@@ -347,12 +347,12 @@ class UsbDialog(QDialog):
         for w in (self.ssid, self.psk, self.show_psk):
             w.setEnabled(not on)
 
-    def _this_server_changed(self, on):
-        self.server_box.setVisible(not on)
+    def _manual_server_changed(self, on):
+        self.server_box.setVisible(on)
         # another server's certificate is not known here
-        self.pin.setEnabled(on)
+        self.pin.setEnabled(not on)
         self.pin.blockSignals(True)
-        self.pin.setChecked(on and self._pin_choice)
+        self.pin.setChecked(not on and self._pin_choice)
         self.pin.blockSignals(False)
 
     def _pin_toggled(self, on):
@@ -726,7 +726,7 @@ class UsbDialog(QDialog):
             self._message(_(err), error=True)
             return None
         self.save_settings()
-        if self.this_server.isChecked():
+        if not self.manual_server.isChecked():
             cert = getattr(self.cfg, "cert", None)
             pin = cert is not None and self.pin.isChecked()
             return clientconfig.render(

@@ -322,7 +322,7 @@ def test_this_server_writes_all_addresses_and_the_pin(app, env, monkeypatch):
     answer(monkeypatch, accept=True)
     d = opened(app, state)
     d.ssid.setText("Lab")
-    assert d.this_server.isChecked() and not d.server_box.isVisibleTo(d)
+    assert not d.manual_server.isChecked() and not d.server_box.isVisibleTo(d)
     d.btn_write.click()
     finish(app, d)
     text = calls("write")[-1][2]
@@ -335,7 +335,7 @@ def test_other_server(app, env, monkeypatch):
     answer(monkeypatch, accept=True)
     d = opened(app, state)
     d.ssid.setText("Lab")
-    d.this_server.setChecked(False)
+    d.manual_server.setChecked(True)
     # prefilled with this server's values; no pin for another server
     assert d.server_box.isVisibleTo(d) and d.token.text() == "tok123" and d.port.value() == 47810
     assert d.host.currentText() == "192.168.0.35"
@@ -349,7 +349,7 @@ def test_other_server(app, env, monkeypatch):
     assert "hosts = 10.9.8.7" in text and "port = 5000" in text and "token = other" in text
     assert "fingerprint = \n" in text
     # back to this server: the pin choice comes back
-    d.this_server.setChecked(True)
+    d.manual_server.setChecked(False)
     assert d.pin.isEnabled() and d.pin.isChecked()
 
 
@@ -381,7 +381,7 @@ def test_settings_are_remembered(app, env, monkeypatch):
     d.ssid.setText("Lab")
     d.psk.setText("secret123")
     d.pin.setChecked(False)
-    d.this_server.setChecked(False)
+    d.manual_server.setChecked(True)
     d.host.setCurrentText("10.9.8.7")
     d.port.setValue(5000)
     d.token.setText("other")
@@ -390,13 +390,13 @@ def test_settings_are_remembered(app, env, monkeypatch):
     e = opened(app, state)
     assert e.src_file.isChecked() and e.iso_path.text() == str(iso) and e.disk_combo.currentIndex() == 1
     assert e.lan_only.isChecked() and (e.ssid.text(), e.psk.text()) == ("Lab", "secret123")
-    assert not e.this_server.isChecked() and (e.host.currentText(), e.port.value(), e.token.text()) == (
+    assert e.manual_server.isChecked() and (e.host.currentText(), e.port.value(), e.token.text()) == (
         "10.9.8.7",
         5000,
         "other",
     )
     assert not e.eject_after.isChecked()
-    e.this_server.setChecked(True)
+    e.manual_server.setChecked(False)
     assert not e.pin.isChecked()
     # a file that is gone is not offered again
     e.close()

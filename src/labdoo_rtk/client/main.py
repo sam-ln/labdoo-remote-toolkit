@@ -1029,7 +1029,7 @@ NOT_CONFIGURED_SHORT = "this USB drive is not set up for a server; the client wo
 NOT_CONFIGURED = (
     "Not set up for a server: this client works only on this laptop.",
     "To use the server, set up the USB drive in the server: Prepare USB Boot Device,",
-    'step 2 "Configure client".',
+    'step 2 "Configure image".',
 )
 
 

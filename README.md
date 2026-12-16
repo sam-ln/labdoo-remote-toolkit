@@ -31,7 +31,7 @@ Fills the "Create Dootronic" form on platform.labdoo.org with a laptop's data fr
 ## Quick start
 
 1. **Server.** Download `labdoo-rtk-server-…-windows-x64.exe` from the [releases page](https://github.com/sam-ln/labdoo-remote-toolkit/releases) and start it. Allow it through the Windows firewall when asked.
-2. **USB drive.** Plug in a USB drive and click **Prepare USB Boot Device…**. Click **Copy…** (this erases the drive), then enter the Wi-Fi name and password and click **Write configuration**. One drive works for any number of laptops.
+2. **USB drive.** Plug in a USB drive and click **Prepare USB Boot Device…**. Click **Write to USB drive** (this erases the drive), then enter the Wi-Fi name and password and click **Write configuration**. One drive works for any number of laptops.
 
    <img src="docs/usb.png" width="560" alt="Prepare USB Boot Device dialog">
 

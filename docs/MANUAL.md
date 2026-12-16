@@ -39,16 +39,16 @@ Pick the drive at the top; both steps use it. Only USB drives and SD cards are l
    - *Write directly* - the usual choice. The drive then only holds Labtix. A direct write is read back and checked.
    - *Install Ventoy* - installs [Ventoy](https://www.ventoy.net), a boot menu that can hold several ISO files, and copies Labtix onto it. Ventoy is downloaded once after asking.
    - *Add to Ventoy* - shown and preselected when the drive already has Ventoy. Only the image is added; your other ISOs stay. If it already holds a Labtix image, you choose whether to replace it or keep both. Ventoy starts the copied image after 5 seconds (set in `ventoy/ventoy.json` on the drive; other settings there stay).
-3. Click **Copy…** and confirm that the drive is erased. The server checks that the image fits before it writes.
+3. Click **Write to USB drive** and confirm that the drive is erased. The server checks that the image fits before it writes.
 
 On macOS you are asked for your password, and there is no Ventoy install (adding to an existing Ventoy drive works). On Linux, start the server with `sudo`.
 
-### 2. Configure client
+### 2. Configure image
 
 - **Use LAN only:** the laptops use a network cable; no Wi-Fi is written.
 - **Wi-Fi name (SSID)** and **Wi-Fi password** of the network the laptops should use (leave the password empty for an open network).
 - **Only allow connections to this server (recommended in shared networks):** on by default. The drive then holds the fingerprint of this server's certificate, and the laptops refuse every other server. Turn it off only if the same drives should also work with other servers. The connection is always encrypted.
-- **Configure to use with this server:** on by default. The addresses of this computer, its port and its token are written. Untick it to enter another server's address, port and token.
+- **Configure server connection manually:** off by default, so the addresses of this computer, its port and its token are written. Tick it to enter another server's address, port and token.
 - **Eject USB device after configuring:** on by default.
 
 Click **Write configuration**. If the drive holds more than one Labtix image (Ventoy), the button reads **Select target…** and lists them. A configured drive asks before its configuration is replaced. The line at the bottom confirms it. You can write a new configuration at any time, for example for another Wi-Fi, without copying the image again. Drives made with other tools (Rufus in DD mode, Etcher, an existing Ventoy drive with the Labtix ISO on it) work too.
@@ -111,7 +111,7 @@ Program names open the program: `connman` (network and Wi-Fi), `zzzfm` (files), 
 
 What is started on the laptop shows on the server like anything started there.
 
-**USB drive without server configuration:** when step 2 "Configure client" was skipped, the client does not look for a server. The window says so, the status line shows "Local only", and only the commands on the laptop work. To use the server, configure the USB drive in Prepare USB Boot Device, step 2.
+**USB drive without server configuration:** when step 2 "Configure image" was skipped, the client does not look for a server. The window says so, the status line shows "Local only", and only the commands on the laptop work. To use the server, configure the USB drive in Prepare USB Boot Device, step 2.
 
 The laptop and the server computer must be in the same network. The laptop finds the server by itself and keeps trying until it does; you can start the laptops before the server. Nothing is written to the laptop's disk or the USB drive.
 
@@ -352,7 +352,7 @@ At the first start the server asks whether to load information from labdoo.org; 
 
 - **Settings → Language:** system language, English or Deutsch. Takes effect after restarting the server.
 - **Settings → Authenticate connecting devices (recommended in shared networks):** on by default. Laptops need the token from the USB drive. Off: any device in the network can connect as a laptop and download the educational content.
-- **Settings → Devices can find this server automatically (mDNS):** on by default. The server announces itself in the network (mDNS and broadcast). Off: the laptops only use the server address written on the USB drive (USB dialog, "Configure to use with this server").
+- **Settings → Devices can find this server automatically (mDNS):** on by default. The server announces itself in the network (mDNS and broadcast). Off: the laptops only use the server address written on the USB drive (USB dialog, "Configure server connection manually").
 - **File → Open data folder:** settings, the list of laptops, downloaded USB images and Ventoy are kept there (`%APPDATA%\LabdooRTK\` on Windows, `~/Library/Application Support/LabdooRTK/` on macOS, `~/.config/labdoo-rtk/` on Linux). Copy the folder to keep the list when moving to another computer; it also holds the token and the server's certificate (`server.crt`, `server.key`), so the USB drives keep working. Without them, write the configuration onto the drives again. The educational content has its own folder, `Labdoo content` in your home folder unless changed in the Educational Content Manager.
 - **Versions:** use the server, extension and USB image of the same release. USB drives from 0.19.0 or older cannot connect to newer servers (the connection is encrypted since then): copy the image again. Otherwise mixed versions still work, but some values may be missing; the server notes an outdated client in the laptop's Details, and the extension notes when it is older than the server. **Help → Check for updates** asks GitHub for a newer release and offers to open its page; **Help → Source code on GitHub** opens the project.
 

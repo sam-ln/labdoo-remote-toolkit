@@ -117,7 +117,7 @@ save(cd, "command.png")
 
 # USB dialog for another server
 ud = usbdialog.UsbDialog(w, cfg)
-ud.this_server.setChecked(False)
+ud.manual_server.setChecked(True)
 ud.refresh_all()
 ud.resize(760, ud.sizeHint().height())
 app.processEvents()

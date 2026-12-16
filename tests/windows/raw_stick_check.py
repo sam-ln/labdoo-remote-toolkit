@@ -3,7 +3,7 @@
 Run as administrator with the number of a scratch disk (e.g. an attached
 VHD) and a Labtix ISO. THE DISK IS OVERWRITTEN. Covers the server's
 "Flash image" step (direct write and Ventoy, which is downloaded) and the
-"Configure client" step on both.
+"Configure image" step on both.
 
     python tests/windows/raw_stick_check.py DISK_NUMBER path\\to\\labtix.iso
 """
