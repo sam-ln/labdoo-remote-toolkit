@@ -179,6 +179,7 @@ class Client:
             try:
                 b = battery.collect(self.cfg.assumed_load_watts)
             except Exception:
+                log.debug("battery read failed", exc_info=True)
                 continue
             key = json.dumps(
                 [
@@ -998,6 +999,7 @@ def _addresses():
             if name != "lo" and any(a.family == socket.AF_INET for a in entries)
         }
     except Exception:
+        log.debug("network interfaces could not be read", exc_info=True)
         return {}
 
 
@@ -1054,7 +1056,7 @@ def _summary(key, value):
                 if d.get("mb_per_s")
             )
     except Exception:
-        pass
+        log.debug("status line of %s: unexpected data", key, exc_info=True)
     return f"{key:<10} " + ("" if isinstance(value, dict) else str(value))
 
 

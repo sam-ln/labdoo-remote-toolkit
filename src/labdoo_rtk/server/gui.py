@@ -4,6 +4,7 @@ import csv
 import json
 import logging
 import os
+import sqlite3
 import subprocess
 import sys
 import time
@@ -1061,7 +1062,7 @@ class MainWindow(QMainWindow):
     def _check_db(self):
         try:
             v = self.db.data_version()
-        except Exception:
+        except sqlite3.Error:
             return
         if v != self._db_version:
             self._db_version = v

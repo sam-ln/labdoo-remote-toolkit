@@ -156,6 +156,7 @@ def fs_type(path):
             if (path == mp or path.startswith(mp.rstrip(os.sep) + os.sep)) and (best is None or len(mp) > len(best[0])):
                 best = (mp, p.fstype)
     except Exception:
+        log.debug("file system of %s could not be read", path, exc_info=True)
         return None
     return (best[1] or "").lower() if best else None
 

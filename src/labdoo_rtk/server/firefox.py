@@ -10,6 +10,7 @@ Run as host:  python -m labdoo_rtk.server.firefox
 
 import base64
 import json
+import logging
 import os
 import shutil
 import sqlite3
@@ -22,6 +23,8 @@ from pathlib import Path
 from .. import __version__
 from ..common.model import compose_model
 from . import config, i18n, labdoo, photo, present
+
+log = logging.getLogger(__name__)
 
 HOST_NAME = "labdoo_rtk"
 EXTENSION_ID = "labdoo-remote-toolkit@sam-ln"
@@ -130,6 +133,7 @@ def safe_entry(dev):
     try:
         return entry(dev)
     except Exception:
+        log.warning("stored data of %s has an unexpected shape", dev.get("serial"), exc_info=True)
         return {
             "serial": dev["serial"],
             "model": "",

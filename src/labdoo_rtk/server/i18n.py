@@ -9,7 +9,10 @@ restart. "" follows the system language.
 """
 
 import locale
+import logging
 import os
+
+log = logging.getLogger(__name__)
 
 LANGUAGES = {"en": "English", "de": "Deutsch"}
 _lang = "en"
@@ -25,7 +28,7 @@ def system_language():
         names.append(QLocale.system().name())
         names += list(QLocale.system().uiLanguages())
     except Exception:
-        pass
+        log.debug("Qt locale could not be read", exc_info=True)
     names += [os.environ.get(k, "") for k in ("LANGUAGE", "LC_ALL", "LC_MESSAGES", "LANG")]
     try:
         names.append(locale.getlocale()[0] or "")

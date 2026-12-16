@@ -1,6 +1,7 @@
 """Serial number, model, CPU, RAM, manufacturing year."""
 
 import glob
+import logging
 import os
 import platform
 import re
@@ -9,6 +10,8 @@ import uuid
 
 from ...common.model import compose_model
 from ..util import IS_LINUX, clean_dmi, read_file, run
+
+log = logging.getLogger(__name__)
 
 DMI = "/sys/class/dmi/id"
 
@@ -113,7 +116,7 @@ def cpu_info():
             elif f and f.current:
                 max_ghz = round(f.current / 1000, 2)
         except Exception:
-            pass
+            log.debug("CPU frequency could not be read", exc_info=True)
     # Nominal speed from the model string ("@ 2.50GHz")
     nominal = None
     if model:
@@ -251,7 +254,7 @@ def network_identity():
                 if a.family == psutil.AF_LINK and a.address and a.address != "00:00:00:00:00:00":
                     macs[name] = a.address
     except Exception:
-        pass
+        log.debug("MAC addresses could not be read", exc_info=True)
     return {"hostname": socket.gethostname(), "macs": macs}
 
 

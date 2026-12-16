@@ -11,6 +11,7 @@ PATH runs with its output in the log.
 
 import asyncio
 import json
+import logging
 import os
 import re
 import shlex
@@ -21,6 +22,8 @@ import sys
 from ..common import fmt
 from ..common import jobs as J
 from . import control, shred
+
+log = logging.getLogger(__name__)
 
 LOG_FILE = "/tmp/labdoo-rtk-client.log"
 DEBUG_LOG_FILE = "/tmp/labdoo-rtk-client-debug.log"
@@ -166,6 +169,7 @@ def available_programs():
         try:
             cmd = find()
         except Exception:
+            log.debug("looking for %s failed", name, exc_info=True)
             cmd = None
         if cmd:
             out[name] = (text, cmd)

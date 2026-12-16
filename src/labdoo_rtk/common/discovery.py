@@ -45,7 +45,7 @@ def local_networks():
                     except ValueError:
                         pass
     except Exception:
-        pass
+        log.debug("local networks could not be read", exc_info=True)
     return nets
 
 
@@ -141,7 +141,7 @@ def server_interfaces():
                 if (st is None or st.isup) and not is_virtual(name):
                     found.append(item)
     except Exception:
-        pass
+        log.debug("network interfaces could not be read", exc_info=True)
     result = found or fallback
     if not result:
         addr = _default_route_address()

@@ -19,8 +19,12 @@ After writing, the written data is read back once (check), and the file
 systems are checked and resized (about 2 minutes).
 """
 
+import logging
+
 from ..common import fmt
 from .i18n import _
+
+log = logging.getLogger(__name__)
 
 MB = 1_000_000
 WIFI_BAND_RATE = {"2.4": 3 * MB, "5": 12 * MB, "6": 25 * MB}
@@ -162,13 +166,14 @@ def server_link(client_ip):
     try:
         wifi = is_wifi(iface)
     except Exception:
+        log.debug("Wi-Fi check of %s failed", iface, exc_info=True)
         wifi = None
     if wifi:
         info["kind"] = "wifi"
         try:
             info.update(wifi_details(iface) or {})
         except Exception:
-            pass
+            log.debug("Wi-Fi details of %s could not be read", iface, exc_info=True)
         if not info.get("bitrate_mbit") and stats and stats.speed:
             info["bitrate_mbit"] = float(stats.speed)  # the current Wi-Fi rate on Windows and Linux
     elif wifi is False:

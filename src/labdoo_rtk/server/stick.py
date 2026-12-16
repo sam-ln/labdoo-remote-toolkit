@@ -125,6 +125,7 @@ def _mount_points():
 
         parts = psutil.disk_partitions(all=False)
     except Exception:
+        log.debug("drive list could not be read", exc_info=True)
         parts = []
     sysdrive = (os.environ.get("SystemDrive", "C:") + "\\").upper()
     for p in parts:
@@ -305,7 +306,7 @@ def is_admin():
             import ctypes
 
             return bool(ctypes.windll.shell32.IsUserAnAdmin())
-        except Exception:
+        except (AttributeError, OSError):
             return False
     return os.geteuid() == 0
 

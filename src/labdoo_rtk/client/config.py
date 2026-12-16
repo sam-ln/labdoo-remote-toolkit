@@ -164,12 +164,14 @@ def load(path=None):
         try:
             slot = _slot_config()
         except Exception:
+            log.debug("config slot could not be read", exc_info=True)
             slot = None
         # 2. labdoo-client.ini on a FAT/exFAT partition of the stick (Ventoy)
         if slot is None:
             try:
                 fat = _fat_partition_config()
             except Exception:
+                log.debug("config on a FAT partition could not be read", exc_info=True)
                 fat = None
             if fat:
                 paths.insert(0, fat)

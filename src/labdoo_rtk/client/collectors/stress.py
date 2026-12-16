@@ -60,6 +60,7 @@ def _temps():
     try:
         data = psutil.sensors_temperatures()
     except Exception:
+        log.debug("temperatures could not be read", exc_info=True)
         return {}
     out = {}
     for chip, entries in data.items():
@@ -95,6 +96,7 @@ def _cur_freq_mhz():
         f = psutil.cpu_freq()
         return f.current if f else None
     except Exception:
+        log.debug("CPU frequency could not be read", exc_info=True)
         return None
 
 
