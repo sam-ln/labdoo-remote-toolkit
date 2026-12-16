@@ -41,7 +41,7 @@ Python 3.9+. Server data: `%APPDATA%\LabdooRTK\`, `~/Library/Application Support
 
 ## Code
 
-- Format with `ruff format` and keep `ruff check` clean; both are configured in `pyproject.toml` (line length 120, Python 3.9 syntax, rules `E4 E7 E9 F I`, `E402` allowed in tests). Do not widen the rules without fixing what they find; a `# noqa` names its code (`# noqa: E731`).
+- Format with `ruff format` and keep `ruff check` clean (CI runs both with ruff 0.17.7 in the test job); both are configured in `pyproject.toml` (line length 120, Python 3.9 syntax, rules `E4 E7 E9 F I`, `E402` allowed in tests). Do not widen the rules without fixing what they find; a `# noqa` names its code (`# noqa: E731`).
 - Imports run one way: `server` and `client` use `common`; `common` imports neither, and `server` never imports `client` (shared code such as `common/model.py` goes into `common`). In the server, `gui.py` uses the topic modules (`markers`, `devicelist`, `details`, `taskview`, `pickers`, `labdoodialogs`, `usbdialog`), which use `widgets`, never `gui`.
 - Before writing a helper, search for an existing one: sizes and durations `common/fmt.py`, versions `common/version.py`, partclone headers `common/clonezilla.py`, reading small files `client/util.read_file`.
 - Each module logs through `log = logging.getLogger(__name__)`, never the root logger. The server writes `server.log` next to its config; the client keeps a debug log in `/tmp/labdoo-rtk-client-debug.log`.
