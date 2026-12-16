@@ -301,11 +301,11 @@ def test_method_follows_the_stick(app, env, monkeypatch):
 def test_labels_say_what_is_downloaded(app, env, monkeypatch):
     calls, state = env
     d = opened(app, state)
-    assert d.src_release.text().startswith("Download from GitHub")
+    assert d.src_release.text().endswith("from GitHub")
     monkeypatch.setattr(flash, "cached_iso", lambda *a, **k: "/cache/labtix.iso")
     monkeypatch.setattr(flash, "ventoy_cached", lambda: "/cache/Ventoy2Disk.sh")
     d.refresh_all()
-    assert d.src_release.text().startswith("Use the downloaded") and d.m_ventoy.text().startswith("Install Ventoy")
+    assert d.src_release.text().endswith("(already downloaded)") and d.m_ventoy.text().startswith("Install Ventoy")
 
 
 def test_big_disk_notice(app, env):
@@ -689,7 +689,7 @@ def test_iso_kind(tmp_path):
 
 def test_other_isos_need_a_yes(app, env, monkeypatch):
     calls, state = env
-    for volume, words in (("antiXLIVE", "does not contain the Remote Toolkit"), ("Ubuntu", "not a Labtix ISO")):
+    for volume, words in (("antiXLIVE", "has no Remote Toolkit"), ("Ubuntu", "not a Labtix ISO")):
         iso = iso_image(state["tmp"] / f"{volume}.iso", volume)
         for accept in (False, True):
             calls.clear()

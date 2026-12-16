@@ -1954,11 +1954,11 @@ class MainWindow(QMainWindow):
             if stick.relaunch_as_admin(["--usb-dialog"]):
                 QApplication.instance().quit()
             else:
-                self.statusBar().showMessage(_("Preparing USB sticks needs administrator rights."), 30000)
+                self.statusBar().showMessage(_("Preparing USB drives needs administrator rights."), 30000)
             return
         if self.usb_dialog is None:
             self.usb_dialog = UsbDialog(self, self.cfg)
-            self.usb_dialog.background_done.connect(lambda text, failed: self._notify(_("USB stick"), text))
+            self.usb_dialog.background_done.connect(lambda text, failed: self._notify(_("USB drive"), text))
         self.usb_dialog.show()
         bring_to_front(self.usb_dialog)
 
@@ -1969,8 +1969,8 @@ class MainWindow(QMainWindow):
             return True
         box = QMessageBox(
             QMessageBox.Warning,
-            _("USB stick"),
-            _("A USB stick is being prepared. Quitting stops it."),
+            _("USB drive"),
+            _("A USB drive is being prepared. Do you want to cancel it?"),
             QMessageBox.NoButton,
             self,
         )

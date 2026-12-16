@@ -721,7 +721,7 @@ def _open_disk(disk, mode):
 
 
 def too_small(room, size):
-    return f"the image does not fit: {size / 1e9:.1f} GB, but only {max(room, 0) / 1e9:.1f} GB of space"
+    return f"the image does not fit: {size / 1e9:.1f} GB, only {max(room, 0) / 1e9:.1f} GB free"
 
 
 def write_image(iso, disk, progress=None, cancel=None, verify=True, prepare=True):

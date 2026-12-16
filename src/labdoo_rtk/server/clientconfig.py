@@ -9,9 +9,9 @@ def validate(ssid, psk, lan_only=False):
     if lan_only:
         return None
     if not ssid:
-        return "Wi-Fi name (SSID) is required."
+        return "Enter a Wi-Fi name or tick Use LAN only."
     if len(ssid.encode()) > 32:
-        return "The Wi-Fi name is longer than 32 bytes."
+        return "The Wi-Fi name is too long."
     if any(c in "\r\n" for c in ssid + (psk or "")):
         return "Line breaks are not allowed."
     return None
