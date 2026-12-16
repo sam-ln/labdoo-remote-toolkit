@@ -102,8 +102,11 @@ def import_devices(db, data, overwrite):
     markers are created by name. Returns (added, updated, skipped)."""
     by_name = {m["name"].casefold(): m["id"] for m in db.markers()}
     listed = data.get("markers") if isinstance(data.get("markers"), list) else []
-    colors = {m.get("name"): m.get("color") for m in listed
-              if isinstance(m, dict) and isinstance(m.get("color"), str) and re.fullmatch(r"#[0-9a-fA-F]{6}", m["color"])}
+    colors = {
+        m.get("name"): m.get("color")
+        for m in listed
+        if isinstance(m, dict) and isinstance(m.get("color"), str) and re.fullmatch(r"#[0-9a-fA-F]{6}", m["color"])
+    }
     added = updated = skipped = 0
     for d in data["devices"]:
         if not isinstance(d, dict) or not isinstance(d.get("serial"), str) or not d["serial"].strip():

@@ -7,11 +7,11 @@ import struct
 import subprocess
 import sys
 
+from sample_report import SAMPLE
+
 from labdoo_rtk import __version__
 from labdoo_rtk.server import firefox
 from labdoo_rtk.server.db import Database
-
-from sample_report import SAMPLE
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
@@ -171,7 +171,13 @@ def test_volts_is_the_higher_battery_voltage():
     from labdoo_rtk.server import present
 
     def report(design, now, highest=None):
-        return {"battery": {"batteries": [{"present": True, "voltage_design_v": design, "voltage_now_v": now, "voltage_max_v": highest}]}}
+        return {
+            "battery": {
+                "batteries": [
+                    {"present": True, "voltage_design_v": design, "voltage_now_v": now, "voltage_max_v": highest}
+                ]
+            }
+        }
 
     assert present.labdoo_volts(report(14.4, 12.1, 16.6)) == 16.6  # measured while charging
     assert present.labdoo_volts(report(14.4, 12.1, 13.0)) == 14.4  # design is higher
@@ -285,8 +291,14 @@ def test_photo_server_stops_when_idle():
     from labdoo_rtk.server import photo
 
     stopped = []
-    s = photo.PhotoServer(lambda *a: None, lambda: stopped.append(1), port=0, idle_seconds=0.2,
-                          addresses=["127.0.0.1"], check_seconds=0.05)
+    s = photo.PhotoServer(
+        lambda *a: None,
+        lambda: stopped.append(1),
+        port=0,
+        idle_seconds=0.2,
+        addresses=["127.0.0.1"],
+        check_seconds=0.05,
+    )
     s.start({})
     import time as _time
 

@@ -10,6 +10,7 @@ Run as host:  python -m labdoo_rtk.server.firefox
 
 import base64
 import json
+import logging
 import os
 import shutil
 import sqlite3
@@ -20,7 +21,10 @@ import time
 from pathlib import Path
 
 from .. import __version__
+from ..common.model import compose_model
 from . import config, i18n, labdoo, photo, present
+
+log = logging.getLogger(__name__)
 
 HOST_NAME = "labdoo_rtk"
 EXTENSION_ID = "labdoo-remote-toolkit@sam-ln"
@@ -28,8 +32,6 @@ HOST_EXE = "labdoo-rtk-firefox-host" + (".exe" if sys.platform == "win32" else "
 SETTINGS_NAME = "native-host.json"
 WIPED_NOTE = "Data has been securely wiped."
 
-# SMBIOS chassis types
-LAPTOP_CHASSIS = {8, 9, 10, 11, 14, 30, 31, 32}
 DESKTOP_CHASSIS = {3, 4, 5, 6, 7, 13, 15, 16, 24, 35, 36}
 
 
@@ -53,8 +55,6 @@ def device_type(report):
 def model_name(system):
     """Brand and model, as the Labdoo form asks for."""
     if system.get("vendor") and (system.get("product_name") or system.get("product_version")):
-        from ..client.collectors.system import compose_model
-
         name = compose_model(system.get("vendor"), system.get("product_name"), system.get("product_version"))
         if name:
             return name
@@ -70,7 +70,7 @@ def _num(x, digits=0):
     if x is None:
         return ""
     if digits == 0:
-        return str(int(round(x)))
+        return str(round(x))
     return f"{round(x, digits):g}"
 
 
@@ -133,7 +133,16 @@ def safe_entry(dev):
     try:
         return entry(dev)
     except Exception:
-        return {"serial": dev["serial"], "model": "", "added": "", "first_seen": 0, "tests": "", "wiped": None, "fields": {"serial": dev["serial"]}}
+        log.warning("stored data of %s has an unexpected shape", dev.get("serial"), exc_info=True)
+        return {
+            "serial": dev["serial"],
+            "model": "",
+            "added": "",
+            "first_seen": 0,
+            "tests": "",
+            "wiped": None,
+            "fields": {"serial": dev["serial"]},
+        }
 
 
 # ------------------------------------------------------------ database
@@ -347,8 +356,17 @@ class Host:
         text = base64.b64encode(data).decode("ascii")
         parts = [text[i : i + PHOTO_PART_CHARS] for i in range(0, len(text), PHOTO_PART_CHARS)]
         for i, part in enumerate(parts):
-            self.send({"event": "photo", "id": self.photo_count, "part": i, "parts": len(parts), "data": part,
-                       "mime": mime, "target": target})
+            self.send(
+                {
+                    "event": "photo",
+                    "id": self.photo_count,
+                    "part": i,
+                    "parts": len(parts),
+                    "data": part,
+                    "mime": mime,
+                    "target": target,
+                }
+            )
 
     def _photo_idle(self):
         self.photos = None

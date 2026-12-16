@@ -9,12 +9,11 @@ import threading
 import time
 
 import pytest
+from test_discovery import start_client
 
 from labdoo_rtk.common import tls
 from labdoo_rtk.server import clientconfig
 from labdoo_rtk.server.tls import ServerCert
-
-from test_discovery import start_client
 
 
 def free_port():
@@ -27,7 +26,7 @@ def test_normalize():
     fp = "ab" * 32
     assert tls.normalize("") == ""
     assert tls.normalize(fp.upper()) == fp
-    assert tls.normalize("sha256:" + ":".join(fp[i:i + 2] for i in range(0, 64, 2))) == fp
+    assert tls.normalize("sha256:" + ":".join(fp[i : i + 2] for i in range(0, 64, 2))) == fp
     for bad in ("abc", "zz" * 32, fp + "00"):
         with pytest.raises(ValueError):
             tls.normalize(bad)
@@ -61,7 +60,8 @@ def test_stick_config_carries_the_fingerprint(tmp_path):
 @pytest.fixture
 def laptop(tmp_path, monkeypatch):
     """make(port, token, fingerprint) -> client running in a thread."""
-    from labdoo_rtk.client import config, main as cmain
+    from labdoo_rtk.client import config
+    from labdoo_rtk.client import main as cmain
 
     monkeypatch.setattr(cmain, "wait_for_network", lambda t: None)
     monkeypatch.setattr(cmain, "IS_LINUX", False)
@@ -70,7 +70,14 @@ def laptop(tmp_path, monkeypatch):
 
     def make(port, token, fingerprint, serial="TLS1"):
         cfg = config.load(str(tmp_path / "none.ini"))
-        cfg.host, cfg.port, cfg.token, cfg.discovery, cfg.wifi_ssid, cfg.retry_interval = "127.0.0.1", port, token, False, None, 0.3
+        cfg.host, cfg.port, cfg.token, cfg.discovery, cfg.wifi_ssid, cfg.retry_interval = (
+            "127.0.0.1",
+            port,
+            token,
+            False,
+            None,
+            0.3,
+        )
         cfg.fingerprint = fingerprint
         c = cmain.Client(cfg)
         c.serial = serial
@@ -91,8 +98,9 @@ def server(tmp_path, token="tok", authenticate=True):
     from labdoo_rtk.server.db import Database
 
     port = free_port()
-    cfg = type("C", (), {"bind": "127.0.0.1", "port": port, "token": token, "advertise": False,
-                         "authenticate": authenticate})
+    cfg = type(
+        "C", (), {"bind": "127.0.0.1", "port": port, "token": token, "advertise": False, "authenticate": authenticate}
+    )
     be = Backend(cfg, Database(str(tmp_path / f"d{port}.sqlite3")), lambda *a: None)
     be.start()
     return be, port

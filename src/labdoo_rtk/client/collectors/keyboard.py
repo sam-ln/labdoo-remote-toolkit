@@ -15,12 +15,6 @@ Anything else returns "unknown".
 
 import re
 
-LAYOUTS = {
-    "QWERTZ": "QWERTZ",
-    "QWERTY": "QWERTY",
-    "AZERTY": "AZERTY",
-}
-
 # HP localisation option codes
 HP_CODES = {
     "ABD": ("QWERTZ", "Germany"),

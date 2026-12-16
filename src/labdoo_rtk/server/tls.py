@@ -42,7 +42,7 @@ class ServerCert:
                     try:
                         os.replace(p, p + ".broken")
                     except OSError:
-                        pass
+                        log.warning("could not set %s aside", p, exc_info=True)
         create(certfile, keyfile)
         log.info("created a new server certificate in %s", directory)
         return cls(certfile, keyfile)
@@ -77,7 +77,9 @@ def create(certfile, keyfile):
         .sign(key, hashes.SHA256())
     )
     os.makedirs(os.path.dirname(os.path.abspath(certfile)), exist_ok=True)
-    key_pem = key.private_bytes(serialization.Encoding.PEM, serialization.PrivateFormat.PKCS8, serialization.NoEncryption())
+    key_pem = key.private_bytes(
+        serialization.Encoding.PEM, serialization.PrivateFormat.PKCS8, serialization.NoEncryption()
+    )
     fd = os.open(keyfile + ".tmp", os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
     with os.fdopen(fd, "wb") as f:
         f.write(key_pem)

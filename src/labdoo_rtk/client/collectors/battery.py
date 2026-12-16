@@ -111,10 +111,7 @@ def read_battery(path, assumed_load_watts=10.0):
             info["runtime_basis"] = f"measured draw {power_w:.1f} W on battery"
         else:
             hours = energy_full_wh / assumed_load_watts
-            info["runtime_basis"] = (
-                f"assumed {assumed_load_watts:g} W average draw "
-                "(unplug AC for a measured value)"
-            )
+            info["runtime_basis"] = f"assumed {assumed_load_watts:g} W average draw (unplug AC for a measured value)"
         info["runtime_estimate_h"] = round(hours, 1)
     else:
         info["runtime_estimate_h"] = None

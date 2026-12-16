@@ -18,8 +18,8 @@ import time
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "..", "src"))
 
-from labdoo_rtk.common import configslot  # noqa: E402
-from labdoo_rtk.server import clientconfig, flash, stick  # noqa: E402
+from labdoo_rtk.common import configslot
+from labdoo_rtk.server import clientconfig, flash, stick
 
 
 def sh(*cmd):

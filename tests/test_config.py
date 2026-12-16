@@ -24,7 +24,7 @@ def test_server_replaces_placeholder_token(tmp_path):
 
 
 def test_generated_client_config_roundtrip(tmp_path):
-    psk = "p%ss w0rd;#\"x"
+    psk = 'p%ss w0rd;#"x'
     text = clientconfig.render("10.0.0.2", 47810, "tok123", "Labdoo WLAN", psk, 60)
     p = tmp_path / "labdoo-client.ini"
     p.write_text(text)

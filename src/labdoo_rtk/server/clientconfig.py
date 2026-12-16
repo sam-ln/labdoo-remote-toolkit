@@ -32,7 +32,7 @@ def render(host, port, token, ssid, psk, stress_seconds=60, fingerprint=""):
         "discovery_timeout": "6",
         "retry_interval": "5",
     }
-    cp["wifi"] = {"ssid": ssid, "psk": psk or "", "interface": ""}
+    cp["wifi"] = {"ssid": ssid, "psk": psk or ""}
     cp["checks"] = {
         "stress_seconds": str(stress_seconds),
         "bluetooth_scan_seconds": "8",

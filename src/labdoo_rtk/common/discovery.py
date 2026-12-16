@@ -45,7 +45,7 @@ def local_networks():
                     except ValueError:
                         pass
     except Exception:
-        pass
+        log.debug("local networks could not be read", exc_info=True)
     return nets
 
 
@@ -72,10 +72,37 @@ def rank(addresses, networks=None):
 # Adapters a laptop in the same Wi-Fi cannot reach the server through:
 # virtual machines and containers, VPN tunnels, Bluetooth networking.
 VIRTUAL_PATTERNS = (
-    "vethernet", "hyper-v", "wsl", "virtualbox", "vbox", "vmware", "vmnet", "docker", "podman",
-    "virbr", "lxc", "lxd", "veth", "br-", "cni", "flannel", "kube", "tailscale", "zerotier",
-    "wireguard", "openvpn", "nordlynx", "hamachi", "radmin", "vpn", "tap-", "bluetooth",
-    "loopback", "npcap", "teredo", "isatap",
+    "vethernet",
+    "hyper-v",
+    "wsl",
+    "virtualbox",
+    "vbox",
+    "vmware",
+    "vmnet",
+    "docker",
+    "podman",
+    "virbr",
+    "lxc",
+    "lxd",
+    "veth",
+    "br-",
+    "cni",
+    "flannel",
+    "kube",
+    "tailscale",
+    "zerotier",
+    "wireguard",
+    "openvpn",
+    "nordlynx",
+    "hamachi",
+    "radmin",
+    "vpn",
+    "tap-",
+    "bluetooth",
+    "loopback",
+    "npcap",
+    "teredo",
+    "isatap",
 )
 VIRTUAL_PREFIXES = ("tun", "tap", "wg", "zt", "ppp", "utun", "lo")
 
@@ -114,7 +141,7 @@ def server_interfaces():
                 if (st is None or st.isup) and not is_virtual(name):
                     found.append(item)
     except Exception:
-        pass
+        log.debug("network interfaces could not be read", exc_info=True)
     result = found or fallback
     if not result:
         addr = _default_route_address()
@@ -219,17 +246,17 @@ def _listen_beacon(timeout, found):
         s.bind(("", BEACON_PORT))
     except OSError as exc:
         log.debug("cannot bind beacon port: %s", exc)
-        return None
+        return
     try:
         while True:
             remaining = deadline - time.monotonic()
             if remaining <= 0:
-                return None
+                return
             s.settimeout(remaining)
             try:
                 data, (ip, _) = s.recvfrom(1024)
             except socket.timeout:
-                return None
+                return
             try:
                 msg = json.loads(data.decode())
                 if msg.get("magic") == BEACON_MAGIC:
@@ -245,7 +272,7 @@ def _browse_mdns(timeout, found):
     try:
         from zeroconf import ServiceBrowser, Zeroconf
     except ImportError:
-        return None
+        return
     event = threading.Event()
 
     class Listener:
@@ -268,7 +295,7 @@ def _browse_mdns(timeout, found):
         event.wait(timeout)
     except Exception as exc:
         log.debug("mDNS browse failed: %s", exc)
-        return None
+        return
     finally:
         if zc is not None:
             try:
@@ -310,7 +337,7 @@ def discover_all(timeout=6.0):
     if not items:
         return []
     ports = {}
-    for (a, port) in items:
+    for a, port in items:
         ports.setdefault(a, port)
     ordered = [(a, ports[a]) for a in rank(list(ports))]
     text = ", ".join(f"{a}:{p}" for a, p in ordered)

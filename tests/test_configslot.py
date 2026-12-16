@@ -34,7 +34,8 @@ def test_find_and_write_slot_in_iso(tmp_path):
     iso = tmp_path / "test.iso"
     subprocess.run(
         ["xorriso", "-as", "mkisofs", "-R", "-J", "-o", str(iso), str(tree)],
-        check=True, capture_output=True,
+        check=True,
+        capture_output=True,
     )
     t = stick.probe_iso(str(iso))
     assert t is not None and t.current == ""
@@ -43,7 +44,7 @@ def test_find_and_write_slot_in_iso(tmp_path):
     after = iso.read_bytes()
     assert len(before) == len(after)
     # only the slot changed
-    changed = [i for i in range(0, len(before), 2048) if before[i:i + 2048] != after[i:i + 2048]]
+    changed = [i for i in range(0, len(before), 2048) if before[i : i + 2048] != after[i : i + 2048]]
     assert changed and min(changed) >= t.offset and max(changed) < t.offset + configslot.SLOT_SIZE
     assert stick.probe_iso(str(iso)).current == INI
     assert "configured (Wi-Fi: Net 1)" in stick.probe_iso(str(iso)).describe()

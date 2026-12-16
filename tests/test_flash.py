@@ -19,7 +19,9 @@ def test_release_tags():
 
 
 ISO = {"name": "Labtix_3.01_labdoo-rtk-0.5.0.iso", "browser_download_url": "u", "size": 1}
-REL = {"assets": [{"name": "labdoo-rtk-server-0.5.0-windows-x64.exe"}, {"name": "Labtix_3.01_labdoo-rtk-0.4.0.iso"}, ISO]}
+REL = {
+    "assets": [{"name": "labdoo-rtk-server-0.5.0-windows-x64.exe"}, {"name": "Labtix_3.01_labdoo-rtk-0.4.0.iso"}, ISO]
+}
 
 
 def test_find_release_iso():
@@ -80,7 +82,13 @@ def test_write_image_to_file(tmp_path):
 
 
 def test_ventoy_asset_and_checksums(monkeypatch):
-    rel = {"assets": [{"name": "ventoy-1.1.05-livecd.iso"}, {"name": "ventoy-1.1.05-windows.zip"}, {"name": "ventoy-1.1.05-linux.tar.gz"}]}
+    rel = {
+        "assets": [
+            {"name": "ventoy-1.1.05-livecd.iso"},
+            {"name": "ventoy-1.1.05-windows.zip"},
+            {"name": "ventoy-1.1.05-linux.tar.gz"},
+        ]
+    }
     monkeypatch.setattr(flash, "IS_WINDOWS", True)
     assert flash.ventoy_asset(rel)["name"] == "ventoy-1.1.05-windows.zip"
     monkeypatch.setattr(flash, "IS_WINDOWS", False)
@@ -139,9 +147,14 @@ def test_ventoy_add_only_keeps_stick(tmp_path, monkeypatch):
 def test_mac_usb_disks():
     listing = {
         "AllDisksAndPartitions": [
-            {"DeviceIdentifier": "disk4", "Size": 16008609792,
-             "Partitions": [{"DeviceIdentifier": "disk4s1", "VolumeName": "Ventoy"},
-                            {"DeviceIdentifier": "disk4s2", "VolumeName": "VTOYEFI"}]},
+            {
+                "DeviceIdentifier": "disk4",
+                "Size": 16008609792,
+                "Partitions": [
+                    {"DeviceIdentifier": "disk4s1", "VolumeName": "Ventoy"},
+                    {"DeviceIdentifier": "disk4s2", "VolumeName": "VTOYEFI"},
+                ],
+            },
             {"DeviceIdentifier": "disk5", "Size": 4e9, "Partitions": []},  # SD card reader
             {"DeviceIdentifier": "disk6", "Size": 5e11, "Partitions": []},  # system on USB
         ]
@@ -191,20 +204,33 @@ def test_ventoy_keep_both(tmp_path, monkeypatch):
     assert (root / "Labtix_3.01_labdoo-rtk-0.11.0.iso").read_bytes() == b"old"
     assert len(flash.labtix_isos(str(root))) == 3
     conf = json.loads((root / "ventoy" / "ventoy.json").read_text())
-    assert conf["control"] == [{"VTOY_DEFAULT_IMAGE": "/Labtix_3.01_labdoo-rtk-0.11.0-2.iso"},
-                               {"VTOY_MENU_TIMEOUT": "5"}, {"VTOY_SECONDARY_TIMEOUT": "5"}]
+    assert conf["control"] == [
+        {"VTOY_DEFAULT_IMAGE": "/Labtix_3.01_labdoo-rtk-0.11.0-2.iso"},
+        {"VTOY_MENU_TIMEOUT": "5"},
+        {"VTOY_SECONDARY_TIMEOUT": "5"},
+    ]
 
 
 def test_ventoy_autoboot_keeps_other_settings(tmp_path):
     (tmp_path / "ventoy").mkdir()
     path = tmp_path / "ventoy" / "ventoy.json"
-    path.write_text(json.dumps({"theme": {"file": "/t.txt"},
-                                "control": [{"VTOY_MENU_TIMEOUT": "30"}, {"VTOY_DEFAULT_SEARCH_ROOT": "/iso"}]}))
+    path.write_text(
+        json.dumps(
+            {
+                "theme": {"file": "/t.txt"},
+                "control": [{"VTOY_MENU_TIMEOUT": "30"}, {"VTOY_DEFAULT_SEARCH_ROOT": "/iso"}],
+            }
+        )
+    )
     assert flash.ventoy_autoboot(str(tmp_path), "a.iso")
     conf = json.loads(path.read_text())
     assert conf["theme"] == {"file": "/t.txt"}
-    assert conf["control"] == [{"VTOY_DEFAULT_SEARCH_ROOT": "/iso"}, {"VTOY_DEFAULT_IMAGE": "/a.iso"},
-                               {"VTOY_MENU_TIMEOUT": "5"}, {"VTOY_SECONDARY_TIMEOUT": "5"}]
+    assert conf["control"] == [
+        {"VTOY_DEFAULT_SEARCH_ROOT": "/iso"},
+        {"VTOY_DEFAULT_IMAGE": "/a.iso"},
+        {"VTOY_MENU_TIMEOUT": "5"},
+        {"VTOY_SECONDARY_TIMEOUT": "5"},
+    ]
     path.write_text("{ broken")
     assert not flash.ventoy_autoboot(str(tmp_path), "a.iso")
     assert path.read_text() == "{ broken"
@@ -272,8 +298,12 @@ def test_release_iso_is_downloaded_once(tmp_path, monkeypatch):
     old = tmp_path / "cfg" / "images" / "Labtix_3.01_labdoo-rtk-0.4.0.iso"
     old.parent.mkdir(parents=True)
     old.write_bytes(b"old")
-    asset = {"name": "Labtix_3.01_labdoo-rtk-0.5.0.iso", "browser_download_url": url, "size": len(data),
-             "digest": "sha256:" + hashlib.sha256(data).hexdigest()}
+    asset = {
+        "name": "Labtix_3.01_labdoo-rtk-0.5.0.iso",
+        "browser_download_url": url,
+        "size": len(data),
+        "digest": "sha256:" + hashlib.sha256(data).hexdigest(),
+    }
     asked = []
     monkeypatch.setattr(flash, "find_release_iso", lambda version: asked.append(version) or ("v0.5.0", asset))
     try:

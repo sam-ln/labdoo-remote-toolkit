@@ -59,5 +59,14 @@ def valid(job):
     def obj(key):
         return job.get(key) if isinstance(job.get(key), dict) else None
 
-    return {"id": jid, "kind": kind, "state": state, "origin": origin, "error": text("error"), "detail": text("detail"),
-            "params": obj("params"), "checkpoint": obj("checkpoint"), "resume_of": text("resume_of")}
+    return {
+        "id": jid,
+        "kind": kind,
+        "state": state,
+        "origin": origin,
+        "error": text("error"),
+        "detail": text("detail"),
+        "params": obj("params"),
+        "checkpoint": obj("checkpoint"),
+        "resume_of": text("resume_of"),
+    }

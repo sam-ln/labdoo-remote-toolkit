@@ -30,7 +30,11 @@ def test_bluetooth_hardware_without_adapter(monkeypatch, tmp_path):
     def fake_run(cmd, timeout=30, **kw):
         calls.append(cmd)
         if cmd == ["dmesg"]:
-            return 0, "[ 5.1] ath3k 1-1.4:1.0: Direct firmware load for ar3k/AthrBT_0x31010000.dfu failed with error -2\n", ""
+            return (
+                0,
+                "[ 5.1] ath3k 1-1.4:1.0: Direct firmware load for ar3k/AthrBT_0x31010000.dfu failed with error -2\n",
+                "",
+            )
         return 0, "", ""
 
     monkeypatch.setattr(radio, "IS_LINUX", True)
@@ -56,6 +60,13 @@ def test_bluetooth_hardware_without_adapter(monkeypatch, tmp_path):
 
 
 def test_no_bluetooth_hardware_does_not_count():
-    bt = {"adapter_present": False, "adapters": [], "working": False, "usb_devices": [], "kernel_errors": [],
-          "hard_blocked": False, "detail": "no bluetooth adapter"}
+    bt = {
+        "adapter_present": False,
+        "adapters": [],
+        "working": False,
+        "usb_devices": [],
+        "kernel_errors": [],
+        "hard_blocked": False,
+        "detail": "no bluetooth adapter",
+    }
     assert present._bluetooth_test({"report": {"bluetooth": bt}}, False)["state"] == present.NA

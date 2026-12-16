@@ -6,6 +6,7 @@ methods from its own thread; events go back through the notify callback
 """
 
 import asyncio
+import errno
 import hmac
 import logging
 import threading
@@ -22,7 +23,21 @@ from .tasks import TaskQueue
 log = logging.getLogger(__name__)
 
 
+# "address already in use" on Linux/macOS and from Winsock
+ADDRESS_IN_USE = {errno.EADDRINUSE, 10048}
+
+
+class PortInUse(RuntimeError):
+    """Another program, usually a server already running, holds the port."""
+
+    def __init__(self, port):
+        super().__init__(f"port {port} is in use")
+        self.port = port
+
+
 class Backend:
+    BIND_ATTEMPTS = 10  # one second apart
+
     def __init__(self, cfg, db, notify):
         self.cfg = cfg
         self.db = db
@@ -35,7 +50,7 @@ class Backend:
         self.progress = {}  # serial -> shred progress 0..1, None if unknown
         self.eta = {}  # serial -> estimated seconds left of the shred or installation, None if unknown
         self.install = {}  # serial -> details of the running installation (item, fragments, rate)
-        self.tasks = TaskQueue(db, self, notify)
+        self.tasks = TaskQueue(db, self, notify, recover=False)
         if getattr(cfg, "cert", None) is None:
             from .tls import ServerCert
 
@@ -52,6 +67,8 @@ class Backend:
         self.thread = threading.Thread(target=self._run, name="backend", daemon=True)
         self.thread.start()
         self.ready.wait(10)
+        if isinstance(self.error, PortInUse):
+            raise self.error
         if self.error:
             raise RuntimeError(self.error)
         self.set_advertise(self.cfg.advertise)
@@ -79,8 +96,10 @@ class Backend:
         try:
             self.loop.run_until_complete(self._serve())
         except Exception as exc:
-            self.error = f"cannot listen on {self.cfg.bind}:{self.cfg.port}: {exc}"
-            log.error(self.error)
+            log.error("cannot listen on %s:%d: %s", self.cfg.bind, self.cfg.port, exc)
+            self.error = (
+                exc if isinstance(exc, PortInUse) else f"cannot listen on {self.cfg.bind}:{self.cfg.port}: {exc}"
+            )
             self.ready.set()
             return
         self.ready.set()
@@ -108,10 +127,16 @@ class Backend:
                     ssl=self.cert.context,
                 )
                 break
-            except OSError:
-                if attempt == 9:
+            except OSError as exc:
+                if attempt == self.BIND_ATTEMPTS - 1:
+                    if exc.errno in ADDRESS_IN_USE:
+                        raise PortInUse(self.cfg.port) from exc
                     raise
                 await asyncio.sleep(1)
+        # The port is ours, so no other server uses this database: tasks that
+        # ran when the server closed are lost now. No await before this, so no
+        # laptop reaches the task list first.
+        self.tasks.recover()
         log.info("listening on %s:%d (TLS, certificate %s)", self.cfg.bind, self.cfg.port, self.cert.fingerprint[:16])
 
     # ------------------------------------------------------------ public API (any thread)
@@ -262,7 +287,11 @@ class Backend:
         t = msg["type"]
         if t == "stage":
             stage = msg.get("stage")
-            if self.stages.get(serial) in ("shredding", "installing") and stage in ("collecting", "stress_test", "done"):
+            if self.stages.get(serial) in ("shredding", "installing") and stage in (
+                "collecting",
+                "stress_test",
+                "done",
+            ):
                 # the checks still running next to a wipe or installation: that
                 # stays the stage, the check results show up in the tests anyway
                 log.debug("%s: %s during the wipe", serial, stage)
@@ -308,10 +337,22 @@ class Backend:
             self.notify("command_output", serial, {"id": msg.get("id"), "text": msg.get("text", "")})
         elif t == "cmd_done":
             self.db.finish_command(msg.get("id"), msg.get("rc"), msg.get("error"))
-            self.tasks.event("cmd_done", serial, {"id": msg.get("id"), "rc": msg.get("rc"), "error": msg.get("error"),
-                                                  "busy": bool(msg.get("busy"))})
-            self.notify("command_done", serial, {"id": msg.get("id"), "rc": msg.get("rc"), "error": msg.get("error"),
-                                                 "result": msg.get("result"), "busy": bool(msg.get("busy"))})
+            self.tasks.event(
+                "cmd_done",
+                serial,
+                {"id": msg.get("id"), "rc": msg.get("rc"), "error": msg.get("error"), "busy": bool(msg.get("busy"))},
+            )
+            self.notify(
+                "command_done",
+                serial,
+                {
+                    "id": msg.get("id"),
+                    "rc": msg.get("rc"),
+                    "error": msg.get("error"),
+                    "result": msg.get("result"),
+                    "busy": bool(msg.get("busy")),
+                },
+            )
         elif t == "checkpoint":
             # a wipe's or installation's last state: the task resumes from it
             state = msg.get("state")
