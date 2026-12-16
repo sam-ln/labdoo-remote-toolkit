@@ -11,6 +11,7 @@ import os
 import sys
 from dataclasses import dataclass
 
+from ..common import tls
 from ..common.protocol import DEFAULT_PORT
 
 log = logging.getLogger(__name__)
@@ -22,6 +23,7 @@ DEFAULTS = {
         "host": "192.168.1.10",
         "port": str(DEFAULT_PORT),
         "token": "",
+        "fingerprint": "",
         "discovery": "yes",
         "discovery_timeout": "6",
         "retry_interval": "5",
@@ -150,6 +152,9 @@ class ClientConfig:
     critical_temp_c: float
     shred_exclude_usb: bool
     source: str
+    # SHA-256 of the server certificate: only that server is accepted.
+    # "" = any server (still encrypted). None = not readable: no connection.
+    fingerprint: object = ""
 
 
 def load(path=None):
@@ -200,7 +205,16 @@ def load(path=None):
                 kind
             ](default)
 
+    try:
+        fingerprint = tls.normalize(get("server", "fingerprint"))
+    except ValueError:
+        log.error(
+            "server.fingerprint %r is not a SHA-256 fingerprint: not connecting to any server",
+            get("server", "fingerprint"),
+        )
+        fingerprint = None
     return ClientConfig(
+        fingerprint=fingerprint,
         host=get("server", "host"),
         port=get("server", "port", "int"),
         token=get("server", "token"),

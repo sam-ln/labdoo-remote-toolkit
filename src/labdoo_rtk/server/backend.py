@@ -51,6 +51,11 @@ class Backend:
         self.eta = {}  # serial -> estimated seconds left of the shred or installation, None if unknown
         self.install = {}  # serial -> details of the running installation (item, fragments, rate)
         self.tasks = TaskQueue(db, self, notify, recover=False)
+        if getattr(cfg, "cert", None) is None:
+            from .tls import ServerCert
+
+            cfg.cert = ServerCert.ephemeral()  # tests and tools; the server makes a lasting one
+        self.cert = cfg.cert
         self.advertiser = None
         self.ready = threading.Event()
         self.error = None
@@ -66,9 +71,18 @@ class Backend:
             raise self.error
         if self.error:
             raise RuntimeError(self.error)
-        if self.cfg.advertise:
+        self.set_advertise(self.cfg.advertise)
+
+    def set_advertise(self, on):
+        """Announce the server on the network (mDNS and UDP broadcast) or
+        stop announcing it; the laptops then use the address on the stick."""
+        self.cfg.advertise = bool(on)
+        if on and self.advertiser is None:
             self.advertiser = Advertiser(self.cfg.port)
             self.advertiser.start()
+        elif not on and self.advertiser is not None:
+            self.advertiser.stop()
+            self.advertiser = None
 
     def stop(self):
         if self.advertiser:
@@ -110,6 +124,7 @@ class Backend:
                     ping_interval=10,
                     ping_timeout=30,
                     max_size=2**24,
+                    ssl=self.cert.context,
                 )
                 break
             except OSError as exc:
@@ -122,7 +137,7 @@ class Backend:
         # ran when the server closed are lost now. No await before this, so no
         # laptop reaches the task list first.
         self.tasks.recover()
-        log.info("listening on %s:%d", self.cfg.bind, self.cfg.port)
+        log.info("listening on %s:%d (TLS, certificate %s)", self.cfg.bind, self.cfg.port, self.cert.fingerprint[:16])
 
     # ------------------------------------------------------------ public API (any thread)
 
@@ -202,7 +217,9 @@ class Backend:
             if hello.get("type") != "hello" or not hello.get("serial"):
                 await ws.send(protocol.encode("reject", reason="expected hello"))
                 return
-            if not hmac.compare_digest(str(hello.get("token", "")), str(self.cfg.token)):
+            if getattr(self.cfg, "authenticate", True) and not hmac.compare_digest(
+                str(hello.get("token", "")), str(self.cfg.token)
+            ):
                 log.warning("rejected %s: wrong token", peer)
                 await ws.send(protocol.encode("reject", reason="wrong token"))
                 return

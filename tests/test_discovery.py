@@ -139,3 +139,34 @@ def test_rejected_by_discovered_server_falls_back_to_configured(tmp_path, monkey
     other.stop()
     ours.stop()
     assert ok
+
+
+def test_advertising_switched_while_running(tmp_path, monkeypatch):
+    from labdoo_rtk.server.backend import Backend
+    from labdoo_rtk.server.db import Database
+
+    started = []
+
+    class FakeAdvertiser:
+        def __init__(self, port):
+            self.on = False
+
+        def start(self):
+            self.on = True
+            started.append(self)
+
+        def stop(self):
+            self.on = False
+
+    monkeypatch.setattr("labdoo_rtk.server.backend.Advertiser", FakeAdvertiser)
+    cfg = type("C", (), {"bind": "127.0.0.1", "port": 0, "token": "t", "advertise": True})
+    be = Backend(cfg, Database(str(tmp_path / "d.sqlite3")), lambda *a: None)
+    be.start()
+    try:
+        assert len(started) == 1 and started[0].on
+        be.set_advertise(False)
+        assert be.advertiser is None and not started[0].on and cfg.advertise is False
+        be.set_advertise(True)
+        assert len(started) == 2 and started[1].on
+    finally:
+        be.stop()

@@ -1160,14 +1160,17 @@ class Jobs:
 
 
 class ContentServer:
-    """Gives the content files to the laptops: GET with Range, only with
-    the server token in the X-Labdoo-Token header."""
+    """Gives the content files to the laptops: HTTPS with the server's
+    certificate, GET with Range, with the server token in the
+    X-Labdoo-Token header unless authenticate() is off."""
 
-    def __init__(self, root_getter, token, bind, port):
+    def __init__(self, root_getter, token, bind, port, ssl_context, authenticate=lambda: True):
         self.root_getter = root_getter
         self.token = token
         self.bind = bind
         self.port = port
+        self.ssl_context = ssl_context
+        self.authenticate = authenticate
         self.httpd = None
         self.error = None
 
@@ -1176,6 +1179,7 @@ class ContentServer:
 
         class Handler(http.server.BaseHTTPRequestHandler):
             protocol_version = "HTTP/1.1"
+            timeout = 120  # a stalled laptop (or TLS handshake) frees its thread
 
             def log_message(self, fmt, *args):
                 log.debug("content %s - %s", self.address_string(), fmt % args)
@@ -1194,7 +1198,9 @@ class ContentServer:
             def _serve(self, head):
                 import hmac
 
-                if not hmac.compare_digest(self.headers.get(TOKEN_HEADER, ""), str(server.token)):
+                if server.authenticate() and not hmac.compare_digest(
+                    self.headers.get(TOKEN_HEADER, ""), str(server.token)
+                ):
                     return self._fail(403)
                 path = server.resolve(urllib.parse.unquote(urllib.parse.urlsplit(self.path).path))
                 if path is None:
@@ -1236,6 +1242,14 @@ class ContentServer:
             daemon_threads = True
             allow_reuse_address = True
 
+            def get_request(self):
+                # the TLS handshake runs in the request's thread, not here
+                sock, addr = super().get_request()
+                return server.ssl_context.wrap_socket(sock, server_side=True, do_handshake_on_connect=False), addr
+
+            def handle_error(self, request, client_address):
+                log.debug("content request from %s failed", client_address[0], exc_info=True)
+
         try:
             self.httpd = Server((self.bind, self.port), Handler)
         except OSError as exc:
@@ -1243,7 +1257,7 @@ class ContentServer:
             log.warning(self.error)
             return False
         threading.Thread(target=self.httpd.serve_forever, name="content-server", daemon=True).start()
-        log.info("content web server on %s:%d", self.bind, self.port)
+        log.info("content web server on %s:%d (HTTPS)", self.bind, self.port)
         return True
 
     def resolve(self, urlpath):

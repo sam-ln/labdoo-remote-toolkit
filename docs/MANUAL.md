@@ -45,6 +45,8 @@ Writing to a stick needs administrator rights. On Windows the dialog offers **Re
 
 Enter the **Wi-Fi name** and **password** of the network the laptops should use (leave the password empty for an open network). Select the stick under "Sticks found" and click **Write configuration**. The message at the bottom confirms it; eject the stick and it is ready.
 
+**Only allow connections to this server (recommended in shared networks)** is on by default. The stick then holds the fingerprint of this server's certificate, and the laptops check it before they send anything. Another computer in the network that pretends to be a server gets nothing from them. Turn it off only if the same sticks should also work with other servers. The connection is always encrypted.
+
 You can write a new configuration at any time, for example for another Wi-Fi, without flashing again. Sticks made with other tools (Rufus in DD mode, Etcher, an existing Ventoy stick with the Labtix ISO on it) also show up in this list.
 
 ### Advanced
@@ -53,7 +55,7 @@ You can write a new configuration at any time, for example for another Wi-Fi, wi
 
 - **Server address / port:** where the laptops look for the server if they cannot find it on their own. The address of this computer is filled in.
 - **Stress test:** how long the laptops run the CPU load test (0 turns it off).
-- **Token:** the server's access key. Laptops with a different token are turned away, so several groups can work in the same network.
+- **Token:** the server's access key. Laptops with a different token are turned away, so several groups can work in the same network (see **Settings → Authenticate connecting devices**).
 - **Configure an ISO file…:** writes the configuration into an ISO file, for example before you copy it to a stick yourself.
 - **Save as labdoo-client.ini…:** saves the configuration as a file (for installing the client on an existing antiX system, see [Advanced](ADVANCED.md)).
 
@@ -346,8 +348,10 @@ At the first start the server asks whether to load information from labdoo.org; 
 ## Settings, data and versions
 
 - **Settings → Language:** system language, English or Deutsch. Takes effect after restarting the server.
-- **File → Open data folder:** settings, the list of laptops, downloaded USB images and Ventoy are kept there (`%APPDATA%\LabdooRTK\` on Windows, `~/Library/Application Support/LabdooRTK/` on macOS, `~/.config/labdoo-rtk/` on Linux). Copy the folder to keep the list when moving to another computer. The educational content has its own folder, `Labdoo content` in your home folder unless changed in the Educational Content Manager.
-- **Versions:** use the server, extension and USB image of the same release. Mixed versions still work, but some values may be missing; the server notes an outdated client in the laptop's Details, and the extension notes when it is older than the server. **Help → Check for updates** asks GitHub for a newer release and offers to open its page; **Help → Source code on GitHub** opens the project.
+- **Settings → Authenticate connecting devices (recommended in shared networks):** on by default. Laptops need the token from the stick. Off: any device in the network can connect as a laptop and download the educational content.
+- **Settings → Devices can find this server automatically (mDNS):** on by default. The server announces itself in the network (mDNS and broadcast). Off: the laptops only use the server address written on the stick (USB dialog → Advanced).
+- **File → Open data folder:** settings, the list of laptops, downloaded USB images and Ventoy are kept there (`%APPDATA%\LabdooRTK\` on Windows, `~/Library/Application Support/LabdooRTK/` on macOS, `~/.config/labdoo-rtk/` on Linux). Copy the folder to keep the list when moving to another computer; it also holds the token and the server's certificate (`server.crt`, `server.key`), so the sticks keep working. Without them, write the configuration onto the sticks again. The educational content has its own folder, `Labdoo content` in your home folder unless changed in the Educational Content Manager.
+- **Versions:** use the server, extension and USB image of the same release. Sticks from 0.19.0 or older cannot connect to newer servers (the connection is encrypted since then): flash them again. Otherwise mixed versions still work, but some values may be missing; the server notes an outdated client in the laptop's Details, and the extension notes when it is older than the server. **Help → Check for updates** asks GitHub for a newer release and offers to open its page; **Help → Source code on GitHub** opens the project.
 
 ## Troubleshooting
 

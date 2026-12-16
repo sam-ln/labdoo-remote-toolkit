@@ -336,6 +336,12 @@ def test_auto_test_menu(win, monkeypatch):
     assert saved[-1] == ("start_tasks", "no") and w.cfg.start_tasks is False and not w.tasks.autostart()
     w.set_start_tasks(True)
     assert w.act_start_tasks.text() == "Start tasks immediately"
+    assert w.act_authenticate.isChecked()  # on by default
+    w.act_authenticate.setChecked(False)
+    assert saved[-1] == ("authenticate", "no") and w.cfg.authenticate is False
+    w.act_advertise.setChecked(True)
+    w.act_advertise.setChecked(False)
+    assert saved[-1] == ("advertise", "no") and w.cfg.advertise is False
 
 
 def test_wipe_during_installation_asks(win, monkeypatch):

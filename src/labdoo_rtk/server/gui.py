@@ -704,6 +704,26 @@ class MainWindow(QMainWindow):
         self.act_start_tasks.setChecked(bool(getattr(self.cfg, "start_tasks", True)))
         self.act_start_tasks.toggled.connect(self.set_start_tasks)
         st.addAction(self.act_start_tasks)
+        self.act_authenticate = QAction(
+            _("Authenticate connecting devices (recommended in shared networks)"), self, checkable=True
+        )
+        self.act_authenticate.setToolTip(
+            _(
+                "Laptops need the token from the stick configuration. Off: any device on the network can connect as a laptop."
+            )
+        )
+        self.act_authenticate.setChecked(bool(getattr(self.cfg, "authenticate", True)))
+        self.act_authenticate.toggled.connect(self.set_authenticate)
+        st.addAction(self.act_authenticate)
+        self.act_advertise = QAction(_("Devices can find this server automatically (mDNS)"), self, checkable=True)
+        self.act_advertise.setToolTip(
+            _(
+                "Announces the server on the network (mDNS and broadcast). Off: laptops use the server address on the stick."
+            )
+        )
+        self.act_advertise.setChecked(bool(getattr(self.cfg, "advertise", True)))
+        self.act_advertise.toggled.connect(self.set_advertise)
+        st.addAction(self.act_advertise)
         self.act_confirm_delete = QAction(_("Ask before deleting records"), self, checkable=True)
         self.act_confirm_delete.setChecked(bool(getattr(self.cfg, "confirm_delete", True)))
         self.act_confirm_delete.toggled.connect(self.set_confirm_delete)
@@ -838,6 +858,23 @@ class MainWindow(QMainWindow):
                 self.tasks.pump(s)
         if self.current:
             self.show_tasks(self.current)
+
+    def set_authenticate(self, on):
+        try:
+            server_config.set_value(self.cfg.path, "authenticate", "yes" if on else "no")
+        except OSError as exc:
+            log.warning("could not store authenticate: %s", exc)
+        self.cfg.authenticate = on
+
+    def set_advertise(self, on):
+        on = bool(on)
+        try:
+            server_config.set_value(self.cfg.path, "advertise", "yes" if on else "no")
+        except OSError as exc:
+            log.warning("could not store advertise: %s", exc)
+        if hasattr(self.backend, "set_advertise"):
+            self.backend.set_advertise(on)
+        self.cfg.advertise = on
 
     def set_auto_test(self, on):
         try:

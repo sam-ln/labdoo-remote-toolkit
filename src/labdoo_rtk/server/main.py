@@ -146,6 +146,14 @@ def main(argv=None):
         firefox.register(cfg.db_path)
     except Exception:  # the extension is optional, never block the server
         log.exception("could not register the Firefox helper")
+    from .tls import ServerCert
+
+    try:
+        cfg.cert = ServerCert.load_or_create(os.path.dirname(cfg.path))
+    except (OSError, ValueError, ImportError) as exc:
+        log.exception("no server certificate")
+        QMessageBox.critical(None, "Labdoo Remote Toolkit Server", f"Cannot create the server certificate: {exc}")
+        return 1
     bridge = Bridge()
     backend = Backend(cfg, db, bridge.notify)
     try:
@@ -170,7 +178,14 @@ def main(argv=None):
     store.must_exist = os.path.normcase(os.path.abspath(cfg.content_dir)) != os.path.normcase(
         os.path.abspath(config.default_content_dir(cfg.path))
     )
-    content_server = ContentServer(lambda: store.root, cfg.token, cfg.bind, cfg.content_port)
+    content_server = ContentServer(
+        lambda: store.root,
+        cfg.token,
+        cfg.bind,
+        cfg.content_port,
+        cfg.cert.context,
+        lambda: getattr(cfg, "authenticate", True),
+    )
     content_server.start()
 
     win = MainWindow(cfg, db, backend, bridge, usb_state=args.usb_dialog, store=store)

@@ -18,7 +18,7 @@ import time
 import uuid
 
 from .. import __version__
-from ..common import discovery, fmt, protocol
+from ..common import discovery, fmt, protocol, tls
 from ..common import jobs as J
 from ..common import version as versions
 from . import checks, config, control, install, shred, sound, wifi
@@ -27,6 +27,16 @@ from .jobs import Busy, Jobs
 from .util import IS_LINUX, clean_env, info_once
 
 log = logging.getLogger("labdoo_rtk.client")
+
+
+def _wrong_server(exc):
+    """The exception (or what caused it) is a certificate mismatch."""
+    seen = 0
+    while exc is not None and seen < 5:
+        if isinstance(exc, tls.WrongServer):
+            return True
+        exc, seen = exc.__cause__ or exc.__context__, seen + 1
+    return False
 
 
 class Client:
@@ -488,7 +498,9 @@ class Client:
                 source = install.DirSource(root, self.install_stop)
             else:
                 port = int(msg.get("port") or 0)
-                source = install.HttpSource(f"http://{self.server_host}:{port}/", self.cfg.token, self.install_stop)
+                source = install.HttpSource(
+                    f"https://{self.server_host}:{port}/", self.cfg.token, self.install_stop, self.cfg.fingerprint
+                )
             step("Install")
             plan = (resume or msg).get("plan") or {}
             what = " + ".join(
@@ -797,6 +809,14 @@ class Client:
         if not self.cfg.token:
             # no server configuration: no token, so no server would accept us
             await asyncio.Event().wait()
+        if self.cfg.fingerprint is None:
+            log.error(
+                "the server fingerprint in the configuration is not valid: write the configuration onto the stick again"
+            )
+            await asyncio.Event().wait()
+        ssl_context = tls.client_context(self.cfg.fingerprint)
+        if not self.cfg.fingerprint:
+            info_once(log, "no server fingerprint configured: any server on the network is accepted")
         attempt = 0
         while True:
             attempt += 1
@@ -829,15 +849,35 @@ class Client:
             for host, port in candidates:
                 if self.wake.is_set():
                     break  # the console asked for another server
-                url = f"ws://{host}:{port}/ws"
+                url = f"wss://{host}:{port}/ws"
                 self.server_host, self.server_port = host, port
                 log.info("connecting to %s (attempt %d)", url, attempt)
+                ws = None
                 try:
                     ws = await connect(
-                        url, proxy=None, open_timeout=10, ping_interval=10, ping_timeout=20, max_size=2**24
+                        url,
+                        proxy=None,
+                        open_timeout=10,
+                        ping_interval=10,
+                        ping_timeout=20,
+                        max_size=2**24,
+                        ssl=ssl_context,
                     )
+                    # the handshake checked it already; again here, so no Python
+                    # version's asyncio can skip it before the token goes out
+                    if self.cfg.fingerprint:
+                        ssl_object = ws.transport.get_extra_info("ssl_object")
+                        tls.check(
+                            ssl_object.getpeercert(binary_form=True) if ssl_object else None, self.cfg.fingerprint
+                        )
                 except Exception as exc:
-                    log.warning("connection to %s failed: %s", url, exc or type(exc).__name__)
+                    if ws is not None:
+                        await ws.close()
+                    if _wrong_server(exc):
+                        log.warning("%s is not this stick's server (other certificate), skipped", url)
+                        rejected += 1
+                    else:
+                        log.warning("connection to %s failed: %s", url, exc or type(exc).__name__)
                     continue
                 self.registered = False
                 outcome = None

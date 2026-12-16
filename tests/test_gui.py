@@ -216,6 +216,29 @@ def test_usb_dialog(app, monkeypatch, tmp_path):
     assert results == [(42, "")] and d.job is None
 
 
+def test_usb_dialog_writes_the_fingerprint(app, monkeypatch, tmp_path):
+    from labdoo_rtk.server import flash, stick
+
+    monkeypatch.setattr(flash, "usb_disks", lambda: [])
+    monkeypatch.setattr(stick, "discover", lambda extra=(): [])
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path))
+    monkeypatch.setenv("APPDATA", str(tmp_path))
+
+    class C(Cfg):
+        path = str(tmp_path / "labdoo-server.ini")
+        cert = type("Cert", (), {"fingerprint": "ef" * 32})()
+
+    d = gui.UsbDialog(None, C())
+    d.ssid.setText("Lab")
+    assert d.pin.isChecked()  # on by default
+    assert "fingerprint = " + "ef" * 32 in d._ini_text()
+    d.pin.setChecked(False)
+    assert "fingerprint = \n" in d._ini_text()
+    # the choice is remembered for the next dialog
+    assert not gui.UsbDialog(None, C()).pin.isChecked()
+    assert d.state()["pin"] is False
+
+
 def test_usb_dialog_state_after_restart(app, monkeypatch, tmp_path):
     import json
 
