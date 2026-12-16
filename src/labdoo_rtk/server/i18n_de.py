@@ -224,6 +224,10 @@ DE = {
     "Wi-Fi name (SSID) is required.": "WLAN-Name (SSID) fehlt.",
     "The Wi-Fi name is longer than 32 bytes.": "Der WLAN-Name ist länger als 32 Byte.",
     "Line breaks are not allowed.": "Zeilenumbrüche sind nicht erlaubt.",
+    "This Labtix ISO does not contain the Remote Toolkit: the laptops will not connect to this server. Flash it anyway?": "Diese Labtix-ISO enthält das Remote Toolkit nicht: Die Laptops verbinden sich nicht mit diesem Server. Trotzdem schreiben?",
+    "This is not a Labtix ISO. Flash it anyway?": "Das ist keine Labtix-ISO. Trotzdem schreiben?",
+    "Flash image": "Image schreiben",
+    "The USB stick has changed. Check the selection and try again.": "Der USB-Stick hat sich geändert. Die Auswahl prüfen und noch einmal versuchen.",
     # command dialog
     "Run command": "Befehl ausführen",
     "Runs as root via /bin/sh on {n} device(s).": "Läuft als root über /bin/sh auf {n} Gerät(en).",

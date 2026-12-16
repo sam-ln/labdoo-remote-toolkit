@@ -548,6 +548,8 @@ class UsbDialog(QDialog):
             if not os.path.isfile(iso):
                 self._message(_("Select an ISO file first."), error=True)
                 return
+            if not self._accept_iso(iso):
+                return
         ventoy = self.m_ventoy.isChecked()
         add_only = ventoy and disk.ventoy  # keep Ventoy and the ISOs on it
         # macOS asks for the password itself when the stick is opened
@@ -597,6 +599,31 @@ class UsbDialog(QDialog):
                 return
         self._start_flash(disk, iso, ventoy, add_only)
 
+    def _accept_iso(self, iso):
+        """An ISO without the Remote Toolkit can be flashed, after a warning."""
+        kind = stick.iso_kind(iso)
+        if kind == "rtk":
+            return True
+        if kind == "antix":
+            text = _(
+                "This Labtix ISO does not contain the Remote Toolkit: the laptops will not connect to this server. "
+                "Flash it anyway?"
+            )
+        else:
+            text = _("This is not a Labtix ISO. Flash it anyway?")
+        answer = QMessageBox.question(self, _("Flash image"), text, QMessageBox.Yes | QMessageBox.Cancel)
+        return answer == QMessageBox.Yes
+
+    def _still_there(self, disk):
+        """The stick may have been swapped since the list was read: another
+        one can get the same device name."""
+        now = next((d for d in flash.usb_disks() if d.path == disk.path), None)
+        if now is not None and (now.name, now.size) == (disk.name, disk.size):
+            return True
+        self.refresh_all()
+        self._message(_("The USB stick has changed. Check the selection and try again."), error=True)
+        return False
+
     def _ask_ventoy(self, disk, found):
         """Ask before adding to a Ventoy stick. Returns (ok, replace):
         replace is None when there is no Labtix RTK ISO on it yet."""
@@ -627,6 +654,9 @@ class UsbDialog(QDialog):
         return clicked in (b_replace, b_keep), clicked is b_replace
 
     def _start_flash(self, disk, iso, ventoy, add_only, replace=None):
+        if not self._still_there(disk):
+            return
+
         def fetching(progress, label):
             meter = flash.RateMeter()
 
@@ -677,7 +707,7 @@ class UsbDialog(QDialog):
 
     def eject(self):
         disk = self._disk()
-        if disk is None:
+        if disk is None or not self._still_there(disk):
             return
 
         def work(progress, cancel):
@@ -755,6 +785,8 @@ class UsbDialog(QDialog):
         if text is None or not self._confirm_overwrite(target):
             return
         disk = self._disk() if self.eject_after.isChecked() else None
+        if self._disk() is None or not self._still_there(self._disk()):
+            return
 
         def work(progress, cancel):
             stick.write(target, text)

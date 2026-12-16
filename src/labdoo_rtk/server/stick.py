@@ -97,6 +97,23 @@ def probe_iso(path, kind="iso-file", label=None, raw=False):
     return Target(kind, path, label or path, offset=off, current=current)
 
 
+def iso_kind(path):
+    """ "rtk": a Labtix ISO with the client and its config slot; "antix":
+    Labtix or antiX without it (Labdoo's own ISOs are labelled antiXLIVE);
+    "other": any other image."""
+    try:
+        with open(path, "rb") as f:
+            if configslot.find_slot(f) is not None:
+                return "rtk"
+            f.seek(16 * 2048)
+            pvd = f.read(2048)
+    except OSError:
+        return "other"
+    if pvd[1:6] == b"CD001" and pvd[40:72].decode("ascii", "replace").strip().lower().startswith("antix"):
+        return "antix"
+    return "other"
+
+
 def probe_slot_file(path, label=None):
     try:
         with open(path, "rb") as f:

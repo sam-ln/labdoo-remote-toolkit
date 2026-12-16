@@ -39,6 +39,7 @@ VENTOY_REPO = "ventoy/Ventoy"
 API = "https://api.github.com/repos/"
 CHUNK = 4 * 1024 * 1024
 SECTOR = 512
+VENTOY_RESERVED = 64 * 1024 * 1024  # Ventoy's own partition and alignment
 BIG_DISK = 128e9  # warn: looks more like an external hard disk or SSD than a stick
 NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0)
 
@@ -719,12 +720,16 @@ def _open_disk(disk, mode):
         ) from exc
 
 
+def too_small(room, size):
+    return f"the image does not fit: {size / 1e9:.1f} GB, but only {max(room, 0) / 1e9:.1f} GB of space"
+
+
 def write_image(iso, disk, progress=None, cancel=None, verify=True, prepare=True):
     """Write the ISO to the whole disk, then read it back and compare.
     progress(phase, fraction) with phase "writing" or "verifying"."""
     size = os.path.getsize(iso)
     if disk.size and size > disk.size:
-        raise FlashError(f"the stick is too small ({disk.size / 1e9:.1f} GB for a {size / 1e9:.1f} GB image)")
+        raise FlashError(too_small(disk.size, size))
     if prepare:
         _prepare(disk)
     try:
@@ -1086,19 +1091,25 @@ def ventoy_flash(
     Returns the path of the copied ISO. On Linux the partition stays
     mounted so the client config can be written into the ISO right after."""
     _check(cancel)
+    size = os.path.getsize(iso)
     if install:
+        if disk.size and size > disk.size - VENTOY_RESERVED:
+            raise FlashError(too_small(disk.size - VENTOY_RESERVED, size))
         install_ventoy(tool, disk, (lambda f: progress("installing Ventoy", f)) if progress else None, usb_check)
     root, cleanup = ventoy_mount(disk)
     try:
         name = os.path.basename(iso)
-        if replace:
-            for rel in labtix_isos(root):
-                os.remove(os.path.join(root, rel))
-        elif replace is False:
+        replaced = labtix_isos(root) if replace else []
+        if replace is False:
             name = _free_name(root, name)
-        free = shutil.disk_usage(root).free
-        if free < os.path.getsize(iso):
-            raise FlashError("not enough space on the Ventoy partition")
+        elif os.path.isfile(os.path.join(root, name)):
+            replaced.append(name)
+        # nothing is deleted before it is clear that the new image fits
+        free = shutil.disk_usage(root).free + sum(os.path.getsize(os.path.join(root, r)) for r in set(replaced))
+        if free < size:
+            raise FlashError(too_small(free, size))
+        for rel in labtix_isos(root) if replace else []:
+            os.remove(os.path.join(root, rel))
         dest = copy_file(iso, root, (lambda f: progress("copying ISO", f)) if progress else None, cancel, name)
         try:
             ventoy_autoboot(root, os.path.basename(dest))

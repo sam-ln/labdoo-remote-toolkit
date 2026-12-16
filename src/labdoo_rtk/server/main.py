@@ -58,6 +58,24 @@ def set_aside(path):
     return f"{path}.damaged-{stamp}"
 
 
+def wait_for_ports(bind, ports, seconds):
+    """Wait until nothing holds these TCP ports (or the time is up)."""
+    import socket
+
+    end = time.monotonic() + seconds
+    for port in ports:
+        while True:
+            with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
+                try:
+                    s.bind((bind or "0.0.0.0", port))
+                    break
+                except OSError:
+                    if time.monotonic() > end:
+                        return False
+            time.sleep(0.25)
+    return True
+
+
 def open_database(path):
     """The database, or None when it cannot be used (message shown)."""
     from PySide6.QtWidgets import QMessageBox
@@ -137,6 +155,9 @@ def main(argv=None):
     except Exception:
         log.exception("could not load the icon")
 
+    if args.usb_dialog:
+        # restarted with administrator rights: the old server may still be closing
+        wait_for_ports(cfg.bind, (cfg.port, cfg.content_port), 30)
     db = open_database(cfg.db_path)
     if db is None:
         return 1

@@ -77,7 +77,7 @@ def test_write_image_to_file(tmp_path):
     written = target.read_bytes()
     assert written[: iso.stat().st_size] == iso.read_bytes()
     assert written[iso.stat().st_size : iso.stat().st_size + 412] == b"\0" * 412  # padded to 512
-    with pytest.raises(flash.FlashError, match="too small"):
+    with pytest.raises(flash.FlashError, match="does not fit"):
         flash.write_image(str(iso), flash.Disk(str(target), -1, "t", 1024), prepare=False)
 
 
@@ -322,3 +322,30 @@ def test_release_iso_is_downloaded_once(tmp_path, monkeypatch):
         assert flash.cached_iso("0.5.0") is None
     finally:
         srv.shutdown()
+
+
+def test_image_must_fit_before_anything_is_written(tmp_path, monkeypatch):
+    from collections import namedtuple
+
+    root, iso, disk = _ventoy_root(tmp_path, monkeypatch)
+    usage = namedtuple("usage", "total used free")
+    # 1 byte free; replacing frees the old 3-byte ISOs, but the new one would not fit
+    big = tmp_path / "big.iso"
+    big.write_bytes(b"x" * 100)
+    monkeypatch.setattr(flash.shutil, "disk_usage", lambda p: usage(0, 0, 1))
+    with pytest.raises(flash.FlashError, match="does not fit"):
+        flash.ventoy_flash(None, str(big), disk, install=False, keep_mounted=False, replace=True)
+    assert len(flash.labtix_isos(str(root))) == 2  # nothing deleted
+    # the old ones make room
+    monkeypatch.setattr(flash.shutil, "disk_usage", lambda p: usage(0, 0, 0))
+    flash.ventoy_flash(None, iso, disk, install=False, keep_mounted=False, replace=True)
+    # Ventoy is not installed when the image will not fit afterwards
+    installed = []
+    monkeypatch.setattr(flash, "install_ventoy", lambda *a, **k: installed.append(1))
+    tiny = flash.Disk("/dev/sdz", -1, "Stick", flash.VENTOY_RESERVED + 50)
+    with pytest.raises(flash.FlashError, match="does not fit"):
+        flash.ventoy_flash("tool", str(big), tiny, keep_mounted=False)
+    assert not installed
+    with pytest.raises(flash.FlashError, match="does not fit"):
+        flash.write_image(str(big), flash.Disk(str(tmp_path / "dev"), -1, "t", 50), prepare=False)
+    assert not (tmp_path / "dev").exists()

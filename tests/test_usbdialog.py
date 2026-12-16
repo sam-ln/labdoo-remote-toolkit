@@ -651,3 +651,68 @@ def test_quitting_while_a_stick_is_written(app, env, monkeypatch):
     w.close()  # cancel the job, then quit
     finish(app, d)
     assert not w.isVisible() and cancelled == [True]
+
+
+def test_swapped_stick_is_not_written(app, env, monkeypatch):
+    calls, state = env
+    answer(monkeypatch, accept=True)
+    d = opened(app, state)
+    d.ssid.setText("Lab")
+    # another stick under the same device name since the last look
+    state["disks"] = [flash.Disk("/dev/sdz", -1, "Other", 64_000_000_000)]
+    for button in (d.btn_flash, d.btn_write):
+        d.disk_combo.setCurrentIndex(0)
+        d.disks[0] = flash.Disk("/dev/sdz", -1, "Stick", 16_000_000_000)
+        button.click()
+        finish(app, d)
+        assert "changed" in d.status.text() and d._disk().name == "Other"
+    assert not calls("write_image") and not calls("write") and not calls("download_release_iso")
+
+
+def iso_image(path, volume_id):
+    data = bytearray(17 * 2048)
+    pvd = 16 * 2048
+    data[pvd] = 1
+    data[pvd + 1 : pvd + 6] = b"CD001"
+    data[pvd + 40 : pvd + 72] = volume_id.ljust(32).encode()
+    path.write_bytes(bytes(data))
+    return str(path)
+
+
+def test_iso_kind(tmp_path):
+    assert stick.iso_kind(iso_image(tmp_path / "labtix.iso", "antiXLIVE")) == "antix"
+    assert stick.iso_kind(iso_image(tmp_path / "ubuntu.iso", "Ubuntu 24.04 LTS amd64")) == "other"
+    (tmp_path / "junk.iso").write_bytes(b"x")
+    assert stick.iso_kind(str(tmp_path / "junk.iso")) == "other"
+    assert stick.iso_kind(str(tmp_path / "missing.iso")) == "other"
+
+
+def test_other_isos_need_a_yes(app, env, monkeypatch):
+    calls, state = env
+    for volume, words in (("antiXLIVE", "does not contain the Remote Toolkit"), ("Ubuntu", "not a Labtix ISO")):
+        iso = iso_image(state["tmp"] / f"{volume}.iso", volume)
+        for accept in (False, True):
+            calls.clear()
+            asked = answer(monkeypatch, accept=accept)
+            d = opened(app, state)
+            d.src_file.setChecked(True)
+            d.iso_path.setText(iso)
+            d.btn_flash.click()
+            finish(app, d)
+            assert words in asked[0]
+            assert bool(calls("write_image")) is accept
+
+
+def test_restart_waits_for_the_old_server(monkeypatch):
+    import socket
+    import threading
+
+    from labdoo_rtk.server import main as smain
+
+    held = socket.socket()
+    held.bind(("127.0.0.1", 0))
+    held.listen()
+    port = held.getsockname()[1]
+    assert not smain.wait_for_ports("127.0.0.1", [port], 0.3)
+    threading.Timer(0.5, held.close).start()
+    assert smain.wait_for_ports("127.0.0.1", [port], 10)
