@@ -933,7 +933,7 @@ class Installer:
         resume = cur if cur and cur.get("part") == p["part"] and cur.get("stream") else None
         fd = os.open(dev, os.O_RDWR)
         try:
-            write = lambda off, data: os.pwrite(fd, data, off)
+            write = lambda off, data: os.pwrite(fd, data, off)  # noqa: E731
             raw = p["fs"] == "dd"
             if resume:
                 if raw:

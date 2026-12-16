@@ -43,7 +43,7 @@ def test_only_reachable_adapters_advertised(monkeypatch):
 
     import psutil
 
-    e = lambda a, m="255.255.255.0": types.SimpleNamespace(family=socket.AF_INET, address=a, netmask=m)
+    e = lambda a, m="255.255.255.0": types.SimpleNamespace(family=socket.AF_INET, address=a, netmask=m)  # noqa: E731
     up = types.SimpleNamespace(isup=True)
     addrs = {
         "Ethernet": [e("169.254.14.52", "255.255.0.0")],  # unplugged, no DHCP

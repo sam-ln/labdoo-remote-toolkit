@@ -28,14 +28,25 @@ A tool for Labdoo volunteers to check, wipe and register many donated laptops at
 ## Commands
 
 ```
-pip install ".[client,server]" pytest
+pip install ".[client,server]" pytest ruff
 QT_QPA_PLATFORM=offscreen pytest -q
+ruff format src tests docs ci packaging          # formatter, before every commit
+ruff check src tests docs ci packaging           # linter, must pass
 python -m labdoo_rtk.server            # server from source
 labdoo-rtk-client --report             # client checks once, JSON
 web-ext lint --source-dir extension --warnings-as-errors
 ```
 
 Python 3.9+. Server data: `%APPDATA%\LabdooRTK\`, `~/Library/Application Support/LabdooRTK/`, `~/.config/labdoo-rtk/` (a `labdoo-server.ini` next to the exe wins: portable mode).
+
+## Code
+
+- Format with `ruff format` and keep `ruff check` clean; both are configured in `pyproject.toml` (line length 120, Python 3.9 syntax, rules `E4 E7 E9 F I`, `E402` allowed in tests). Do not widen the rules without fixing what they find; a `# noqa` names its code (`# noqa: E731`).
+- Imports run one way: `server` and `client` use `common`; `common` imports neither, and `server` never imports `client` (shared code such as `common/model.py` goes into `common`). In the server, `gui.py` uses the topic modules (`markers`, `devicelist`, `details`, `taskview`, `pickers`, `labdoodialogs`, `usbdialog`), which use `widgets`, never `gui`.
+- Before writing a helper, search for an existing one: sizes and durations `common/fmt.py`, versions `common/version.py`, partclone headers `common/clonezilla.py`, reading small files `client/util.read_file`.
+- Each module logs through `log = logging.getLogger(__name__)`, never the root logger. The server writes `server.log` next to its config; the client keeps a debug log in `/tmp/labdoo-rtk-client-debug.log`.
+- Errors: catch the specific exception where only one is possible (`OSError`, `sqlite3.Error`, ...). A broad `except Exception` only where the program must go on: worker loops, message handling, job runners, optional extras (icon, Firefox helper registration) and reading system information (psutil, sysfs, other versions' data). It always logs: `log.exception` for real failures, `log.debug(..., exc_info=True)` where failing is normal (no sensor, no Wi-Fi). No silent `pass`, except when closing something on the way out. Messages to the user are plain and translated (e.g. "Port {port} is in use. Is the server already running?").
+- Comments say why, not what changed; history belongs in git.
 
 ## Build and release
 
@@ -64,6 +75,8 @@ Python 3.9+. Server data: `%APPDATA%\LabdooRTK\`, `~/Library/Application Support
 ## Testing notes
 
 - GUI tests run offscreen (`QT_QPA_PLATFORM=offscreen`).
+- A second server start (port taken, same database) is checked end to end in `tests/test_server.py`: plain message, exit code 1, the first server's running tasks stay running (the backend marks tasks lost only once it holds the port, `TaskQueue.recover`).
+- The screenshot scripts in `docs/` run on mocks (`mock_server.py`: fake backend with `online`, `is_online`, `doing`, `running_jobs`, `progress`, `eta`, `stages`); when the GUI reads a new backend method or a new field of the content store, extend the mocks and run the scripts once.
 - The extension was tested in a real Firefox (ESR + geckodriver + selenium) against a mock of the Labdoo form served via `network.dns.localDomains`; the popup is driven through a chrome-context toolbar click.
 - CI checks flashing and configuring on a VHD (Windows, manual `stick_test` input) and on a disk image (macOS, every build; `authopen` is exercised as root).
 - Screenshots in docs use made-up laptops (`docs/mock_server.py`); Qt at `QT_SCALE_FACTOR=1.5`.

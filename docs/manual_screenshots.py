@@ -7,9 +7,8 @@ import os
 import sys
 import time
 
-from PySide6.QtCore import QCoreApplication, QEvent
-
 from mock_server import build, gui
+from PySide6.QtCore import QCoreApplication, QEvent
 
 from labdoo_rtk.server import details, markers, usbdialog
 

@@ -9,13 +9,13 @@ REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path[:0] = [os.path.join(REPO, "src"), os.path.join(REPO, "tests")]
 
 from PySide6.QtWidgets import QApplication  # noqa: E402
+from sample_report import SAMPLE  # noqa: E402
 
 from labdoo_rtk.common import jobs as J  # noqa: E402
 from labdoo_rtk.server import gui, i18n  # noqa: E402
 from labdoo_rtk.server import main as smain  # noqa: E402
 from labdoo_rtk.server.db import Database  # noqa: E402
 from labdoo_rtk.server.icon import app_icon  # noqa: E402
-from sample_report import SAMPLE  # noqa: E402
 
 
 def build():

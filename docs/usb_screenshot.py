@@ -3,12 +3,16 @@
 QT_QPA_PLATFORM=offscreen QT_SCALE_FACTOR=1.5 python docs/usb_screenshot.py docs/usb.png
 """
 
-import os, sys, tempfile
+import os
+import sys
+import tempfile
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "src"))
 from PySide6.QtWidgets import QApplication
-from labdoo_rtk.server import flash, gui, i18n, main as smain, stick, usbdialog
+
 from labdoo_rtk.server import config as server_config
+from labdoo_rtk.server import flash, gui, i18n, stick, usbdialog
+from labdoo_rtk.server import main as smain
 
 app = QApplication([])
 smain.set_accent(app)

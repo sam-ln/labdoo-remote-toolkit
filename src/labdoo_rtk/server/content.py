@@ -559,7 +559,7 @@ class Store:
         if not entry:
             return [], []
         parsed = layout.parse_list(entry["text"])
-        sizes = lambda d: {lang: {n: v["size"] for n, v in files.items()} for lang, files in d.items()}
+        sizes = lambda d: {lang: {n: v["size"] for n, v in files.items()} for lang, files in d.items()}  # noqa: E731
         langs, missing = layout.resolve_list(parsed, sizes(cat.get("wikis", {})), sizes(cat.get("kiwix", {})))
         files = [(f"{layout.LISTS_DIR}/{entry['file']}", entry["size"], entry["mtime"])]
         seen = set()

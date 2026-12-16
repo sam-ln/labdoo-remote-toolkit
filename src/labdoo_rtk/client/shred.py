@@ -460,7 +460,7 @@ def wipe_disk(disk, o, emit, progress=lambda f: None, stop=None, resume=None, ch
             write_errors[0] += 1
         emit(f"[{name}] {text}")
 
-    stopped = lambda: stop is not None and stop.is_set()
+    stopped = lambda: stop is not None and stop.is_set()  # noqa: E731
     rc, method = 1, None
     speed = None
     started_up = uptime()
